@@ -83,7 +83,7 @@ namespace EveOS
         }
     }
 #endif
-    sealed class AsyncCombatTests : IDisposable
+    sealed partial class AsyncCombatTests : IDisposable
     {
         internal static Func<string,string,Map> Synthetic;
         internal static Map Meta(object result){
@@ -314,7 +314,14 @@ namespace EveOS
         static int Main(string[] args){
             var temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"AsyncCombat-"+Guid.NewGuid().ToString("N")));
             foreach(var key in new[]{"TEMP","TMP","LOCALAPPDATA"})Environment.SetEnvironmentVariable(key,temp.FullName);
-            try{Trials(args.Contains("--long"));return 0;}
+            try{
+#if COMBAT_READINESS
+                Readiness(args);
+#else
+                Trials(args.Contains("--long"));
+#endif
+                return 0;
+            }
             catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
     }
