@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.gz binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.dll binary
+*.exe binary
+# These bytes are hashed or consumed directly by the runtime.
+/assets/combat/templates/npcs.csv -text
+/navigator/*.tsv -text
+/pilot/skills/**/SKILL.md -text
