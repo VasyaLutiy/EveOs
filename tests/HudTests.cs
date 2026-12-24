@@ -562,6 +562,236 @@ namespace EveOS
                 Assert(call("press_key",order).Str("reason")=="order_revoked",name+" retired authority cannot send");
             }
         }
+        static void MwdSequence()
+        {
+            var active=HugeMwdFrame("active");
+            var idle=HugeMwdFrame("idle");
+            var check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            Assert(check.Observe(idle,1,null)=="unknown","source frame is not a new sample");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            Assert(check.Observe(HugeMwdFrame("idle"),40,null)==null &&
+                check.Observe(active,110,null)=="unknown","preflight rejects a changed state");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            Assert(check.Observe(HugeMwdFrame("idle"),10,null)==null &&
+                check.Observe(HugeMwdFrame("idle"),811,null)=="unknown","stale series cannot authorize a gesture");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            check.Begin(0,true,false);
+            Assert(check.Observe(active,100,null)==null && check.Observe(HugeMwdFrame("pulse"),200,null)==null &&
+                check.Observe(active,300,null)=="unknown","nonconsecutive repeated sample cannot confirm");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,true);
+            check.Begin(0,true,true);
+            Assert(check.Observe(active,100,"active")==null &&
+                check.Observe(HugeMwdFrame("active"),310,null)=="unknown","a disappearing monitor cannot turn into unmonitored confirmation");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,true);
+            check.Begin(0,true,true);
+            Assert(check.Observe(active,100,"active")==null && check.Observe(HugeMwdFrame("active"),330,"inactive")==null &&
+                check.Observe(HugeMwdFrame("active",1062),430,"active")=="unknown","monitor alone cannot override mismatch or wrong slot");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            check.Begin(0,true,false);
+            Assert(check.Observe(active,100,null)==null && check.Observe(HugeMwdFrame("active"),920,null)=="unknown",
+                "late confirmation after a stale gap is discarded");
+            check=new MwdConfirmation(idle.Huge,"inactive","active");
+            check.Begin(0,false,false);
+            check.Begin(0,true,false);
+            Assert(check.Observe(HugeMwdFrame("active"),MwdConfirmation.OnMs,null)=="unknown","deadline excludes late active");
+            check=new MwdConfirmation(active.Huge,"active","inactive");
+            check.Begin(0,false,false);
+            check.Begin(0,true,false);
+            for(int i=1;i<=20;i++)if(check.Observe(HugeMwdFrame("timer"),500*i,null)!=null)
+                throw new Exception("unexpected result during deactivation");
+            Assert(check.Observe(idle,10200,null)==null && check.Observe(HugeMwdFrame("idle"),10400,null)==null &&
+                check.Observe(HugeMwdFrame("idle"),10600,null)==null && check.Observe(HugeMwdFrame("idle"),10800,null)=="inactive",
+                "ten-second countdown needs a new stable idle series");
+        }
+        static void MwdFlight(bool monitor)
+        {
+            var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+            var session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+            service=new Server("mouse",session);
+            var keys=new System.Collections.Generic.List<string>();
+            var sinceRelease=new Stopwatch();
+            int presses=0,obscureBefore=0;
+            int delay=monitor?1300:2800;
+            demo.TestDraw=(g,n)=>{
+                string phase="idle";
+                if(presses==1)phase=sinceRelease.ElapsedMilliseconds<delay?"pulse":"active";
+                if(presses==2)phase=sinceRelease.ElapsedMilliseconds<750?"timer":"idle";
+                PaintHuge(g,phase,"idle");
+            };
+            demo.AfterEffect=(kind,code)=>{
+                keys.Add(kind+code);
+                if(kind=="key.up" && code==18){presses++;sinceRelease.Restart();}
+            };
+            Func<string,Map> request=goal=>{
+                var frame=Call("screenshot",new Map(),false,2);
+                return new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                    {"operationId","mwd-"+frame["frameId"]},{"module","mwd"},{"desired",goal},{"uiReady",true}};
+            };
+            var original=session.ModuleSample;
+            session.ModuleSample=()=>{
+                if(obscureBefore>0){obscureBefore--;return HugeMwdFrame("pulse");}
+                return original();
+            };
+            const string sequence="key.down18,key.down112,key.up112,key.up18";
+            try {
+                var order=request("active");
+                if(monitor)Call("ship_telemetry",new Map{{"action","start"},{"fps",10}});
+                var prior=session.PublishModuleCheck;
+                Map status=null;
+                var trace=new CallTrace(null,1,Stopwatch.GetTimestamp());
+                session.PublishModuleCheck=progress=>{
+                    prior(progress);
+                    if(presses!=1 || progress==null || status!=null)return;
+                    var reader=new Thread(()=>{
+                        var reply=Json.Parse(Json.Encode(service.PilotCall("ship_telemetry",
+                            new Map{{"action","status"}},()=>true))).AsMap();
+                        status=Json.Parse((string)reply.Items("content",1)[0].AsMap()["text"]).AsMap();
+                    });
+                    reader.Start();
+                    if(!reader.Join(500))throw new Exception("status waited for the command");
+                };
+                trace.Start("press_key",order);
+                var raw=Json.Parse(Json.Encode(service.SimulatedMouseCall("press_key",order,trace))).AsMap();
+                var result=Json.Parse((string)raw.Items("content",1)[0].AsMap()["text"]).AsMap();
+                var v=result["verification"].AsMap();
+                Assert(result.Str("status")=="confirmed" && result.Str("current")=="active" &&
+                    Equals(result["operationId"],order["operationId"]) && Equals(result["sourceFrameId"],order["sourceFrameId"]) &&
+                    result.Str("sessionId")==session.Id && result.Str("slot")=="middle-1" && result.Str("desired")=="active" &&
+                    Equals(v["monitoring"],monitor) && (int)v["elapsedMs"]>=delay && (int)v["gaps"]>0 &&
+                    String.Join(",",keys)==sequence,"single delayed activation "+delay+" ms, confirmed at "+v["elapsedMs"]+" ms, monitor="+monitor);
+                Assert(status!=null && Equals(status["inputEvents"],0) && status.Str("status")== (monitor?"running":"off") &&
+                    Equals(status["moduleCheck"].AsMap()["operationId"],order["operationId"]) &&
+                    (!monitor || Equals(status["shipTelemetry"].AsMap()["fresh"],true)),
+                    "concurrent status is read only, monitor="+monitor);
+                Assert(trace.Fields.Str("moduleConfirmResult")=="stable" && trace.Fields.Str("moduleConfirmLastGap")=="icon_obscured" &&
+                    (int)trace.Fields["moduleConfirmGaps"]>0 && (long)trace.Fields["moduleConfirmMs"]>=delay &&
+                    trace.Fields.Str("moduleCheckResult")=="stable","trace distinguishes verification phase, gaps and delay");
+                Assert(Call("ship_telemetry",new Map{{"action","status"}}).Get("moduleCheck")==null,"progress retired with operation");
+                Assert(Call("press_key",order,true).Str("reason")=="stale_frame" && presses==1,"consumed activation cannot replay");
+                var satisfied=Call("press_key",request("active"));
+                Assert(satisfied.Str("status")=="already_satisfied" && Equals(satisfied["keyEvents"],0) && presses==1,
+                    "desired state already reached does not toggle");
+                var off=request("inactive");
+                obscureBefore=2;
+                result=Call("press_key",off);
+                v=result["verification"].AsMap();
+                Assert(result.Str("status")=="confirmed" && result.Str("current")=="inactive" && result.Str("desired")=="inactive" &&
+                    Equals(result["operationId"],off["operationId"]) && (int)v["gaps"]>0 && (int)v["elapsedMs"]>=1300 &&
+                    presses==2 && String.Join(",",keys)==sequence+","+sequence,"separate shutdown after transient precheck gap and countdown, monitor="+monitor);
+                if(monitor){
+                    var summary=Call("ship_telemetry",new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+                    Assert(summary.Str("mwd")=="inactive" && (int)summary["samples"]>=12,"foreground checks keep HUD sampling");
+                }
+            }finally{service.Retire();}
+        }
+        static void MwdInterruption()
+        {
+            using(var owner=new InputAuthority(5000,()=>0)){
+                var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+                var manual=new Thread(owner.TakeOver);
+                int sent=0;
+                panel.AfterEffect=(kind,code)=>sent++;
+                panel.TestDraw=(g,n)=>{
+                    PaintHuge(g,sent==0?"idle":"pulse","idle");
+                    if(sent==4 && !manual.IsAlive && owner.Mode==ControlMode.Pilot){
+                        manual.Start();
+                        SpinWait.SpinUntil(()=>owner.Mode==ControlMode.Revoking,1000);
+                    }
+                };
+                var channel=owner.Grant("demo",1,"modules","test",panel);
+                Func<string,Map,Map> call=(tool,args)=>{
+                    var data=Json.Parse(Json.Encode(channel.Call(tool,args))).AsMap();
+                    return Json.Parse((string)data.Items("content",2)[0].AsMap()["text"]).AsMap();
+                };
+                var frame=call("screenshot",new Map());
+                var order=new Map{{"sessionId",channel.SessionId},{"sourceFrameId",frame["frameId"]},
+                    {"operationId","takeover-after-release"},{"module","mwd"},{"desired","active"},{"uiReady",true}};
+                var r=call("press_key",order);
+                Assert(manual.Join(2000) && owner.Mode==ControlMode.Manual && sent==4 && !panel.Held(18) && !panel.Held(112) &&
+                    r.Str("status")=="unconfirmed" && r["verification"].AsMap().Str("result")=="interrupted",
+                    "manual takeover interrupts confirmation after release");
+                Assert(call("ship_telemetry",new Map{{"action","status"}}).Str("reason")=="order_revoked" && sent==4,
+                    "revoked session cannot retrieve late confirmation");
+            }
+        }
+        static void MwdTimeout()
+        {
+            var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+            var session=new Session("mouse",panel,true,PilotChannel.AstraKeys(),true);
+            service=new Server("mouse",session);
+            int sent=0;
+            panel.AfterEffect=(kind,code)=>sent++;
+            panel.TestDraw=(g,n)=>PaintHuge(g,sent==0?"idle":"absent","idle");
+            var frame=Call("screenshot",new Map(),false,2);
+            var order=new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                {"operationId","timeout-once"},{"module","mwd"},{"desired","active"},{"uiReady",true}};
+            var trace=new CallTrace(null,1,Stopwatch.GetTimestamp());
+            trace.Start("press_key",order);
+            var raw=Json.Parse(Json.Encode(service.SimulatedMouseCall("press_key",order,trace))).AsMap();
+            var r=Json.Parse((string)raw.Items("content",1)[0].AsMap()["text"]).AsMap();
+            Assert(sent==4 && r.Str("status")=="unconfirmed" && r.Str("current")=="unknown" &&
+                r["verification"].AsMap().Str("result")=="timeout" && trace.Fields.Str("moduleConfirmResult")=="timeout" &&
+                trace.Fields.Str("moduleConfirmLastGap")=="icon_obscured","timeout recorded without a second gesture");
+            service.Retire();
+            panel.TestDraw=(g,n)=>PaintHuge(g,"active","idle");
+            service=new Server("mouse",new Session("mouse",panel,true,PilotChannel.AstraKeys(),true));
+            Call("screenshot",new Map(),false,2);
+            Assert(Call("press_key",order,true).Str("reason")=="wrong_session" && sent==4 &&
+                Call("ship_telemetry",new Map{{"action","status"}}).Get("moduleCheck")==null,
+                "late active in another session cannot complete an expired request");
+            service.Retire();
+        }
+        static void MwdConfirmationTests(){
+            MwdSequence();
+            MwdFlight(false);
+            MwdFlight(true);
+            MwdTimeout();
+            MwdPrecheckTimeout();
+            MwdInterruption();
+        }
+        static void MwdPrecheckTimeout()
+        {
+            var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+            var session=new Session("mouse",panel,true,PilotChannel.AstraKeys(),true);
+            service=new Server("mouse",session);
+            int sent=0;
+            panel.AfterEffect=(kind,code)=>sent++;
+            panel.TestDraw=(g,n)=>PaintHuge(g,"active","idle");
+            var frame=Call("screenshot",new Map(),false,2);
+            var order=new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                {"operationId","private-timeout-order"},{"module","mwd"},{"desired","inactive"},{"uiReady",true}};
+            panel.TestDraw=(g,n)=>PaintHuge(g,"pulse","idle");
+            string folder=Path.Combine(Path.GetTempPath(),"eveos-mwd-"+Guid.NewGuid().ToString("N"));
+            string file=Path.Combine(folder,ErrorLog.FileName);
+            try{
+                using(var log=new DebugLog(session,folder,errorsOnly:true)){
+                    var trace=log.Begin("press_key",order,Stopwatch.GetTimestamp());
+                    var raw=Json.Parse(Json.Encode(service.SimulatedMouseCall("press_key",order,trace))).AsMap();
+                    var r=Json.Parse((string)raw.Items("content",1)[0].AsMap()["text"]).AsMap();
+                    trace.Delivery="local";trace.Finish();
+                    Assert(Equals(raw["isError"],true) && r.Str("status")=="rejected" && r.Str("reason")=="module_state_uncertain" &&
+                        r["verification"].AsMap().Str("result")=="timeout" && sent==0,"no key when the original slot cannot be reverified");
+                }
+                string line=File.ReadAllLines(file).Single();
+                var e=Json.Parse(line).AsMap();
+                Assert(e.Str("moduleCheckResult")=="timeout" && e.Str("moduleCheckLastGap")=="icon_obscured" &&
+                    e.Str("delivery")=="local" && (int)e["moduleCheckMs"]>=MwdConfirmation.BeforeMs &&
+                    Equals(e["inputAttempts"],0) && !line.Contains(session.Id) && !line.Contains("private-timeout-order"),
+                    "error.log keeps phase, cause, timeout and delivery without request identifiers");
+                panel.TestDraw=(g,n)=>PaintHuge(g,"active","idle");
+                Assert(Call("press_key",order,true).Str("reason")=="stale_frame" && sent==0,"precheck timeout consumes the source");
+            }finally{
+                service.Retire();File.Delete(file);
+                if(Directory.Exists(folder))Directory.Delete(folder);
+            }
+        }
         static void HugeCommands(){
             foreach(string name in new[]{"mwd","cloak"}){
                 bool mwd=name=="mwd";
@@ -1466,6 +1696,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
                 if(args.Length==1 && args[0]=="--huge-cloak"){HugeCloak();return 0;}
                 if(args.Length==1 && args[0]=="--huge-commands"){HugeCommands();return 0;}
+                if(args.Length==1 && args[0]=="--mwd-confirmation"){MwdConfirmationTests();return 0;}
                 if(args.Length==3 && (args[0]=="--huge-replay" || args[0]=="--huge-replay-mwd")){
                     HugeReplay(args[1],args[2],args[0]=="--huge-replay-mwd");return 0;
                 }

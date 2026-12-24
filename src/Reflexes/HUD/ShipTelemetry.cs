@@ -21,6 +21,37 @@ namespace EveOS
         long hudPrintMs,hudScaleMs;
         string hudPath,hudRegionFailure;
         bool hudBound;
+        // The gesture owns deviceGate. Its own fresh captures feed ShipEvents
+        // while timer ticks cannot enter. Share only a completed snapshot with
+        // concurrent status readers, never the device, journal cursor or lease.
+        sealed class ModuleSnapshot
+        {
+            internal object Check;
+            internal Map Telemetry;
+            internal string Status;
+            internal long At;
+        }
+        volatile ModuleSnapshot moduleSnapshot;
+        void PublishModuleCheck(object check)
+        {
+            if(check==null){moduleSnapshot=null;return;}
+            moduleSnapshot=new ModuleSnapshot{Check=check,Telemetry=hudTimer==null?null:HudSummary(true),
+                Status=hudTimer!=null?"running":hudPause==null?"off":"paused",
+                At=hudTimer==null?scanClock.ElapsedMilliseconds:hud.At};
+        }
+        object ModuleStatus(string name,Map args,CallTrace trace)
+        {
+            if(name!="ship_telemetry" || args.Count!=1 || !Equals(args.Get("action"),"status"))return null;
+            var snapshot=moduleSnapshot;
+            if(snapshot==null)return null;
+            long age=scanClock.ElapsedMilliseconds-snapshot.At;
+            if(age<0 || age>ShipEvents.FreshMs || !ReferenceEquals(snapshot,moduleSnapshot))return null;
+            var data=snapshot.Telemetry==null?null:new Map(snapshot.Telemetry);
+            if(data!=null)data["ageMs"]=age;
+            if(trace!=null)trace.Status="ok";
+            return Session.Report(new {status=snapshot.Status,inputEvents=0,shipTelemetry=data,
+                moduleCheck=snapshot.Check},false);
+        }
 #if COMBAT_REFLEX
         MotionRecorder motion;
         void RecordMotion(Bitmap frame,ShipHud sample,long at,string source)

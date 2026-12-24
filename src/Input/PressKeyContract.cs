@@ -82,7 +82,8 @@ namespace EveOS
             if(shortcuts.Length>0)help+=Shortcut.Help(String.Join(", ",shortcuts))+"Set uiReady=true. ";
             if(Modules.Length>0)help+=Module.Help(String.Join(", ",moduleKeys))+
                 "Supply module or its key, uiReady=true and desired active or inactive. For candidate bindings verify in client before bindingVerified=true. "+
-                "Check keyboardFit on Huge. The server rechecks slot and state before and after a single command. Stop on unconfirmed. ";
+                "Check keyboardFit on Huge. The server rechecks slot and state before and after a single command. "+
+                "Huge MWD waits for stable readings through brief gaps, including shutdown. Stop on unconfirmed. Never toggle again to verify. ";
             return help;
         }
         static object ByKey(string[] keys)
