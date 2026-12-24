@@ -190,6 +190,159 @@ namespace EveOS
                 h.Shield==null && h.Armor==null && h.Hull==null && h.Cap==null &&
                 h.Mwd=="unknown" && h.Cloak=="unknown" && h.Propulsion==null;
         }
+        // Exercise the serialized contract, including the shape visible to MCP clients.
+        static Map[] MiddleRows(object report){
+            var rows=Json.Parse(Json.Encode(report)).AsMap().Items("middleSlots",8).Select(v=>v.AsMap()).ToArray();
+            if(!rows.Select(r=>r.Str("slot")).SequenceEqual(Enumerable.Range(1,8).Select(n=>"middle-"+n)) ||
+                rows.Where((r,i)=>!Equals(r.Get("systemRestriction"),i==3?"Alt+F4":null)).Any())
+                throw new Exception("Expected eight ordered middle slots and one system restriction");
+            return rows;
+        }
+        static void MiddleRejected(Map frame,string key,string reason,string module=null){
+            var args=new Map{{"sessionId",frame["sessionId"]},{"sourceFrameId",frame["frameId"]},
+                {"operationId","private-operation-"+frame["frameId"]},{"key",key}};
+            if(module!=null){
+                args["module"]=module;args["desired"]="active";args["uiReady"]=true;
+            }
+            var trace=new CallTrace(null,1,Stopwatch.GetTimestamp());
+            var start=trace.Start("press_key",args);
+            var reply=Json.Parse(Json.Encode(service.SimulatedMouseCall("press_key",args,trace))).AsMap();
+            var result=Json.Parse((string)reply.Items("content",1)[0].AsMap()["text"]).AsMap();
+            Assert(Equals(reply["isError"],true) && result.Str("reason")==reason && Equals(result["inputEvents"],0) &&
+                trace.Status=="rejected" && trace.Reason==reason &&
+                !Json.Encode(new[]{start,trace.Fields}).Contains("private-operation-"),
+                key+" rejected before input, bounded trace reason "+reason);
+        }
+        static void MiddleMission(string mission){
+            // Same profile resolver and serialized objects as --check-profile.
+            var keys=PilotChannel.ProfileKeys(PilotProfile.Load(mission));
+            var profile=Json.Parse(Json.Encode(keys.PilotInfo)).AsMap();
+            var config=keys.Keyboard.Describe();
+            var rows=MiddleRows(config);
+            bool enabled=mission=="standard";
+            int effects=0;
+            var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+            demo.AfterEffect=(kind,code)=>effects++;
+            demo.TestDraw=(g,n)=>PaintHuge(g,"idle","idle");
+            service=new Server("mouse",new Session("mouse",demo,true,keys,true));
+            var info=Call("get_window",new Map());
+            var schema=Json.Parse(Json.Encode(Tools.List("mouse","fast",keys))).AsMap().Items("tools",64)
+                .Select(t=>t.AsMap()).Single(t=>t.Str("name")=="press_key")["inputSchema"].AsMap()["properties"].AsMap();
+            var advertised=schema["key"].AsMap().Items("enum",64).Cast<string>().ToArray();
+            Assert(profile.Str("mission")==mission && Json.Encode(info["pilotProfile"])==Json.Encode(profile) &&
+                Json.Encode(info["keyboard"])==Json.Encode(config) && info.Items("allowedKeys",64).SequenceEqual(keys.Names) &&
+                advertised.SequenceEqual(keys.Names) && advertised.Contains("Alt+F1")==enabled && advertised.Contains("F2")==enabled &&
+                !advertised.Contains("Alt+F2") && !advertised.Contains("Alt+F4") && schema.ContainsKey("module")==enabled &&
+                (!enabled || schema["module"].AsMap().Items("enum",2).SequenceEqual(new[]{"mwd","cloak"})),
+                mission+" profile, get_window and tools/list agree on effective keys and modules");
+            Assert(rows.All(r=>Equals(r["missionAllowed"],enabled) && r.Str("visibility")=="unknown" &&
+                r.Str("presence")=="unknown" && r.Str("status")=="blocked") &&
+                rows.Skip(enabled?1:0).All(r=>r.Get("key")==null && r.Get("source")==null && r.Get("module")==null),
+                mission+" inventory needs a frame and never assigns by index");
+            if(enabled){
+                Assert(rows[0].Str("module")=="mwd" && rows[0].Str("key")=="Alt+F1" && rows[0].Str("source")=="operator" &&
+                    rows[0].Str("reason")=="frame_required" && rows.Skip(1).All(r=>r.Str("binding")=="unmapped") &&
+                    rows[3].Str("reason")=="system_shortcut" &&
+                    profile.Items("unboundSlots",24).Cast<string>().Where(s=>s.StartsWith("middle-"))
+                        .SequenceEqual(rows.Skip(1).Select(r=>r.Str("slot"))),
+                    "only middle-1 configured, F2 is an upper slot, Alt+F4 reserved");
+            }else Assert(rows.All(r=>r.Str("reason")=="mission_denied") && rows[0].Str("binding")=="restricted",
+                mission+" excludes all middle-slot commands");
+
+            Func<Map> capture=()=>Call("screenshot",new Map(),false,2);
+            var frame=capture();
+            var live=MiddleRows(frame["keyboardFit"]);
+            Assert(live[0].Str("presence")=="present" && live[0].Str("observedModule")=="mwd" &&
+                live[0].Str("state")=="inactive" && live[0].Str("status")== (enabled?"recheck":"blocked") &&
+                live.Take(4).All(r=>r.Str("visibility")=="visible") &&
+                live.Skip(4).All(r=>r.Str("visibility")=="unsupported" && r.Str("presence")=="unknown") &&
+                live.Skip(1).All(r=>r.Str("status")=="blocked" && r.Get("key")==null),
+                mission+" observes Huge independently of mission authority");
+            if(enabled){
+                Assert(live[0].Get("reason")==null && live[1].Str("reason")=="unmapped" &&
+                    live.Skip(4).All(r=>r.Str("reason")=="unsupported_geometry"),
+                    "unmapped and unsupported are distinct");
+                MiddleRejected(frame,"Alt+F2","unsupported_key");
+                MiddleRejected(capture(),"Alt+F4","unsupported_key");
+                MiddleRejected(capture(),"F2","verify_module_binding","cloak");
+                var old=capture();
+                demo.TestDraw=(g,n)=>PaintHuge(g,"active","idle",1062);
+                var changed=capture();
+                MiddleRejected(old,"Alt+F1","stale_frame","mwd");
+                var moved=MiddleRows(changed["keyboardFit"]);
+                Assert(moved[0].Get("observedModule")==null && moved[0].Str("reason")=="icon_unknown" &&
+                    moved[1].Str("observedModule")=="mwd" && moved[1].Str("state")=="active" &&
+                    moved[1].Get("key")==null && moved[1].Str("binding")=="unmapped" &&
+                    moved.All(r=>r.Str("status")=="blocked"),"new frame moves the MWD observation without moving Alt+F1");
+                MiddleRejected(changed,"Alt+F1","module_slot_unbound","mwd");
+                demo.TestDraw=(g,n)=>g.Clear(Color.Black);
+                var lost=MiddleRows(capture()["keyboardFit"]);
+                Assert(lost.All(r=>r.Get("observedModule")==null && r.Str("presence")=="unknown" && r.Str("status")=="blocked") &&
+                    lost[0].Str("reason")=="hud_unrecognized","a missing HUD clears observations");
+            }else{
+                Assert(live.All(r=>r.Str("reason")=="mission_denied" && r.Get("key")==null),mission+" cannot acquire keys from pixels");
+                MiddleRejected(frame,"Alt+F1","module_slot_unbound","mwd");
+            }
+            Assert(effects==0,mission+" inventory and refusals produced no input");
+            service.Retire();
+        }
+        static void MiddleSlots(){
+            foreach(var mission in new[]{"standard","motion","navigation","shadow-03"})MiddleMission(mission);
+            string yaml=File.ReadAllText(PilotProfile.PathName());
+            string fit=File.ReadAllText(KeyboardProfile.PathName());
+            Func<string,KeyBindings> load=data=>PilotChannel.ProfileKeys(new PilotProfile(yaml,f=>data));
+            var original=load(fit);
+            var verified=fit.Replace("middle-1","middle-4").Replace("Alt+F1","Ctrl+F6");
+            var remap=load(verified);
+            var fourth=MiddleRows(remap.Keyboard.Fit(HugeMwdFrame("idle",1170)))[3];
+            Assert(fourth.Str("status")=="recheck" && fourth.Str("key")=="Ctrl+F6" &&
+                !remap.Names.Contains("Alt+F1") && !remap.Names.Contains("Alt+F4") && original.Names.Contains("Alt+F1") &&
+                !original.Names.Contains("Ctrl+F6"),"independent remap on middle-4 in a new fit");
+            var candidate=load(fit.Replace("operator","candidate"));
+            var first=MiddleRows(candidate.Keyboard.Fit(HugeMwdFrame("idle")))[0];
+            Assert(first.Str("status")=="verify_binding" && first.Str("reason")=="binding_unconfirmed",
+                "candidate requires confirmation even on an identified icon");
+            var empty=load(fit.Insert(fit.IndexOf('{')+1,"\"emptySlots\":[\"middle-3\"],"));
+            var blank=MiddleRows(empty.Keyboard.Fit(HugeMwdFrame("idle")))[2];
+            Assert(blank.Str("presence")=="empty" && blank.Str("reason")=="no_module" &&
+                MiddleRows(empty.Keyboard.Describe())[2].Str("presence")=="unknown","explicit empty slot needs visible geometry");
+            var occupied=MiddleRows(empty.Keyboard.Fit(HugeMwdFrame("idle",1116)))[2];
+            Assert(occupied.Str("reason")=="binding_conflict" && occupied.Str("presence")=="present",
+                "a positive identification conflicts with an empty declaration");
+            foreach(string invalid in new[]{verified.Replace("operator","candidate"),verified.Replace("Ctrl+F6","Alt+F4"),
+                fit.Insert(fit.IndexOf('{')+1,"\"emptySlots\":[\"middle-1\"],"),fit.Replace("upper-2","middle-1")}){
+                bool rejected=false;
+                try{load(invalid);}catch(ArgumentException){rejected=true;}
+                Assert(rejected,"unsafe or conflicting fit rejected");
+            }
+            using(var frame=new Bitmap(1920,1008)){
+                using(var g=Graphics.FromImage(frame))PaintHuge(g,"idle","idle");
+                var box=Rectangle.FromLTRB(710,645,1054,987);
+                using(var part=frame.Clone(box,frame.PixelFormat)){
+                    var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size);
+                    var rows=MiddleRows(empty.Keyboard.Fit(crop));
+                    Assert(rows[0].Str("visibility")=="visible" && rows[0].Str("presence")=="present" &&
+                        rows[0].Str("status")=="blocked" && rows[1].Str("visibility")=="partial" &&
+                        rows[2].Str("visibility")=="unseen" && rows[2].Str("presence")=="unknown",
+                        "clipped bank reports independent coverage without filling gaps");
+                }
+                using(var g=Graphics.FromImage(frame)){
+                    PaintHuge(g,"absent","absent");
+                    PaintIcon(g,p.Cloak,1008,889);
+                }
+                var conflict=MiddleRows(original.Keyboard.Fit(ShipHud.Read(frame,p,960,907,120)))[0];
+                Assert(conflict.Str("observedModule")=="cloak" && conflict.Str("reason")=="binding_conflict" &&
+                    conflict.Str("status")=="blocked","wrong module at a bound slot cannot inherit the command");
+            }
+            var demo=new Demo{Width=1920,Height=1008,TestDpi=120,TestDraw=(g,n)=>PaintHuge(g,"idle","idle")};
+            service=new Server("mouse",new Session("mouse",demo,true,original,true){ShowPressKeys=false});
+            var info=Call("get_window",new Map());
+            var hidden=MiddleRows(Call("screenshot",new Map(),false,2)["keyboardFit"]);
+            Assert(Equals(info["pressEnabled"],false) && ((object[])info["allowedKeys"]).Length==0 &&
+                ((object[])info["keyboard"].AsMap()["modules"]).Length==0 && hidden.All(row=>row.Str("reason")=="mission_denied") &&
+                hidden[0].Str("observedModule")=="mwd","observe-only role hides press keys while preserving observations");
+            service.Retire();
+        }
         // No flight images required. Slot evidence never authorizes a module.
         static void HugeSlots(){
             using(var frame=new Bitmap(1920,1008)){
@@ -1125,6 +1278,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--mixed-keys"){Mixed(true);return 0;}
                 if(args.Length==1 && args[0]=="--mixed-keys-no-events"){Mixed(true,false);return 0;}
                 if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
+                if(args.Length==1 && args[0]=="--middle-slots"){MiddleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}

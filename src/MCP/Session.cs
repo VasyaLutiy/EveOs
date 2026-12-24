@@ -49,6 +49,8 @@ namespace EveOS
         public readonly string DefaultSpeed;
         public readonly KeyBindings Bindings;
         public bool PressEnabled { get { return Bindings!=null; } }
+        // Visibility of the press_key tool. Other tools may share KeyBindings.
+        internal bool ShowPressKeys=true;
         public bool CombatEnabled { get { return PressEnabled && Bindings.Combat!=null; } }
         public readonly bool FocusEnabled;
         public bool MouseSimulation { get { return mode=="mouse" && device is Demo; } }
@@ -277,16 +279,16 @@ namespace EveOS
                     }
                     args.Only("");
                     if (CombatEnabled)
-                        return Report(new {mode=mode,sessionId=Id,defaultSpeed=DefaultSpeed,pressEnabled=true,
+                        return Report(new {mode=mode,sessionId=Id,defaultSpeed=DefaultSpeed,pressEnabled=ShowPressKeys,
                             emergencyStop=EmergencyReason,escCancelsOnly=device.PanicChord,
 #if DIRECT_PILOT
                             controlLost=LostControl && !FocusPaused,controlLossReason=ControlLossReason,
                             focusPaused=FocusPaused,recovery=LostControl?Recovery("stopped"):null,
 #endif
                             autoMoveAway=AutoMoveAway,
-                            allowedKeys=Bindings.Names,allowedClickModifiers=Bindings.ClickModifiers,combat=Bindings.Combat.Describe(),
+                            allowedKeys=ShowPressKeys?Bindings.Names:new string[0],allowedClickModifiers=Bindings.ClickModifiers,combat=Bindings.Combat.Describe(),
 #if DSCAN
-                            pilotProfile=Bindings.PilotInfo,keyboard=Bindings.Keyboard==null?null:Bindings.Keyboard.Describe(),keyboardError=Bindings.KeyboardError,
+                            pilotProfile=Bindings.PilotInfo,keyboard=Bindings.Keyboard==null?null:Bindings.Keyboard.Describe(ShowPressKeys),keyboardError=Bindings.KeyboardError,
 #endif
                             window=device.Describe(),profiles=profiles.Describe()},false);
                     if (mode=="mouse")
@@ -713,7 +715,7 @@ namespace EveOS
 #endif
 #if DSCAN
                     if(cursor!=null && keyboardSource!=null && Bindings!=null && Bindings.Keyboard!=null)
-                        meta["keyboardFit"]=Bindings.Keyboard.Fit(keyboardSource);
+                        meta["keyboardFit"]=Bindings.Keyboard.Fit(keyboardSource,ShowPressKeys);
 #endif
                     if (cursor!=null) meta["cursor"]=cursor;
                     if (focus)

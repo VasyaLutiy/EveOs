@@ -18,10 +18,11 @@ namespace EveOS {
         internal readonly string[] Arcs;
         internal readonly Slot MwdSlot, CloakSlot;
         internal readonly bool CompleteBank;
+        readonly Rectangle visibleBank;
 
-        HugeHud(Point center,int[] pixels,Slot mwd,Slot cloak,bool complete){
+        HugeHud(Point center,int[] pixels,Slot mwd,Slot cloak,Rectangle visible){
             Center=center;
-            MwdSlot=mwd;CloakSlot=cloak;CompleteBank=complete;
+            MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
             Lit=Read(pixels,out Arcs);
             ShieldArc=Shield(pixels,Arcs);
             Arcs[0]=!ShieldArc.HasValue?"unknown":ShieldArc.Value<100?"red_visible":"white";
@@ -56,6 +57,14 @@ namespace EveOS {
             FirstX+Pitch*(Columns-1)+Pitch/2+Outer+1,RowY[2]+Outer+1);
         static Point Position(int row,int col){
             return new Point(FirstX+Pitch*col+(row==1?Pitch/2:0),RowY[row]);
+        }
+        // Coverage refers to the entire indicator, including the outer ring.
+        // A covered area can still contain an overlay or an unrecognised icon.
+        internal string MiddleVisibility(int number){
+            if(number<1 || number>Columns)return "unsupported";
+            var p=Position(1,number-1);
+            var box=new Rectangle(p.X-Outer,p.Y-Outer,2*Outer+1,2*Outer+1);
+            return visibleBank.Contains(box)?"visible":visibleBank.IntersectsWith(box)?"partial":"unseen";
         }
         static Slot FindSlot(int[] pixels,Rectangle area,byte[] icon){
             Slot found=null;
@@ -164,14 +173,14 @@ namespace EveOS {
             var visible=Rectangle.Intersect(clientArea,Bank);
             if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){
                 var missing=new Slot(mwd==null || cloak==null?"icons_not_requested":"bank_incomplete");
-                return new HugeHud(c,pixels,missing,missing,false);
+                return new HugeHud(c,pixels,missing,missing,Rectangle.Empty);
             }
             var bank=CopyPixels(image,clientArea,visible);
             var propulsion=FindSlot(bank,visible,mwd);
             var masking=FindSlot(bank,visible,cloak);
             if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
                 propulsion=masking=new Slot("conflicting_icons");
-            var hud=new HugeHud(c,pixels,propulsion,masking,visible==Bank);
+            var hud=new HugeHud(c,pixels,propulsion,masking,visible);
             if(hud.CompleteBank){
                 for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
                     var point=Position(row,col);
