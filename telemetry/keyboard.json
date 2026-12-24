@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "profile": "Astero-317",
+  "shortcuts": {
+    "stop_ship": "Ctrl+Space",
+    "directional_scanner": "Alt+D",
+    "system_map": "F9",
+    "save_location": "Ctrl+B",
+    "locations": "L"
+  },
+  "modules": [
+    {
+      "module": "mwd", "offsetX": 130, "slot": "middle-1",
+      "key": "Alt+F1", "source": "operator", "date": "2026-12-21"
+    },
+    {
+      "module": "cloak", "offsetX": 156, "slot": "upper-2",
+      "key": "F2", "source": "candidate", "date": "2026-12-21"
+    }
+  ]
+}

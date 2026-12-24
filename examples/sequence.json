@@ -1,0 +1,16 @@
+{
+  "sessionId": "FROM_SCREENSHOT",
+  "sourceFrameId": 1,
+  "operationId": "demo-001",
+  "steps": [
+    { "kind": "keyPress", "key": "V" },
+    { "kind": "click", "x": 850, "y": 420, "button": "left" },
+    { "kind": "move", "x": 500, "y": 250 }
+  ],
+  "waitAfterMs": 500,
+  "regions": [
+    { "name": "board", "x": 640, "y": 300, "width": 480, "height": 320 },
+    { "name": "scanner", "x": 20, "y": 780, "width": 480, "height": 240 }
+  ],
+  "format": "png"
+}

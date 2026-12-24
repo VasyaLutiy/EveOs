@@ -1,0 +1,222 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="EveOS  ·  Starter" Width="1090" Height="735" MinWidth="940" MinHeight="620"
+        WindowStartupLocation="CenterScreen" Background="#10151E" Foreground="#F2F6FB"
+        FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Icon>
+    <DrawingImage><DrawingImage.Drawing><DrawingGroup>
+      <GeometryDrawing Brush="#0B1420" Geometry="M0,0 H32 V32 H0Z"/>
+      <GeometryDrawing Brush="#62E2CD" Geometry="M4,27 L16,3 28,27 16,21Z"/>
+      <GeometryDrawing Brush="#167A78" Geometry="M16,3 L28,27 16,21Z"/>
+    </DrawingGroup></DrawingImage.Drawing></DrawingImage>
+  </Window.Icon>
+  <Window.Resources>
+    <SolidColorBrush x:Key="Quiet" Color="#A0AEC3"/>
+    <SolidColorBrush x:Key="Mint" Color="#67E3CF"/>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#243144"/><Setter Property="Foreground" Value="#E6EFFB"/>
+      <Setter Property="Padding" Value="15,9"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="Button">
+          <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".84"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".65"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value=".44"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ListBox">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="#DFE8F3"/><Setter Property="Padding" Value="0"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ScrollViewer.CanContentScroll" Value="False"/>
+    </Style>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Margin" Value="0,0,0,5"/><Setter Property="Padding" Value="12,10"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#CED8E6"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border x:Name="Frame" Background="Transparent" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1"
+                Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="#1C2839"/></Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Frame" Property="Background" Value="#143336"/>
+            <Setter TargetName="Frame" Property="BorderBrush" Value="#275451"/>
+            <Setter Property="Foreground" Value="{StaticResource Mint}"/>
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#72BDCC"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Small" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{StaticResource Quiet}"/>
+    </Style>
+    <Style TargetType="ScrollBar" x:Key="{x:Type ScrollBar}">
+      <Setter Property="Width" Value="8"/><Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Track Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+            <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+              <Border CornerRadius="3" Margin="2,0,0,0" Background="#415469"/>
+            </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid x:Name="Surface" Background="#10151E" TextElement.Foreground="#F2F6FB" TextElement.FontFamily="Segoe UI"
+        TextElement.FontSize="14" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="204"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="#0B1019" BorderThickness="0,0,1,0" BorderBrush="#222C39" Padding="15,23,15,15">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,0,34">
+          <Viewbox Width="32" Height="35"><Canvas Width="36" Height="39">
+            <Path Fill="#66E9D0" Data="M1,35 18,1 35,35 18,26Z"/>
+            <Path Fill="#189994" Data="M18,1 35,35 18,26Z"/>
+            <Path Stroke="#0B1019" StrokeThickness="2" Data="M4,32 18,19 32,32"/>
+          </Canvas></Viewbox>
+          <StackPanel Margin="11,-4,0,0"><TextBlock Text="EveOS" FontWeight="Bold" FontSize="21"/>
+            <TextBlock Text="S T A R T E R" Foreground="{StaticResource Quiet}" FontSize="10"/></StackPanel>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <Border Height="1" Background="#243043" Margin="0,0,0,10"/>
+          <Button x:Name="Folder" Background="Transparent" Foreground="#B2C0D3" HorizontalContentAlignment="Left" Padding="12,8">
+            <StackPanel Orientation="Horizontal"><Path Stroke="#AFBED3" StrokeThickness="1.3" Data="M1,2 H6 L8,4 H15 V14 H1Z M1,6 H15" VerticalAlignment="Center"/><TextBlock Text="Папка проекта" Margin="10,0,0,0"/></StackPanel>
+          </Button>
+          <Button x:Name="Logs" Background="Transparent" Foreground="#B2C0D3" HorizontalContentAlignment="Left" Padding="12,8">
+            <StackPanel Orientation="Horizontal"><Path Stroke="#AFBED3" StrokeThickness="1.3" Data="M2,1 H13 V15 H2Z M5,5 H10 M5,8 H10 M5,11 H9" VerticalAlignment="Center"/><TextBlock Text="Журналы" Margin="12,0,0,0"/></StackPanel>
+          </Button>
+        </StackPanel>
+        <ListBox x:Name="Groups">
+          <ListBox.ItemTemplate><DataTemplate>
+            <DockPanel><TextBlock Text="{Binding Symbol}" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="29" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/></DockPanel>
+          </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+    <Grid Grid.Column="1" Margin="25,22,25,17">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,19">
+        <Border DockPanel.Dock="Right" Background="#18212F" CornerRadius="8" BorderBrush="#2D384A" BorderThickness="1" Padding="12,0" Width="241" Height="38">
+          <DockPanel>
+            <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Foreground="#8AA1BB" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <Button x:Name="Clear" DockPanel.Dock="Right" Background="Transparent" FontFamily="Segoe MDL2 Assets" Content="&#xE711;" FontSize="11" Padding="5" Visibility="Collapsed"/>
+            <Grid><TextBlock x:Name="Hint" Text="Найти команду" Foreground="#8FA3BB" VerticalAlignment="Center"/>
+              <TextBox x:Name="Search" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White" VerticalContentAlignment="Center" ToolTip="Поиск по всем разделам · Ctrl+F"/>
+            </Grid>
+          </DockPanel>
+        </Border>
+        <StackPanel Orientation="Horizontal"><TextBlock x:Name="Heading" FontSize="25" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Count" Foreground="{StaticResource Quiet}" FontSize="14" Margin="12,8,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+      </DockPanel>
+      <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="0.86*" MinWidth="250"/><ColumnDefinition Width="1.55*"/></Grid.ColumnDefinitions>
+        <Grid Margin="0,0,17,0">
+          <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Grid.Row="1" x:Name="Quick">
+            <TextBlock Text="БЫСТРЫЙ ДОСТУП" Style="{StaticResource Small}" Margin="12,0,0,10"/>
+            <Button x:Name="ToErrors" HorizontalContentAlignment="Stretch" FontSize="13" Padding="12,9" Background="#192331" Margin="0,0,0,6">
+              <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Последние ошибки"/></DockPanel>
+            </Button>
+            <Button x:Name="ToBuild" HorizontalContentAlignment="Stretch" FontSize="13" Padding="12,9" Background="#192331" Margin="0,0,0,6">
+              <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Сборка DirectPilot"/></DockPanel>
+            </Button>
+            <Button x:Name="ToShadow" HorizontalContentAlignment="Stretch" FontSize="13" Padding="12,9" Background="#192331">
+              <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Запись Shadow"/></DockPanel>
+            </Button>
+          </StackPanel>
+          <ListBox x:Name="Runners" Padding="0">
+            <ListBox.ItemTemplate><DataTemplate>
+              <StackPanel>
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="15"/>
+                <TextBlock Foreground="#97AABF" FontSize="12" FontFamily="Consolas" Margin="0,5,0,1" TextTrimming="CharacterEllipsis"><Run Text="{Binding Name,Mode=OneWay}"/><Run Text=".cmd"/></TextBlock>
+              </StackPanel>
+            </DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="Empty" Text="Команд не найдено" Foreground="{StaticResource Quiet}" Visibility="Collapsed" Margin="4,15,0,0"/>
+        </Grid>
+        <Border Grid.Column="1" Background="#161F2C" CornerRadius="14" BorderThickness="1" BorderBrush="#2A3849">
+          <Grid x:Name="Detail">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border CornerRadius="13,13,0,0" Padding="22,18,22,14">
+              <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,.8">
+                <GradientStop Color="#20334A"/><GradientStop Color="#162B36" Offset="1"/>
+              </LinearGradientBrush></Border.Background>
+              <Grid>
+                <Viewbox Width="110" Height="56" HorizontalAlignment="Right" VerticalAlignment="Top">
+                  <Canvas Width="116" Height="60">
+                    <Ellipse Width="97" Height="37" Canvas.Left="12" Canvas.Top="12" Stroke="#41858C" RenderTransformOrigin=".5,.5"><Ellipse.RenderTransform><RotateTransform Angle="-25"/></Ellipse.RenderTransform></Ellipse>
+                    <Ellipse Width="60" Height="25" Canvas.Left="31" Canvas.Top="18" Stroke="#437180" RenderTransformOrigin=".5,.5"><Ellipse.RenderTransform><RotateTransform Angle="-25"/></Ellipse.RenderTransform></Ellipse>
+                    <Ellipse Width="26" Height="26" Canvas.Left="47" Canvas.Top="17"><Ellipse.Fill><LinearGradientBrush StartPoint="0,0" EndPoint=".9,.8"><GradientStop Color="#86EBDC"/><GradientStop Color="#275B74" Offset=".85"/></LinearGradientBrush></Ellipse.Fill></Ellipse>
+                    <Path Fill="#93FFEE" Data="M89,7 L106,1 94,14 94,9Z"/>
+                    <Path Fill="#80BAC5" Data="M15,6 h2 v2 h-2 Z M108,40 h2 v2 h-2 Z M7,34 h2 v2 h-2 Z M85,50 h2 v2 h-2 Z"/>
+                  </Canvas>
+                </Viewbox>
+                <StackPanel Margin="0,0,110,0" VerticalAlignment="Center">
+                  <TextBlock x:Name="Mode" Style="{StaticResource Small}" Foreground="{StaticResource Mint}"/>
+                  <TextBlock x:Name="Title" FontSize="21" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <Grid Grid.Row="1" Margin="21,14,21,10">
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+              <TextBlock x:Name="Note" Foreground="#B6C5D9" FontSize="13" TextWrapping="Wrap" LineHeight="19"/>
+              <TextBlock Grid.Row="1" Text="РЕЖИМ ЗАПУСКА" Style="{StaticResource Small}" Margin="0,14,0,8"/>
+              <ListBox x:Name="Modes" Grid.Row="2">
+                <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                  <Setter Property="Padding" Value="11,7"/><Setter Property="Margin" Value="0,0,0,3"/>
+                </Style></ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate><DataTemplate>
+                  <DockPanel><Grid Width="15" Height="15" Margin="0,0,10,0">
+                    <Ellipse Stroke="#7A93A8" StrokeThickness="1.2"/>
+                    <Ellipse Width="8" Height="8" Fill="{StaticResource Mint}">
+                      <Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Visibility" Value="Hidden"/><Style.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                      </Style.Triggers></Style></Ellipse.Style>
+                    </Ellipse>
+                  </Grid><TextBlock Text="{Binding Title}" TextWrapping="Wrap"/></DockPanel>
+                </DataTemplate></ListBox.ItemTemplate>
+              </ListBox>
+            </Grid>
+            <StackPanel Grid.Row="2" Margin="21,0,21,20">
+              <Border Background="#0E1621" CornerRadius="7" Padding="12,10" Margin="0,0,0,14">
+                <DockPanel>
+                  <Button x:Name="Copy" DockPanel.Dock="Right" Content="&#xE8C8;" ToolTip="Копировать команду" Padding="6" FontFamily="Segoe MDL2 Assets" Background="Transparent" Foreground="#9CB0C6"/>
+                  <TextBlock x:Name="Command" FontSize="13" FontFamily="Consolas" VerticalAlignment="Center" Foreground="#C2CFDE" TextWrapping="Wrap"/>
+                </DockPanel>
+              </Border>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Button x:Name="Check" Content="Проверить" Padding="18,11" Margin="0,0,10,0"/>
+                <Button x:Name="Launch" Grid.Column="1" Background="{StaticResource Mint}" Foreground="#0A2C2E" Padding="12,11">
+                  <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE768;" VerticalAlignment="Center" FontSize="14" Margin="0,0,9,0"/><TextBlock x:Name="Action"/></StackPanel>
+                </Button>
+              </Grid>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </Grid>
+      <Border Grid.Row="2" Margin="0,15,0,0" Background="#0B121B" CornerRadius="9" BorderBrush="#243143" BorderThickness="1">
+        <StackPanel>
+          <Button x:Name="Toggle" Padding="14,10" HorizontalContentAlignment="Stretch" Background="Transparent">
+            <DockPanel>
+              <Ellipse x:Name="Dot" Fill="{StaticResource Mint}" Width="7" Height="7" Margin="0,0,10,0"/>
+              <TextBlock DockPanel.Dock="Right" x:Name="Chevron" FontFamily="Segoe MDL2 Assets" FontSize="11" Text="&#xE70E;" VerticalAlignment="Center"/>
+              <TextBlock DockPanel.Dock="Right" Text="Вывод" Foreground="{StaticResource Quiet}" Margin="10,0" FontSize="12"/>
+              <TextBlock x:Name="Status" Text="Готово к запуску" Foreground="#BDCAD9" FontSize="13" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </Button>
+          <TextBox x:Name="Output" FontSize="12" FontFamily="Consolas" Background="Transparent" Foreground="#CBDAEA" IsReadOnly="True"
+                   BorderThickness="0" Padding="13,0,13,9" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Visibility="Collapsed" Height="120"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

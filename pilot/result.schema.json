@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["done", "blocked", "uncertain", "need_order"]
+    },
+    "frame": {
+      "type": ["integer", "null"],
+      "description": "Номер кадра EveOS, подтверждающего наблюдение. Если такого кадра нет, верни null."
+    },
+    "fact": {
+      "type": ["string", "null"],
+      "description": "Один подтверждённый факт о состоянии игры. Без плана и пересказа действий."
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "При done верни null. Иначе укажи код отказа, причину неопределённости или недостающее решение."
+    }
+  },
+  "required": ["status", "frame", "fact", "reason"]
+}

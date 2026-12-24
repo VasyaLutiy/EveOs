@@ -1,0 +1,928 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Map = System.Collections.Generic.Dictionary<string, object>;
+
+namespace EveOS
+{
+    sealed class RegionSpec
+    {
+        public string Name;
+        public Rectangle Bounds;
+        public static List<RegionSpec> Read(Map args, int w, int h)
+        {
+            var list = new List<RegionSpec>();
+            if (!args.ContainsKey("regions"))
+            {
+                list.Add(new RegionSpec { Name="client", Bounds=new Rectangle(0,0,w,h) });
+                return list;
+            }
+            long total=0;
+            foreach (object item in args.Items("regions", 8))
+            {
+                Map r = item.AsMap();
+                r.Only("name x y width height");
+                string name = r.Str("name");
+                if (list.Any(v => v.Name == name)) throw new ArgumentException("duplicate_region");
+                int x = r.Num("x",0,w-1), y = r.Num("y",0,h-1);
+                var rect = new Rectangle(x,y,r.Num("width",1,w-x),r.Num("height",1,h-y));
+                total += (long)rect.Width * rect.Height;
+                if (total > 20000000) throw new ArgumentException("too_many_pixels");
+                list.Add(new RegionSpec { Name=name, Bounds=rect });
+            }
+            return list;
+        }
+    }
+
+    sealed class Session
+    {
+        readonly Device device;
+        readonly PointerMotion pointer;
+        readonly CaptureProfiles profiles;
+        readonly string mode;
+        public readonly string DefaultSpeed;
+        public readonly KeyBindings Bindings;
+        public bool PressEnabled { get { return Bindings!=null; } }
+        public bool CombatEnabled { get { return PressEnabled && Bindings.Combat!=null; } }
+        public readonly bool FocusEnabled;
+        public bool MouseSimulation { get { return mode=="mouse" && device is Demo; } }
+#if DSCAN
+        internal Device ScanDevice { get { return device; } }
+        internal Action<Bitmap> ObserveFrame { get; set; }
+        ShipHud keyboardSource;
+        internal Func<string,string> ModuleState;
+        internal Func<ShipHud> ModuleSample;
+        internal Action<string> GuardFailed { get; set; }
+        internal void InvalidateScanSource()
+        {
+            usableFrame=0;
+            pointerSource=null;
+            pointer.Invalidate();
+        }
+        internal PointerMotion ScanPointer { get { return pointer; } }
+        internal void StopScanFault(bool releaseFailed) { Halted=true; ReleaseFailed|=releaseFailed; }
+#endif
+        readonly Dictionary<string,int> operations = new Dictionary<string,int>();
+        int sourceCall,sourceImage,lastChangeCall;
+        long sourceAt,changedAt;
+        string lastChange;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        public readonly string Id = Guid.NewGuid().ToString("N");
+        public bool Halted { get; private set; }
+        internal volatile string ControlLossReason;
+        internal bool LostControl { get { return ControlLossReason!=null; } }
+        internal void NoteGuardFailure(string reason,bool passiveFocus=false)
+        {
+            if(reason=="focus_or_geometry_changed" || reason=="wrong_foreground_client" ||
+#if DIRECT_PILOT
+                reason=="no_foreground_window" ||
+#endif
+                reason=="pointer_moved" || reason=="cursor_unavailable" || reason=="geometry_changed" || reason=="cursor_outside_client" ||
+                reason=="operator_input" || reason=="point_obstructed" || reason=="eve_focus_timeout" || reason=="focus_lost")
+            {
+#if DIRECT_PILOT
+                // A passive pause can escalate to a hard loss, never the reverse.
+                if(!LostControl || (FocusPaused && !passiveFocus)){
+                    FocusPaused=passiveFocus;
+                    ControlLossReason=reason;
+                    usableFrame=DirectFrame=0;
+                    pointerSource=null;
+                    if(pointer!=null)pointer.Invalidate();
+                }
+#else
+                if(!LostControl)ControlLossReason=reason;
+#endif
+#if DSCAN
+                if(GuardFailed!=null)GuardFailed(reason);
+#endif
+            }
+        }
+        public bool ReleaseFailed { get; private set; }
+        public bool MonitorsEscape { get { return mode=="live" || pointer!=null; } }
+        public bool EmergencyPressed() { return MonitorsEscape && device.EmergencyHeld(); }
+        internal string EmergencyReason { get { return device.PanicChord?"ctrl_shift_f12":"escape"; } }
+        internal void UsePanicChord() { device.PanicChord=true; }
+        internal bool AutoMoveAway { get; set; }
+        static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
+        const int MaxAge = 30000;
+        long lastAt;
+        int counter, usableFrame;
+#if DIRECT_PILOT
+        internal bool FocusPaused {get;private set;}
+        internal const string FocusRecovery="Paused. Do not retry interrupted input. On return from chat for the operator's task, call focus_game once. Inspect its new FULL and reassess. Restart required monitors explicitly.";
+        internal const string ControlRecovery="Stop. Do not retry or refocus. The operator must restart Direct Pilot and issue a new order. Then obtain a new full frame.";
+        internal int DirectFrame {get;private set;}
+        internal bool CurrentFull(int frame){return frame>0 && frame==DirectFrame && frame==usableFrame;}
+#endif
+        string Recovery(string fallback)
+        {
+#if DIRECT_PILOT
+            if(LostControl && !ReleaseFailed && !Halted)return FocusPaused?FocusRecovery:ControlRecovery;
+#endif
+            return fallback;
+        }
+        List<RegionSpec> pointerSource;
+        bool UsesImageTarget { get { return mode=="hover" || mode=="click" || mode=="mouse"; } }
+        public Session(string mode, int pid,bool fast=false,KeyBindings bindings=null,bool focus=false) : this(mode,mode=="demo" ? (Device)new Demo() : new EveWindow(pid,bindings),fast,bindings,focus) {}
+        internal Session(string mode, Device device,bool fast=false,KeyBindings bindings=null,bool focus=false)
+        {
+            this.mode=mode;
+            FocusEnabled=mode=="mouse" && focus;
+            DefaultSpeed=mode=="mouse" && fast ? "fast" : "normal";
+            Bindings=mode=="mouse"?bindings:null;
+            profiles=new CaptureProfiles(mode!="demo");
+            this.device=device;
+            if (mode=="pointer" || UsesImageTarget) pointer=new PointerMotion(device);
+        }
+        public static object Report(object details, bool error)
+        {
+            return new { content=new object[] { new { type="text", text=Json.Encode(details) } }, isError=error };
+        }
+        void SourceChanged(CallTrace trace,string action)
+        {
+            if (trace==null) return;
+            lastChangeCall=trace.Id;
+            lastChange=action;
+            changedAt=Stopwatch.GetTimestamp();
+            if (action=="screenshot" || action=="get_cursor" || action=="focus_game")
+            {
+                sourceCall=trace.Id; sourceAt=changedAt; sourceImage=0;
+            }
+        }
+        void CheckOperation(string op,CallTrace trace)
+        {
+            int first;
+            if (operations.TryGetValue(op,out first))
+            {
+                if (trace!=null) trace.Fields["operationCallId"]=first;
+                throw new InvalidOperationException("operation_already_seen");
+            }
+            if (operations.Count>=50000) throw new InvalidOperationException("restart_session");
+        }
+        void ReserveOperation(string op,CallTrace trace)
+        {
+            operations.Add(op,trace==null?0:trace.Id);
+            if (trace!=null) trace.Fields["operationCallId"]=trace.Id;
+        }
+        static void WaitForFocus(EveWindow win,int wait,CancellationToken token,CallTrace trace)
+        {
+            if (trace==null) { win.WaitForActive(wait,token); return; }
+            trace.Stage="focus";
+            long t=Stopwatch.GetTimestamp();
+            try { win.WaitForActive(wait,token); }
+            finally { trace.Fields["focusWaitMs"]=trace.Since(t); }
+            trace.Stage="observe";
+        }
+        public object Call(string tool, Map args, CancellationToken token,CallTrace trace=null,Func<Bitmap,string> verifyImage=null)
+        {
+            string requestedTool=tool,command=null;
+            bool focus=tool=="focus_game",preparing=false;
+            bool hacking=tool=="hacking_vision";
+            if (focus || hacking) tool="screenshot";
+            bool shortcut=tool=="shortcut";
+            if (shortcut) tool=args.ContainsKey("x") || args.ContainsKey("y") ? "click" : "press_key";
+            var win = device as EveWindow;
+            var exec = new Execution(device, token);
+            string op=null;
+            bool attempted=false;
+            bool checkingDevice=false;
+            bool readingKeyboard=false;
+            bool moving=false;
+            bool canWait=mode=="capture" || pointer!=null;
+            bool gestureTool=tool=="click" || tool=="drag" || tool=="scroll";
+            bool targeting=tool=="hover" || gestureTool;
+            bool bookmark=tool=="type_bookmark";
+            bool keyTool=tool=="press_key" || bookmark;
+            bool fromFrame=targeting || keyTool;
+            bool inputCompleted=false;
+            string visualStatus="no_frame";
+            KeyPress press=null;
+#if DSCAN
+            ModuleRequest module=null;
+#endif
+            string speed=DefaultSpeed;
+            MouseGesture gesture=null;
+            int sourceFrame=0, targetX=0, targetY=0, targetWait=0;
+            long waited=0;
+            object motion=null,awayMotion=null;
+            Point? away=null;
+            Map cursor=null;
+            try
+            {
+                if (trace!=null)
+                {
+                    device.Trace=trace;
+                    trace.Enter();
+                    if (MouseSimulation) trace.Geometry(0,0,device.Width,device.Height,(uint)device.Dpi);
+                    if ((fromFrame || tool=="move_cursor") && sourceCall!=0)
+                    {
+                        trace.Fields["latestSourceCallId"]=sourceCall;
+                        trace.Fields["latestSourceAgeMs"]=trace.Since(sourceAt);
+                        if (sourceImage!=0) trace.Fields["latestFrameId"]=sourceImage;
+                        trace.Fields["lastSourceChange"]=lastChange;
+                        trace.Fields["lastChangeCallId"]=lastChangeCall;
+                        trace.Fields["sinceChangeMs"]=trace.Since(changedAt);
+                    }
+                }
+                if (!Tools.Allows(mode,requestedTool,PressEnabled,CombatEnabled,FocusEnabled)) throw new ArgumentException("unknown_tool");
+                if (focus) args.Only("waitForActiveMs");
+                if (hacking) args.Only("format");
+                bool sampleForMove=tool=="get_cursor" && Tools.Allows(mode,"move_cursor");
+                if (pointer!=null && (tool=="screenshot" || sampleForMove))
+                {
+                    pointer.Invalidate();
+                    usableFrame=0;
+                    SourceChanged(trace,requestedTool);
+                }
+                token.ThrowIfCancellationRequested();
+                if (win != null) win.Enter();
+                if (tool=="get_window")
+                {
+                    if (mode=="demo" && args.Count!=0)
+                    {
+                        args.Only("demoA demoB");
+                        bool match=((Demo)device).Match(args.Str("demoA"),args.Str("demoB"));
+                        return Report(new {mode=mode,sessionId=Id, window=device.Describe(),verified=match},false);
+                    }
+                    args.Only("");
+                    if (CombatEnabled)
+                        return Report(new {mode=mode,sessionId=Id,defaultSpeed=DefaultSpeed,pressEnabled=true,
+                            emergencyStop=EmergencyReason,escCancelsOnly=device.PanicChord,
+#if DIRECT_PILOT
+                            controlLost=LostControl && !FocusPaused,controlLossReason=ControlLossReason,
+                            focusPaused=FocusPaused,recovery=LostControl?Recovery("stopped"):null,
+#endif
+                            autoMoveAway=AutoMoveAway,
+                            allowedKeys=Bindings.Names,allowedClickModifiers=Bindings.ClickModifiers,combat=Bindings.Combat.Describe(),
+#if DSCAN
+                            pilotProfile=Bindings.PilotInfo,keyboard=Bindings.Keyboard==null?null:Bindings.Keyboard.Describe(),keyboardError=Bindings.KeyboardError,
+#endif
+                            window=device.Describe(),profiles=profiles.Describe()},false);
+                    if (mode=="mouse")
+                        return Report(new {mode=mode,sessionId=Id,defaultSpeed=DefaultSpeed,pressEnabled=PressEnabled,
+                            allowedKeys=PressEnabled?Bindings.Names:new string[0],
+                            allowedClickModifiers=PressEnabled?Bindings.ClickModifiers:new string[0],
+                            window=device.Describe(),profiles=profiles.Describe()},false);
+                    return Report(new {mode=mode,sessionId=Id,window=device.Describe(),profiles=profiles.Describe()},false);
+                }
+                if (tool=="get_keyboard")
+                {
+                    args.Only("keys waitForActiveMs");
+                    int wait=args.Num("waitForActiveMs",0,30000,0);
+                    var keys=args.ContainsKey("keys")
+                        ? args.Items("keys",Tools.MaxKeyboardKeys).Select(k=>k as string).ToArray()
+                        : new string[0];
+                    if (keys.Any(k=>!Step.ObservableKeys.Contains(k))) throw new ArgumentException("unsupported_key");
+                    if (keys.Distinct().Count()!=keys.Length) throw new ArgumentException("duplicate_key");
+                    readingKeyboard=true;
+                    if (win!=null) WaitForFocus(win,wait,token,trace);
+                    token.ThrowIfCancellationRequested();
+                    var sample=device.ReadKeyboard(keys);
+                    token.ThrowIfCancellationRequested();
+                    sample["mode"]=mode;
+                    sample["sessionId"]=Id;
+                    return Report(sample,false);
+                }
+                if (tool=="get_cursor")
+                {
+                    args.Only(canWait ? "waitForActiveMs" : "");
+                    if (canWait && win!=null)
+                        WaitForFocus(win,args.Num("waitForActiveMs",0,30000,0),token,trace);
+                    token.ThrowIfCancellationRequested();
+                    if (trace!=null && sampleForMove) sourceAt=Stopwatch.GetTimestamp();
+                    var sample=sampleForMove ? pointer.Observe(clock.ElapsedMilliseconds) : device.ReadCursor();
+                    token.ThrowIfCancellationRequested();
+                    sample["mode"]=mode;
+                    sample["sessionId"]=Id;
+                    return Report(sample,false);
+                }
+                if (tool=="move_cursor" && pointer!=null)
+                {
+                    if (mode=="mouse" && usableFrame!=0) throw new InvalidOperationException("get_cursor_required");
+                    moving=true;
+                    if (trace!=null) trace.Stage="move";
+                    object result=pointer.Move(args,Id,clock.ElapsedMilliseconds,token,mode,false,speed);
+                    inputCompleted=true; visualStatus="not_checked";
+                    if (trace!=null) trace.Status="verified";
+                    return Report(result,false);
+                }
+                bool action = tool != "screenshot" && !fromFrame;
+                if (fromFrame)
+                {
+                    if (args.Str("sessionId")!=Id) throw new InvalidOperationException("wrong_session");
+                    if (gestureTool || keyTool)
+                    {
+                        op=args.Str("operationId");
+                        CheckOperation(op,trace);
+                    }
+                    sourceFrame=args.Num("sourceFrameId",1,int.MaxValue);
+                    if (sourceFrame!=usableFrame || pointerSource==null) throw new InvalidOperationException("stale_frame");
+                    // Spend a matching source before validating the rest. Replays never move.
+                    usableFrame=0;
+                    SourceChanged(trace,"consumed");
+                }
+                if (shortcut)
+                {
+                    args=Bindings.Combat.Translate(args,targeting,out command);
+                    if (trace!=null) trace.Fields["command"]=command;
+                }
+                if (keyTool)
+                {
+#if DSCAN
+                    if(requestedTool=="press_key" && Bindings.Keyboard!=null)
+                        module=Bindings.Keyboard.Prepare(ref args,keyboardSource);
+#endif
+                    press=bookmark?new KeyPress(args,device):new KeyPress(args,Bindings);
+                    targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,bookmark?250:KeyPress.DefaultWaitMs);
+                }
+                else if (targeting)
+                {
+                    if (mode=="mouse") speed=MouseTiming.Resolve(tool,ref args,DefaultSpeed);
+                    targetX=args.Num("x",0,device.Width-1);
+                    targetY=args.Num("y",0,device.Height-1);
+                    if(mode=="mouse" && tool=="click" && !shortcut)
+                    {
+                        bool plain=args.Str("kind")=="left" && !args.ContainsKey("modifier");
+                        bool enabled=plain && AutoMoveAway;
+                        if(args.ContainsKey("moveAway"))
+                        {
+                            if(!(args["moveAway"] is bool)) throw new ArgumentException("invalid_moveAway");
+                            enabled=(bool)args["moveAway"];
+                            if(enabled && !plain) throw new ArgumentException("move_away_requires_plain_left");
+                            args.Remove("moveAway");
+                        }
+                        if(enabled)
+                        {
+                            foreach(var offset in AwayOffsets)
+                            {
+                                var candidate=new Point(targetX+offset.X,targetY+offset.Y);
+                                if(pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY) && r.Bounds.Contains(candidate)))
+                                { away=candidate; break; }
+                            }
+                            if(trace!=null) trace.Fields["moveAwayPlanned"]=away.HasValue;
+                        }
+                    }
+                    if (gestureTool) gesture=new MouseGesture(tool,args,targetX,targetY,device.Width,device.Height,speed,Bindings);
+                    else args.Only("sessionId sourceFrameId x y durationMs waitAfterMs regions format");
+                    targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,tool=="hover" ? 1000 : tool=="click" ? 700 : 350);
+                    if (!pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY)))
+                        throw new ArgumentException("target_not_in_source");
+                    if (tool=="drag" && !pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY) &&
+                        r.Bounds.Contains(gesture.EndX,gesture.EndY))) throw new ArgumentException("drag_not_in_source");
+                }
+                string profile=args.ContainsKey("profile") ? args.Str("profile").ToUpperInvariant() : null;
+                bool configure=profile!=null && args.ContainsKey("regions");
+                string format=args.Str("format","jpeg");
+                if (format!="jpeg" && format!="png") throw new ArgumentException("invalid_format");
+                if (action)
+                {
+                    args.Only("sessionId sourceFrameId operationId steps waitAfterMs regions format stop");
+                    if (args.ContainsKey("stop") && (tool!="execute_sequence" || !Object.Equals(args.Get("stop"),false)))
+                        throw new ArgumentException("invalid_stop");
+                    if (mode!="live" && mode!="demo") throw new InvalidOperationException("actions_disabled");
+                    if (args.Str("sessionId")!=Id) throw new InvalidOperationException("wrong_session");
+                    op=args.Str("operationId");
+                    CheckOperation(op,trace);
+                    if (args.Num("sourceFrameId",1,int.MaxValue)!=usableFrame)
+                        throw new InvalidOperationException("stale_frame");
+                }
+                else if (!fromFrame)
+                {
+                    args.Only(canWait ? "regions format profile waitForActiveMs" : "regions format profile");
+                    usableFrame=0;
+                    if (focus)
+                    {
+                        int wait=args.Num("waitForActiveMs",0,30000,15000);
+                        preparing=true;
+                        pointer.Prepare(wait,token
+#if DIRECT_PILOT
+                            ,FocusPaused
+#endif
+                        );
+                    }
+                    else if (canWait && win!=null) WaitForFocus(win,args.Num("waitForActiveMs",0,30000,0),token,trace);
+                    if (UsesImageTarget)
+                    {
+                        if (trace!=null) sourceAt=Stopwatch.GetTimestamp();
+                        cursor=pointer.Observe(clock.ElapsedMilliseconds,focus);
+                        if (focus)
+                        {
+                            targetX=(int)cursor["x"]; targetY=(int)cursor["y"];
+                            if (!(bool)cursor["insideClient"]) throw new InvalidOperationException("cursor_outside_client");
+                            pointer.CheckAt(targetX,targetY,token);
+                        }
+                        if (mode=="mouse") cursor.Remove("cursorId");
+                    }
+                    else device.BeginFrame();
+                }
+                var regions=profiles.Resolve(profile,args,device.Width,device.Height,device.Dpi);
+                KeyBurst burst=null;
+                if(keyTool && args.ContainsKey("burst")) {
+                    if(requestedTool!="press_key" || verifyImage!=null || args.ContainsKey("waitAfterMs") || regions.Count!=1)
+                        throw new ArgumentException("invalid_burst");
+                    burst=new KeyBurst(args["burst"].AsMap(),regions[0],format);
+                }
+                var start=clock.ElapsedMilliseconds;
+                if (trace!=null)
+                {
+                    trace.Fields["format"]=format;
+                    trace.Fields["regionCount"]=regions.Count;
+                    if (fromFrame && burst==null) trace.Fields["waitAfterMs"]=targetWait;
+                    if (targeting) trace.Fields["speed"]=speed;
+                    if (gesture!=null)
+                    {
+                        trace.Fields["kind"]=gesture.Kind;
+                    }
+                    if (press!=null) { trace.Fields["key"]=press.Name; trace.Fields["holdMs"]=press.HoldMs; }
+                    trace.Stage="before_input";
+                }
+                if (keyTool)
+                {
+                    pointer.ConsumeStationarySource(start,out targetX,out targetY);
+                    ReserveOperation(op,trace);
+#if DSCAN
+                    if(module!=null){
+                        pointer.CheckAt(targetX,targetY,token);
+                        if(ModuleSample==null)throw new InvalidOperationException("module_profile_unrecognized");
+                        bool needed=module.NeedsPress(ModuleSample(),ModuleState);
+                        pointer.CheckAt(targetX,targetY,token);
+                        if(clock.ElapsedMilliseconds-lastAt>MaxAge)throw new InvalidOperationException("expired_frame");
+                        if(!needed){
+                            visualStatus="confirmed";
+                            if(trace!=null)trace.Status="verified";
+                            return module.Reply(Id,op,sourceFrame,"already_satisfied",module.Before,0,0,clock.ElapsedMilliseconds-start);
+                        }
+                    }
+#endif
+                    if(burst!=null) {
+                        var series=burst.Run(device,press,pointer,targetX,targetY,token,trace,Id,op,sourceFrame,ref counter);
+                        inputCompleted=press.InputCompleted;visualStatus="not_checked";
+                        return series;
+                    }
+                    press.Run(device,pointer,targetX,targetY,token);
+                    inputCompleted=press.InputCompleted;
+                    if (trace!=null) trace.Waiting();
+                    waited=pointer.WaitAt(targetX,targetY,targetWait,token);
+                }
+                else if (targeting)
+                {
+                    if (gesture==null && !regions.Any(r=>r.Bounds.Contains(targetX,targetY)))
+                        throw new ArgumentException("target_not_in_output");
+                    if (gesture!=null) gesture.CheckKeyAvailable(device);
+                    if (gesture!=null) ReserveOperation(op,trace);
+                    moving=true;
+                    if (trace!=null) trace.Stage="move";
+                    motion=pointer.Move(args,Id,start,token,mode,true,speed);
+                    inputCompleted=gesture==null;
+                    if (gesture!=null)
+                    {
+                        if (trace!=null) trace.Stage="before_input";
+                        gesture.Run(device,pointer,targetX,targetY,token);
+                        inputCompleted=true;
+                        targetX=gesture.EndX;
+                        targetY=gesture.EndY;
+                        if(away.HasValue)
+                        {
+                            if(trace!=null) trace.Stage="move_away";
+                            awayMotion=pointer.MoveAway(targetX,targetY,away.Value.X,away.Value.Y,token);
+                            targetX=away.Value.X;
+                            targetY=away.Value.Y;
+                            if(trace!=null) trace.Fields["movedAway"]=true;
+                        }
+                    }
+                    if (trace!=null) trace.Waiting();
+                    waited=pointer.WaitAt(targetX,targetY,targetWait,token);
+                }
+                if (action)
+                {
+                    int wait=args.Num("waitAfterMs",0,5000,0);
+                    var steps=Step.Parse(tool,args,device.Width,device.Height,wait);
+                    if (clock.ElapsedMilliseconds-lastAt > MaxAge) throw new InvalidOperationException("expired_frame");
+                    checkingDevice=true;
+                    exec.Check();
+                    ReserveOperation(op,trace);
+                    attempted=true;
+                    usableFrame=0;
+                    exec.Run(steps,wait);
+                    inputCompleted=exec.InputCompleted;
+                }
+                token.ThrowIfCancellationRequested();
+                long before=clock.ElapsedMilliseconds;
+                if (trace!=null)
+                {
+                    if (fromFrame) trace.Fields["waitedMs"]=waited;
+                    trace.Fields["stepsAndWaitMs"]=before-start;
+                    trace.Capturing();
+                }
+#if DSCAN
+                if(module!=null){
+                    pointer.CheckAt(targetX,targetY,token);
+                    var sample=ModuleSample();
+                    long captured=clock.ElapsedMilliseconds;
+                    string observed;
+                    string outcome=module.Result(sample,ModuleState,out observed);
+                    pointer.CheckAt(targetX,targetY,token);
+                    press.VerifyReleased(device);
+                    visualStatus=outcome;
+                    if(trace!=null){
+                        trace.Fields["captureMs"]=captured-before;
+                        trace.Status=outcome=="confirmed"?"verified":"unconfirmed";
+                    }
+                    return module.Reply(Id,op,sourceFrame,outcome,observed,press.Events,
+                        clock.ElapsedMilliseconds-captured,clock.ElapsedMilliseconds-start);
+                }
+#endif
+#if COMBAT_REFLEX
+                CombatFrameProfile.Mark("capture");
+                var localFrame=requestedTool=="screenshot" && args.Count==1 && format=="png"
+                    ? CombatFrameProfile.TakeRequest(Id) : null;
+                var combatWindow=device as EveWindow;
+                // The optimized combat crop omits the drone window. On a due
+                // drone tick use one full capture instead of a second capture.
+                bool dronePanel=localFrame!=null && localFrame.Feed!=null && localFrame.Feed.NeedsDronePanel();
+                using (var frame=localFrame!=null && combatWindow!=null && !dronePanel && !localFrame.FullOverview
+                    ? combatWindow.CaptureCombat() : device.Capture())
+#else
+                using (var frame=device.Capture())
+#endif
+                {
+#if COMBAT_REFLEX
+                    CombatFrameProfile.Mark("session");
+#endif
+                    long received=clock.ElapsedMilliseconds;
+                    if (trace!=null) { trace.Fields["captureMs"]=received-before; trace.Stage="verify_frame"; }
+                    var when=DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture);
+                    if (fromFrame || focus) pointer.CheckAt(targetX,targetY,token);
+#if DSCAN
+#if COMBAT_REFLEX
+                    if(localFrame==null || localFrame.Feed==null)
+#endif
+                    if(ObserveFrame!=null)ObserveFrame(frame);
+                    if(cursor!=null && Bindings!=null && Bindings.Keyboard!=null)
+                        keyboardSource=Bindings.Keyboard.Read(frame,device.Dpi);
+#endif
+                    int current=++counter;
+                    Map vision=null;
+                    var boardRegion=hacking?regions[0]:mode=="mouse"?
+                        regions.FirstOrDefault(r=>String.Equals(r.Name,"Board",StringComparison.OrdinalIgnoreCase)):null;
+                    // Existing Astra board crops also work without renaming them. Avoid
+                    // scanning every full desktop-sized frame on the normal capture path.
+                    bool automatic=boardRegion==null && FocusEnabled && CombatEnabled;
+                    if(automatic)
+                        boardRegion=regions.FirstOrDefault(r=>r.Bounds.Width>=716 && r.Bounds.Width<=800 &&
+                            r.Bounds.Height>=516 && r.Bounds.Height<=600);
+                    if(boardRegion!=null)
+                    {
+                        if(trace!=null) trace.Stage="hacking_vision";
+                        Rectangle bounds;
+                        vision=HackingVision.Analyze(frame,boardRegion.Bounds,current,token,out bounds);
+                        if(trace!=null) {
+                            trace.Fields["hackingVisionMs"]=vision["analysisMs"];
+                            trace.Fields["hackingStatus"]=vision["status"];
+                        }
+                        if(hacking && bounds.IsEmpty) {
+                            pointer.Invalidate();
+                            device.Check();
+                            token.ThrowIfCancellationRequested();
+                            vision.Remove("frameId");
+                            return Report(new {mode=mode,sessionId=Id,status=vision["status"],inputEvents=0,hackingVision=vision},false);
+                        }
+                        if(hacking) regions=new List<RegionSpec>{new RegionSpec{Name="Board",Bounds=bounds}};
+                        if(automatic && bounds.IsEmpty) vision=null;
+                    }
+                    var content=new List<object> { null };
+                    var details=new List<object>();
+                    long size=0;
+                    long cropTicks=0,encodeTicks=0,base64Ticks=0;
+                    if (trace!=null) trace.Stage="encode";
+#if COMBAT_REFLEX
+                    if(localFrame!=null){
+                        token.ThrowIfCancellationRequested();
+                        localFrame.Store(current,frame);
+                    }else
+#endif
+                    foreach (var region in regions)
+                    {
+                        token.ThrowIfCancellationRequested();
+#if COMBAT_REFLEX
+                        CombatFrameProfile.Mark("crop");
+#endif
+                        Rectangle rect=region.Bounds;
+                        long stamp=trace==null?0:Stopwatch.GetTimestamp();
+                        using (var part=regions.Count==1 && rect.Width==frame.Width && rect.Height==frame.Height
+                                ? null : frame.Clone(rect, PixelFormat.Format32bppRgb))
+                        using (var buffer=new MemoryStream())
+                        {
+                            if (trace!=null) { cropTicks+=Stopwatch.GetTimestamp()-stamp; stamp=Stopwatch.GetTimestamp(); }
+#if COMBAT_REFLEX
+                            CombatFrameProfile.Mark("encode");
+#endif
+                            (part ?? frame).Save(buffer, format=="png" ? ImageFormat.Png : ImageFormat.Jpeg);
+                            if (trace!=null) encodeTicks+=Stopwatch.GetTimestamp()-stamp;
+#if COMBAT_REFLEX
+                            CombatFrameProfile.Mark("session");
+#endif
+                            size+=buffer.Length;
+                            if(size>24000000) throw new InvalidOperationException("image_response_too_large");
+                            details.Add(new {name=region.Name, imageIndex=content.Count-1, x=rect.X,y=rect.Y,
+                                width=rect.Width,height=rect.Height, bytes=buffer.Length});
+                            if (trace!=null) stamp=Stopwatch.GetTimestamp();
+#if COMBAT_REFLEX
+                            CombatFrameProfile.Mark("base64");
+#endif
+                            content.Add(new {type="image", mimeType="image/"+format,
+                                data=Convert.ToBase64String(buffer.GetBuffer(),0,(int)buffer.Length)});
+#if COMBAT_REFLEX
+                            CombatFrameProfile.Mark("session");
+#endif
+                            if (trace!=null) base64Ticks+=Stopwatch.GetTimestamp()-stamp;
+                        }
+                    }
+                    if (trace!=null)
+                    {
+                        trace.Fields["cropMs"]=CallTrace.Ms(cropTicks);
+                        trace.Fields["encodeMs"]=CallTrace.Ms(encodeTicks);
+                        trace.Fields["base64Ms"]=CallTrace.Ms(base64Ticks);
+                        trace.Stage="verify_result";
+                    }
+                    if (fromFrame || focus) pointer.CheckAt(targetX,targetY,token);
+                    else device.Check();
+                    if (keyTool) press.VerifyReleased(device);
+                    token.ThrowIfCancellationRequested();
+#if COMBAT_REFLEX
+                    if(localFrame!=null && localFrame.Feed!=null){
+                        localFrame.Hud=cursor!=null && Bindings!=null && Bindings.Keyboard!=null?keyboardSource:null;
+                        localFrame.Feed.Observe(frame,device.Dpi,localFrame.Hud,dronePanel,clock.ElapsedMilliseconds-received,when);
+                        token.ThrowIfCancellationRequested();
+                    }
+#endif
+                    long ready=clock.ElapsedMilliseconds;
+                    var meta=new Map {
+                        {"mode",mode},{"sessionId",Id},{"frameId",current},{"operationId",op},
+                        {"status",fromFrame?"captured":action?"executed":"observed"},
+                        {"completedSteps",fromFrame?1:exec.Completed},
+                        {"inputEvents",keyTool?press.Events:targeting?pointer.Completed+(gesture==null?0:gesture.Events+gesture.WheelEvents+gesture.KeyEvents):exec.Events},
+                        {"clientWidth",device.Width},{"clientHeight",device.Height},{"dpi",device.Dpi},
+                        {"profile",profile},{"calibratedThisCall",configure},
+                        {"imageBytes",size},{"pixels",regions.Sum(r=>r.Bounds.Width*r.Bounds.Height)},
+                        {"receivedUtc",when},{"receivedMonotonicMs",received},{"maxSourceAgeMs",MaxAge},
+                        {"stepsAndWaitMs",before-start},{"captureMs",received-before},{"encodeAndPackMs",ready-received},
+                        {"regions",details}
+                    };
+                    if(vision!=null) meta["hackingVision"]=vision;
+#if COMBAT_REFLEX
+                    if(requestedTool=="screenshot" && localFrame==null && regions.Count==1 &&
+                       regions[0].Name=="OverviewCalibration" && regions[0].Bounds==CombatVision.CalibrationArea){
+                        meta["overviewCalibration"]=CombatVision.CalibrateOverview(frame,device.Dpi);
+                    }
+#endif
+#if DSCAN
+                    if(cursor!=null && keyboardSource!=null && Bindings!=null && Bindings.Keyboard!=null)
+                        meta["keyboardFit"]=Bindings.Keyboard.Fit(keyboardSource);
+#endif
+                    if (cursor!=null) meta["cursor"]=cursor;
+                    if (focus)
+                    {
+                        meta["active"]=true;
+                        meta["foregroundAccepted"]=device.ForegroundAccepted;
+                        meta["focusWaitMs"]=pointer.FocusWaitMs;
+                        meta["cursorMoved"]=pointer.Completed!=0;
+                        meta["inputEvents"]=meta["completedMoves"]=pointer.Completed;
+                        meta["keyEvents"]=meta["buttonEvents"]=meta["wheelEvents"]=0;
+                    }
+                    if (shortcut) meta["command"]=command;
+                    if (fromFrame)
+                    {
+                        meta["sourceFrameId"]=sourceFrame;
+                        meta["waitAfterMs"]=targetWait;
+                        meta["waitedMs"]=waited;
+                    }
+                    if (keyTool)
+                    {
+                        meta["key"]=press.Name;
+                        meta["holdMs"]=press.HoldMs;
+                        meta["heldMs"]=press.HeldMs;
+                        meta["holdCompleted"]=press.HoldCompleted;
+                        meta["keyPressMs"]=press.ElapsedMs;
+                        meta["keyEvents"]=press.Events;
+                        meta["completedPresses"]=1;
+                        if(bookmark){
+                            meta.Remove("holdMs");meta.Remove("holdCompleted");meta.Remove("heldMs");
+                            meta["charactersSent"]=press.Events/2;meta["completedPresses"]=press.Events/2;
+                            meta["textVerified"]=false;meta["saveSubmitted"]=false;
+                        }
+                        meta["releaseSucceeded"]=true;
+                        meta["completedMoves"]=meta["buttonEvents"]=meta["wheelEvents"]=0;
+                    }
+                    if (targeting)
+                    {
+                        if (mode=="mouse") meta["speed"]=speed;
+                        meta["motion"]=motion;
+                        if(tool=="click" && mode=="mouse")
+                        {
+                            meta["movedAway"]=awayMotion!=null;
+                            if(awayMotion!=null) meta["moveAwayMotion"]=awayMotion;
+                        }
+                        if (gesture!=null)
+                        {
+                            meta["kind"]=gesture.Kind;
+                            meta[tool+"Ms"]=gesture.ElapsedMs;
+                            meta["completedClicks"]=gesture.Completed;
+                            meta["completedMoves"]=pointer.Completed;
+                            meta["buttonEvents"]=gesture.Events;
+                            meta["releaseSucceeded"]=!gesture.ReleaseFailed;
+                            meta["keyEvents"]=gesture.KeyEvents;
+                            gesture.DescribeModifier(meta);
+                            meta["wheelEvents"]=gesture.WheelEvents;
+                            if (tool=="drag") meta["dragMotion"]=gesture.DragMotion;
+                            if (tool=="scroll") meta["ticksSent"]=gesture.TicksSent;
+                        }
+                    }
+                    if(fromFrame || action || focus){
+                        if(focus) inputCompleted=true;
+                        visualStatus="not_checked";
+                        if(verifyImage!=null){
+                            try{visualStatus=verifyImage(frame);}
+                            catch(Exception){visualStatus="ocr_unavailable";}
+                        }
+                        meta["inputCompleted"]=inputCompleted;
+                        meta["releaseSucceeded"]=!ReleaseFailed && exec.Released;
+                        meta["visualConfirmed"]=visualStatus=="confirmed";
+                        meta["visualStatus"]=visualStatus;
+                    }
+#if COMBAT_REFLEX
+                    CombatFrameProfile.Mark("metaEncode");
+#endif
+#if DIRECT_PILOT
+                    bool resumed=focus && FocusPaused && !Halted && !ReleaseFailed;
+                    if(resumed){
+                        token.ThrowIfCancellationRequested();
+                        meta["focusResumed"]=true;
+                        meta["focusPaused"]=false;
+                        meta["controlLost"]=false;
+                    }
+#endif
+                    content[0]=new {type="text",text=Json.Encode(meta)};
+                    // No update for invalid crops, aborted requests or failed encodings.
+                    if (configure) profiles.Save(profile,device.Width,device.Height,device.Dpi,regions);
+                    lastAt=received;
+                    if (cursor!=null) pointerSource=regions;
+#if WINDOW_OBSERVATION
+                    usableFrame=0;
+#else
+                    usableFrame=fromFrame?0:current;
+#if DIRECT_PILOT
+                    DirectFrame=tool=="screenshot" && !args.ContainsKey("regions") &&
+                        (!args.ContainsKey("profile") || Equals(args.Get("profile"),"FULL")) ? current : 0;
+                    if(resumed && CurrentFull(current)){
+                        FocusPaused=false;
+                        ControlLossReason=null;
+                    }
+#endif
+#endif
+                    if (trace!=null)
+                    {
+                        trace.Status=(string)meta["status"];
+                        trace.Fields["frameId"]=current;
+                        trace.Fields["encodeAndPackMs"]=ready-received;
+                        trace.Fields["pixels"]=meta["pixels"];
+                        trace.Fields["imageBytes"]=size;
+                        if (cursor!=null) sourceImage=current;
+                    }
+#if COMBAT_REFLEX
+                    CombatFrameProfile.Mark("channel");
+#endif
+                    return new {content=content,isError=false};
+                }
+            }
+            catch(Exception e)
+            {
+                var fault=e as PointerFault;
+                object pointerGuard=fault==null?null:fault.Describe();
+#if DIRECT_PILOT
+                bool firstLoss=!LostControl;
+#endif
+                bool observation=requestedTool=="screenshot" || requestedTool=="get_cursor" ||
+                    requestedTool=="get_keyboard" || requestedTool=="hacking_vision" || requestedTool=="get_window";
+                NoteGuardFailure(e.Message,(observation && e is FocusUnavailable) ||
+                    ((observation || (preparing && pointer.Attempts==0)) && e.Message=="eve_focus_timeout"));
+                // A stale request arriving late must not invalidate the newer frame.
+                if (checkingDevice || readingKeyboard || e is OperationCanceledException || (UsesImageTarget && tool=="screenshot")) usableFrame=0;
+                if (pointer!=null && (readingKeyboard || preparing || e is OperationCanceledException)) pointer.Invalidate();
+                bool emergency=e is OperationCanceledException && e.Message=="escape" && MonitorsEscape;
+                if (!exec.Released || (gesture!=null && gesture.ReleaseFailed) ||
+                    (press!=null && press.ReleaseFailed)) ReleaseFailed=true;
+                if (emergency || ReleaseFailed) Halted=true;
+                inputCompleted|=exec.InputCompleted || (press!=null && press.InputCompleted);
+                string why=emergency ? (device.PanicChord?"panic_stop":"escape_stop") :
+                    e is OperationCanceledException && e.Message!="escape_cancelled" ? "cancelled" : e.Message;
+#if DIRECT_PILOT
+                if(firstLoss && LostControl)
+                {
+                    GuardLog.Record(Id,new {tool=requestedTool,command,reason=ControlLossReason,
+                        sourceFrameId=sourceFrame,pointerGuard,
+                        cursorAgeMs=pointer!=null && (fromFrame || tool=="move_cursor")?
+                            (long?)pointer.SampleAge(clock.ElapsedMilliseconds):null,
+                        moveAttempts=moving || preparing?pointer.Attempts:0,
+                        completedMoves=moving || preparing?pointer.Completed:0,
+                        keyEvents=press!=null?press.Events:gesture==null?0:gesture.KeyEvents,
+                        buttonEvents=gesture==null?0:gesture.Events,wheelEvents=gesture==null?0:gesture.WheelEvents,
+                        inputCompleted,releaseSucceeded=!ReleaseFailed});
+                }
+#endif
+                if (trace!=null)
+                {
+                    trace.Fail(why,e,Halted,ReleaseFailed);
+                    if (readingKeyboard || e is OperationCanceledException || tool=="screenshot" || tool=="get_cursor")
+                        SourceChanged(trace,"invalidated");
+                }
+                if (keyTool)
+                {
+                    int events=press==null?0:press.Events;
+                    return Report(new {mode=mode,sessionId=Id,operationId=op,sourceFrameId=sourceFrame,
+                        status=press!=null && press.Attempted?"unconfirmed":"rejected",reason=why,pointerGuard,
+                        inputCompleted,visualConfirmed=false,visualStatus,
+                        holdMs=press==null?(int?)null:press.HoldMs,heldMs=press==null?null:press.HeldMs,
+                        holdCompleted=press!=null && press.HoldCompleted,keyPressMs=press==null?0:press.ElapsedMs,
+                        completedPresses=press!=null && press.Completed?1:0,inputEvents=events,keyEvents=events,
+                        completedMoves=0,buttonEvents=0,wheelEvents=0,releaseSucceeded=!ReleaseFailed,
+                        recovery=Recovery(ReleaseFailed?"Check the physical keyboard. Server stopped.":"Stop. Do not retry the key.")},true);
+                }
+                if (gestureTool)
+                {
+                    int moves=moving?pointer.Attempts:0;
+                    int buttons=gesture==null?0:gesture.Events;
+                    int keys=gesture==null?0:gesture.KeyEvents;
+                    int wheel=gesture==null?0:gesture.WheelEvents;
+                    int completed=moving?pointer.Completed:0;
+                    return Report(new {mode=mode,sessionId=Id,operationId=op,sourceFrameId=sourceFrame,
+                        status=moves>0 || (gesture!=null && gesture.Attempted)?"unconfirmed":"rejected",
+                        inputCompleted,visualConfirmed=false,visualStatus,
+                        reason=why,pointerGuard,moveAttempts=moves,completedMoves=completed,completedClicks=gesture==null?0:gesture.Completed,
+                        inputEvents=completed+buttons+wheel+keys,buttonEvents=buttons,keyEvents=keys,wheelEvents=wheel,
+                        modifier=gesture==null?null:gesture.Modifier,modifierHeldMs=gesture==null?null:gesture.ModifierHeldMs,
+                        modifierLeadActualMs=gesture==null?null:gesture.ModifierLeadActualMs,
+                        modifierTailActualMs=gesture==null?null:gesture.ModifierTailActualMs,
+                        ticksSent=gesture==null?0:gesture.TicksSent,
+                        releaseSucceeded=!ReleaseFailed,recovery=Recovery(ReleaseFailed?"Check the physical mouse and keyboard. Server stopped.":"Stop. Do not retry the gesture.")},true);
+                }
+                if (preparing && why=="eve_focus_timeout" && pointer.Attempts==0)
+                    return Report(new { mode=mode,sessionId=Id,status="rejected",reason=why,
+                        active=false,cursorMoved=false,foregroundAccepted=device.ForegroundAccepted,
+                        inputCompleted=false,releaseSucceeded=!ReleaseFailed,visualConfirmed=false,visualStatus,
+                        focusWaitMs=pointer.FocusWaitMs,moveAttempts=0,completedMoves=0,
+                        inputEvents=0,buttonEvents=0,keyEvents=0,wheelEvents=0,
+                        recovery=Recovery("Stop. Ask the operator to switch to EVE via Alt+Tab. No manual cursor movement needed. Do not retry automatically.") },true);
+                if (moving || preparing)
+                    return Report(new { mode=mode,sessionId=Id,status=pointer.Attempts>0?"unconfirmed":"rejected",
+                        inputCompleted,releaseSucceeded=!ReleaseFailed,visualConfirmed=false,visualStatus,
+                        reason=why,pointerGuard,moveAttempts=pointer.Attempts,completedMoves=pointer.Completed,inputEvents=pointer.Completed,
+                        buttonEvents=0,keyEvents=0,wheelEvents=0,recovery=Recovery("Stop. Do not retry the movement.") },true);
+                string advice=attempted?"Observe again. Do not replay input.":"Check arguments or observe again.";
+                if(tool=="hover" && why=="unexpected_field" && args.ContainsKey("operationId")){
+                    if(trace!=null)trace.Fields["unexpectedField"]="operationId";
+                    advice="Hover rejects operationId. The source frame was consumed. Do not retry automatically. "+
+                        "For a new hover decision, inspect a fresh screenshot and use sessionId, sourceFrameId, x and y. A tooltip was not verified.";
+                }
+                return Report(new {mode=mode, sessionId=Id,operationId=op, status=attempted?"unconfirmed":"rejected",
+                    inputCompleted,visualConfirmed=false,visualStatus,
+                    reason=why,pointerGuard,completedSteps=exec.Completed,inputEvents=exec.Events,releaseSucceeded=exec.Released,
+                    recovery=Recovery(advice)},true);
+            }
+            finally
+            {
+                if (win!=null) win.Leave();
+                if (trace!=null)
+                {
+                    device.Trace=null;
+                    if(fromFrame || focus || tool=="move_cursor" || attempted){
+                        trace.Fields["inputCompleted"]=inputCompleted;
+                        trace.Fields["visualConfirmed"]=visualStatus=="confirmed";
+                        trace.Fields["visualStatus"]=visualStatus;
+                    }
+                    if (trace.Fields.ContainsKey("consumedCursor") && !(trace.Reason=="cancelled" || trace.Reason=="escape_stop" || trace.Reason=="escape_cancelled" || trace.Reason=="panic_stop"))
+                        SourceChanged(trace,"consumed");
+                    if (gesture!=null)
+                    {
+                        trace.Fields[tool+"Ms"]=gesture.ElapsedMs;
+                        trace.Fields["completedClicks"]=gesture.Completed;
+                        gesture.DescribeModifier(trace.Fields);
+                    }
+                    if (press!=null)
+                    {
+                        trace.Fields["heldMs"]=press.HeldMs;
+                        trace.Fields["holdCompleted"]=press.HoldCompleted;
+                        trace.Fields["keyPressMs"]=press.ElapsedMs;
+                    }
+                    trace.Leave();
+                }
+            }
+        }
+    }
+}

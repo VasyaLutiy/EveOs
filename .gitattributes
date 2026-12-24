@@ -8,6 +8,7 @@
 *.dll binary
 *.exe binary
 # These bytes are hashed or consumed directly by the runtime.
-/assets/combat/templates/npcs.csv -text
-/navigator/*.tsv -text
+/assets/combat/templates/npcs.csv -text whitespace=cr-at-eol
+/assets/motion/astero-speed.csv -text whitespace=cr-at-eol
+/navigator/*.tsv -text whitespace=cr-at-eol
 /pilot/skills/**/SKILL.md -text

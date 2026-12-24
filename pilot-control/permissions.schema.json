@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EveOS · Права полётной службы",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "senior",
+    "pilot",
+    "skills"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "senior": {
+      "type": "array",
+      "description": "Навигация, наблюдение, управление пилотом и документы EveElite",
+      "if": { "contains": { "enum": ["files_write", "skills_write"] } },
+      "then": { "contains": { "const": "files_read" } },
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "navigator",
+          "atlas",
+          "wormhole_chain",
+          "celestial",
+          "observe",
+          "files_read",
+          "files_write",
+          "skills_write",
+          "dispatch_flight",
+          "dispatch_pilot",
+          "steer_pilot"
+        ]
+      }
+    },
+    "pilot": {
+      "type": "array",
+      "description": "Инструменты EveOS Mouse для свободных поручений",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "get_window",
+          "focus_game",
+          "screenshot",
+          "get_cursor",
+          "get_keyboard",
+          "move_cursor",
+          "hover",
+          "click",
+          "drag",
+          "scroll",
+          "press_key",
+          "shortcut",
+          "type_bookmark",
+          "drone",
+          "dscan",
+          "hacking_vision",
+          "ship_telemetry"
+        ]
+      }
+    },
+    "training": {
+      "type": "array",
+      "description": "Редактор навыков Малой в отдельном Codex CLI",
+      "uniqueItems": true,
+      "items": {"enum":["read","update","create"]},
+      "if": {"minItems":1},
+      "then": {"contains":{"const":"read"}}
+    },
+    "skills": {
+      "type": "array",
+      "description": "Навыки, доступные для выбора Старшей",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "learned",
+          "eve-dscan",
+          "eve-flight",
+          "eve-astero-drones",
+          "eve-buzzard-scout",
+          "eve-relic-hacking"
+        ]
+      }
+    }
+  }
+}

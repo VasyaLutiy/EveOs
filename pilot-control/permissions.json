@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "senior": [
+    "navigator",
+    "atlas",
+    "wormhole_chain",
+    "celestial",
+    "observe",
+    "files_read",
+    "files_write",
+    "skills_write",
+    "dispatch_flight",
+    "dispatch_pilot",
+    "steer_pilot"
+  ],
+  "pilot": [
+    "get_window",
+    "focus_game",
+    "screenshot",
+    "get_cursor",
+    "get_keyboard",
+    "move_cursor",
+    "hover",
+    "click",
+    "drag",
+    "scroll",
+    "press_key",
+    "shortcut",
+    "type_bookmark",
+    "drone",
+    "dscan",
+    "hacking_vision",
+    "ship_telemetry"
+  ],
+  "reflexes": ["maneuver", "group", "mwd"],
+  "training": ["read", "update", "create"],
+  "skills": [
+    "learned",
+    "eve-dscan",
+    "eve-flight",
+    "eve-astero-drones",
+    "eve-buzzard-scout",
+    "eve-relic-hacking"
+  ]
+}

@@ -1,0 +1,5 @@
+# Example for Codex. This starts only the in-memory demo.
+[mcp_servers.eveos]
+# Replace this example path with the absolute path to your own build.
+command = 'C:\Projects\EveOS\bin\EveOS.exe'
+args = ["--demo"]

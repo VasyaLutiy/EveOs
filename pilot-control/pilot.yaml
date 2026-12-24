@@ -1,0 +1,39 @@
+# EveOS Pilot Profile v1. Загружается один раз при запуске.
+version: 1
+pilot: Astra
+ship: Astero-317
+mission: standard
+
+# Выбор враждебного NPC при свободном выборе. Расстояния в метрах, время в мс.
+# Подсказка Малой и расчёт TargetSelector. Уставки Orbit и Keep задаются отдельно.
+targetSelection:
+  threatM: 20000
+  lookAheadMs: 2000
+  switchAdvantageM: 2000
+
+# Имя оснащения -> файл привязок в telemetry/. Несколько фитов могут использовать один HUD.
+ships:
+  Astero-317: keyboard.json
+
+# Команды Combat, сочетания запуска и номера слотов. Слот без привязки не даёт клавишу.
+capabilities:
+  range: [keep_at_range]
+  movement: [approach, orbit, align, warp, dock_jump_activate, Ctrl+Space]
+  targeting: [lock_target, unlock_target, select, look_at, show_info, track, toggle_auto_tracking]
+  sensors: [directional_scan, refresh_probes, Alt+D, Alt+P, Ctrl+D]
+  interface: [F12, Alt+C, F9, Ctrl+B, L, type_bookmark]
+  arrows: [Left, Right, Up, Down]
+  modes: [defense_mode, sharpshooter_mode, propulsion_mode]
+  tags: [tag_1, tag_2, tag_3, tag_a, tag_b, tag_c, tag_sequence_123, tag_sequence_abc, tag_sequence_xyz]
+  drones: [Shift+F, Shift+R, F]
+  high: [upper-1, upper-2, upper-3, upper-4, upper-5, upper-6, upper-7, upper-8]
+  mid: [middle-1, middle-2, middle-3, middle-4, middle-5, middle-6, middle-7, middle-8]
+  low: [lower-1, lower-2, lower-3, lower-4, lower-5, lower-6, lower-7, lower-8]
+  reflex: [combat_reflex]
+
+# Разрешённые группы. Дополнительно действуют permissions.json, проверки HUD и условия поручения.
+missions:
+  standard: [range, movement, targeting, sensors, interface, arrows, modes, tags, drones, high, mid, low, reflex]
+  shadow-03: [range]
+  motion: [range, arrows]
+  navigation: [range, movement, targeting, sensors, interface, arrows]

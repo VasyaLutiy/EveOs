@@ -61,18 +61,34 @@ results/
 *.html
 *.htm
 *.csv
-!assets/combat/manifest.csv
-!assets/combat/digits/labels.csv
-!assets/combat/templates/npcs.csv
-!assets/motion/astero-speed.csv
+
+# Keep only reviewed configuration and OCR tables in data directories.
+/telemetry/*
+!/telemetry/keyboard.json
+!/telemetry/Astero-317.json
+!/telemetry/drone-font-13.json
+/examples/*
+!/examples/codex.demo.toml
+!/examples/sequence.json
+!/examples/sessions.example.json
+/assets/**/*
+!/assets/combat/
+!/assets/combat/digits/
+!/assets/combat/templates/
+!/assets/combat/.gitattributes
+!/assets/combat/README.md
+!/assets/combat/manifest.csv
+!/assets/combat/digits/labels.csv
+!/assets/combat/templates/npcs.csv
+!/assets/motion/
+!/assets/motion/astero-speed.csv
 
 # Research inputs, recordings and historical reports are local. Publish code and selected guides.
 /research/*
-!/research/*.py
+!/research/report.py
+!/research/replay.py
+!/research/test_replay.py
 !/research/ReplayPixels.cs
-!/research/flight_ttl_template.html
-/research/computer_use_*.py
-/research/flight_compare.py
 /pilot-control/roundtrip.json
 /pilot-control/stale.json
 !/pilot-control/demo.template.html
@@ -93,3 +109,13 @@ results/
 /arcs/architecture-2/a2-08/ar-00/**/README.md
 /arcs/architecture-2/a2-08/motion-11/README.md
 /arcs/combat-reflexes/movement/README.md
+/arcs/architecture-2/a2-06/README.md
+/arcs/combat-reflexes/movement/close-pass/README.md
+/arcs/architecture-2/a2-08/ar-00/motion*.py
+/arcs/architecture-2/a2-08/ar-00/series01.py
+/arcs/architecture-2/a2-08/motion-11/report.py
+/arcs/combat-reflexes/belt-review.py
+/arcs/combat-reflexes/audit.py
+/arcs/combat-reflexes/logic/README.md
+/arcs/combat-reflexes/exam/README.md
+/arcs/combat-reflexes/vision/README.md

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "enabled": true,
+  "operatorInbox": true,
+  "telegramReview": false,
+  "capacity": 256,
+  "journalSeconds": 3600,
+  "defaultTopics": ["mission.closed", "pilot.needs_help", "hud.alert", "scan.threat"],
+  "sensors": ["hud", "drone", "scan"],
+  "freshMs": {"hud": 800, "drone": 2000, "scan": 15000}
+}

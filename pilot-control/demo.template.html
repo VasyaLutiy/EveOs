@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>EveOS · Два вылета Astero 317</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 80% 0,#122c38,transparent 60%),#090f16;color:#edf4fa;font:16px/1.5 system-ui,sans-serif}
+main{max-width:950px;margin:auto;padding:5vh 5vw}
+header,nav,.row,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{padding-bottom:20px;border-bottom:1px solid #33434e}
+header b{font-size:24px;letter-spacing:-1px}
+small,footer{color:#9eb1be}
+small,code,time{font:14px/1.5 Consolas,monospace}
+h1{font-size:clamp(26px,4vw,44px);letter-spacing:-.04em;line-height:1.2;margin:28px 0 6px}
+p{color:#b4c5d2;margin:0 0 22px}
+button{font:inherit;cursor:pointer;background:#152432;color:inherit;border:1px solid #344553;border-radius:8px;padding:9px 14px}
+button:hover,button[aria-pressed=true]{background:#183e41;color:#89fff0;border-color:#55cebf}
+article{margin:20px 0;border-radius:14px;padding:clamp(16px,3vw,30px);background:#101b26;border:1px solid #334451}
+code{padding:4px 12px;border-radius:6px;background:#0a1219;color:#88ccff}
+code[data-s=done]{color:#6df4ce}code[data-s=blocked],code[data-s=uncertain]{color:#ffbf76}
+h2{font-size:clamp(21px,3vw,29px);line-height:1.25;margin:20px 0 8px}
+#why{color:#ffd19b;margin-top:12px}
+ol{list-style:none;display:grid;grid-template-columns:repeat(4,1fr);padding:0;gap:10px;margin:24px 0}
+li{border-top:3px solid #3b4a56;padding-top:8px;color:#a7b6c1}
+li.ok{border-color:#53d5be;color:#80ead3}
+li small{display:block}
+input{width:100%;accent-color:#5edfc9;cursor:pointer;margin:16px 0}
+time{margin-left:auto}footer{font-size:14px}
+@media(max-width:600px){ol{grid-template-columns:1fr 1fr}button{font-size:14px}main{padding-top:20px}}
+</style>
+<main>
+<header><b>EveOS</b><small>20.12.2026 · ПОВТОР ЗАПИСИ · ВВОД ОТКЛЮЧЁН</small></header>
+<h1>Astero 317 · К звезде и обратно</h1>
+<p>Simbeloud VI – Moon 1 – Freedom Extension Storage</p>
+<nav aria-label="Сценарий">
+<button>Успешный док</button><button>Отказ Dock</button><button>Симуляция пропуска</button>
+</nav>
+<article>
+<div class="row"><small>ПОСЛЕДНИЙ ПОДТВЕРЖДЁННЫЙ ФАКТ</small><code id="state"></code></div>
+<h2 id="fact"></h2>
+<small id="age"></small>
+<ol><li>Андок<small></small></li><li>Меню 0 м<small></small></li><li>Прибытие<small></small></li><li>Док<small></small></li></ol>
+<div id="action"></div><div id="why"></div>
+<input id="clock" type="range" min="0" step="1" aria-label="Время записи">
+<div class="controls"><button id="play">Сначала ×5</button><button id="jump">К команде Dock</button><button id="end">Итог</button><time id="elapsed"></time></div>
+</article>
+<footer>Два полёта из журналов Codex и EveOS. Наблюдения размечены вручную по архивным кадрам. В третьем сценарии из первого вылета исключено событие №20 со сверкой названия станции. Время и возраст фактов показаны относительно записи.</footer>
+</main>
+<script>
+const cases=/*DATA*/[];
+const el=id=>document.getElementById(id);
+const tabs=[...document.querySelectorAll("nav button")], steps=[...document.querySelectorAll("li")];
+const clock=el("clock"),play=el("play");
+let events,timer=null;
+const seconds=ms=>(ms/1000).toFixed(1).replace(".",",")+" с";
+function draw(){
+ const now=Number(clock.value);
+ const [at,status,reason,fact,age,action,outcome,proof]=events.filter(e=>e[0]<=now).at(-1);
+ el("state").textContent=status;
+ el("state").dataset.s=status;
+ el("fact").textContent=fact;
+ el("age").textContent=age===null?"Ожидание наблюдения":"Возраст факта · "+seconds(age+now-at);
+ el("elapsed").textContent=seconds(now)+" / "+seconds(Number(clock.max));
+ el("action").textContent=action? action+" · "+({sent:"ввод отправлен",rejected:"ввод отклонён",unknown:"исход неизвестен"})[outcome]:"Жестов ещё не было";
+ el("why").textContent=({stale_frame:"Кадр устарел. Ввод не отправлен.",event_gap:"В журнале пропуск. Док подтвердить нельзя."})[reason]||"";
+ ["space","zero","arrival","docked"].forEach((name,i)=>{
+  const n=proof[name];
+  steps[i].classList.toggle("ok",!!n);
+  steps[i].querySelector("small").textContent=n?"Кадр "+n:"Нет подтверждения";
+ });
+ if(timer===null)play.textContent=now===Number(clock.max)?"Сначала ×5":"Пуск ×5";
+}
+function pause(){clearInterval(timer);timer=null}
+function seek(ms){pause();clock.value=ms;draw()}
+function choose(i){
+ events=cases[i];clock.max=events.at(-1)[0];
+ tabs.forEach((tab,n)=>tab.setAttribute("aria-pressed",String(n===i)));
+ seek(clock.max);
+}
+tabs.forEach((tab,i)=>tab.onclick=()=>choose(i));
+clock.oninput=()=>seek(clock.value);
+el("jump").onclick=()=>seek(events.find(e=>e[5]==="Dock")[0]);
+el("end").onclick=()=>seek(clock.max);
+play.onclick=()=>{
+ if(timer!==null){pause();draw();return}
+ if(Number(clock.value)>=Number(clock.max))seek(0);
+ const start=performance.now(),base=Number(clock.value);
+ play.textContent="Пауза";
+ timer=setInterval(()=>{
+  const ms=base+Math.round(5*(performance.now()-start));
+  if(ms>=Number(clock.max)){seek(clock.max);return}
+  clock.value=ms;draw();
+ },50);
+};
+choose(0);
+</script></html>

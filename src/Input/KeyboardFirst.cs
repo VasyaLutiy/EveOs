@@ -1,0 +1,182 @@
+#if DSCAN
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+
+namespace EveOS
+{
+    // Shared by the CLI and the managed pilot. Only explicit, complete chords.
+    sealed class KeyboardProfile
+    {
+        internal readonly HudProfile Hud;
+        readonly Map config;
+        Map[] slots;
+        readonly Map shortcuts;
+        static readonly Dictionary<string,string> UiKeys=new Dictionary<string,string>{
+            {"stop_ship","Ctrl+Space"},{"directional_scanner","Alt+D"},{"system_map","F9"},
+            {"save_location","Ctrl+B"},{"locations","L"}
+        };
+        internal static string PathName()
+        {
+            var dir=new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+            if(dir.Name.StartsWith("mouse-",StringComparison.OrdinalIgnoreCase))dir=dir.Parent;
+            return Path.Combine(dir.Parent.FullName,"telemetry","keyboard.json");
+        }
+        internal KeyboardProfile(Map file,HudProfile hud,Dictionary<string,int[]> keys)
+        {
+            file.Only("version profile shortcuts modules");
+            file.Num("version",1,1);
+            if(file.Str("profile")!=hud.Name)throw new ArgumentException("keyboard_profile_mismatch");
+            Hud=hud;
+            config=file;
+            shortcuts=file.Get("shortcuts").AsMap();
+            var extra=new Dictionary<string,int[]>();
+            foreach(var pair in shortcuts){
+                string key;
+                if(!UiKeys.TryGetValue(pair.Key,out key) || !Equals(pair.Value,key))
+                    throw new ArgumentException("invalid_ui_key");
+                extra.Add(key,key=="Ctrl+Space"?new[]{Step.Code("Ctrl"),Step.Code("Space")}:CombatProfile.Codes(key));
+            }
+            var configured=file.Get("modules") as object[];
+            if(configured==null || configured.Length>3)throw new ArgumentException("invalid_keyboard_modules");
+            slots=configured.Select(v=>v.AsMap()).ToArray();
+            var seen=new HashSet<string>();
+            foreach(var s in slots){
+                s.Only("module offsetX slot key source date");
+                string module=s.Str("module"),key=s.Str("key"),slot=s.Str("slot");
+                int x=s.Num("offsetX",-360,360);
+                s.Str("date");
+                if((s.Str("source")!="candidate" && s.Str("source")!="operator" && s.Str("source")!="client") ||
+                    !seen.Add(module+"."+x) || !(module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
+                    module=="cloak" && x==hud.Cloak.X))throw new ArgumentException("invalid_module_slot");
+                // A remap must still be one of the bounded function chords. Never Alt+F4.
+                if(!seen.Add(slot) || !System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A(upper|middle|lower)-[1-8]\z") ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(key,@"\A((Ctrl|Alt)\+)?F[1-8]\z"))
+                    throw new ArgumentException("invalid_module_key");
+                extra.Add(key,CombatProfile.Codes(key));
+            }
+            if(extra.Keys.Any(keys.ContainsKey))throw new ArgumentException("duplicate_keyboard_binding");
+            foreach(var pair in extra)keys.Add(pair.Key,pair.Value);
+        }
+        internal static KeyboardProfile Load(Dictionary<string,int[]> keys)
+        {
+            return new KeyboardProfile(Json.Parse(File.ReadAllText(PathName())).AsMap(),HudProfile.Load(),keys);
+        }
+        internal object Describe(){return config;}
+        internal Dictionary<string,string> SlotKeys(){
+            return slots.ToDictionary(s=>s.Str("slot"),s=>s.Str("key"));
+        }
+        internal string[] Modules {get{return slots.Select(s=>s.Str("module")).Distinct().ToArray();}}
+        internal void Restrict(HashSet<string> allowed){
+            foreach(var name in shortcuts.Keys.Where(k=>!allowed.Contains(shortcuts.Str(k))).ToArray())
+                shortcuts.Remove(name);
+            slots=slots.Where(s=>allowed.Contains(s.Str("key"))).ToArray();
+            config["modules"]=slots;
+        }
+        internal object Fit(ShipHud h)
+        {
+            var result=new Map{{"profile",Hud.Name}};
+            if(!h.Matched){
+                result["status"]=h.Visible || h.Huge!=null?"blocked":"deferred";
+                result["reason"]=h.Reason;
+                return result;
+            }
+            foreach(string name in new[]{"mwd","cloak"}){
+                int offset=name=="mwd"?h.Propulsion.X:Hud.Cloak.X;
+                var s=slots.SingleOrDefault(v=>v.Str("module")==name && (int)v["offsetX"]==offset);
+                string state=name=="mwd"?h.Mwd:h.Cloak;
+                result[name]=s==null?"unbound":state=="unknown" || state=="deactivating"?state:
+                    s.Str("source")=="candidate"?"verify_binding":state;
+            }
+            result["mwdOffsetX"]=h.Propulsion.X;
+            return result;
+        }
+        internal ShipHud Read(Bitmap frame,int dpi)
+        {
+            return ShipHud.Read(frame,Hud,frame.Width/2+Hud.Offset,frame.Height-Hud.Bottom,dpi);
+        }
+        internal ModuleRequest Prepare(ref Map args,ShipHud source)
+        {
+            string key=args.Str("key","");
+            string module=args.Str("module","");
+            if(module=="" && !slots.Any(s=>s.Str("key")==key)){
+                if(shortcuts.Values.Contains(key)){
+                    if(!Equals(args.Get("uiReady"),true))throw new ArgumentException("ui_not_ready");
+                    args.Only("sessionId sourceFrameId operationId key uiReady regions waitAfterMs format");
+                    args=new Map(args);
+                    args.Remove("uiReady");
+                }
+                return null;
+            }
+            args.Only("sessionId sourceFrameId operationId key module desired uiReady bindingVerified");
+            if(!Equals(args.Get("uiReady"),true))throw new ArgumentException("ui_not_ready");
+            if(module!="" && !Modules.Contains(module))throw new ArgumentException("module_slot_unbound");
+            if(source==null || !source.Matched)throw new InvalidOperationException("module_profile_unrecognized");
+            var slot=slots.SingleOrDefault(s=>(module=="" || s.Str("module")==module) &&
+                (key=="" || s.Str("key")==key) &&
+                (int)s["offsetX"]==(s.Str("module")=="mwd"?source.Propulsion.X:Hud.Cloak.X));
+            if(slot==null)throw new ArgumentException("module_slot_unbound");
+            if(slot.Str("source")=="candidate" && !Equals(args.Get("bindingVerified"),true))
+                throw new ArgumentException("verify_module_binding");
+            var request=new ModuleRequest(slot,source,args.Str("desired"));
+            args=new Map{{"sessionId",args["sessionId"]},{"sourceFrameId",args["sourceFrameId"]},
+                {"operationId",args["operationId"]},{"key",slot["key"]},{"waitAfterMs",450}};
+            return request;
+        }
+    }
+
+    sealed class ModuleRequest
+    {
+        readonly ShipHud source;
+        readonly string module,key,desired,before;
+        internal ModuleRequest(Map slot,ShipHud first,string goal)
+        {
+            source=first;module=slot.Str("module");key=slot.Str("key");desired=goal;
+            if(goal!="active" && goal!="inactive")throw new ArgumentException("invalid_desired");
+            before=State(first);
+            if(before!="active" && before!="inactive")throw new InvalidOperationException("module_state_uncertain");
+        }
+        string State(ShipHud h)
+        {
+            if(!h.Matched || h.Scale!=source.Scale || h.Propulsion.X!=source.Propulsion.X ||
+                Math.Abs(h.CenterX-source.CenterX)>3 || Math.Abs(h.CenterY-source.CenterY)>3)return "unknown";
+            return module=="mwd"?h.Mwd:h.Cloak;
+        }
+        internal bool NeedsPress(ShipHud current,Func<string,string> monitor)
+        {
+            var observed=State(current);
+            if(observed!=before)throw new InvalidOperationException("module_observation_changed");
+            var live=monitor==null?null:monitor(module);
+            if(live!=null && live!=observed)throw new InvalidOperationException("module_state_uncertain");
+            return observed!=desired;
+        }
+        internal string Result(ShipHud current,Func<string,string> monitor,out string observed)
+        {
+            observed=State(current);
+            string live=monitor==null?null:monitor(module);
+            if(observed=="inactive" && desired=="inactive" && live!="inactive"){
+                // An active ring can dim briefly. Let the passive timer settle without
+                // blocking D-Scan or sending a second toggle. No timer: sample later.
+                observed=live??"unknown";
+                return "pending";
+            }
+            if(live!=null && live!=observed)return "unconfirmed";
+            return observed==desired?"confirmed":observed=="deactivating" && desired=="inactive"?"pending":"unconfirmed";
+        }
+        internal object Reply(string session,string operation,int sourceId,string status,string observed,
+            int events,long age,long elapsed)
+        {
+            return Session.Report(new {sessionId=session,operationId=operation,sourceFrameId=sourceId,
+                status=status,module=module,key=key,desired=desired,previous=before,current=observed,
+                confirmed=status=="confirmed" || status=="already_satisfied",inputCompleted=events>0,
+                completedPresses=events==0?0:1,inputEvents=events,keyEvents=events,completedMoves=0,buttonEvents=0,
+                releaseSucceeded=true,visualConfirmed=status=="confirmed" || status=="already_satisfied",
+                visualStatus=status,ageMs=age,elapsedMs=elapsed,imageBytes=0},false);
+        }
+        internal string Before {get{return before;}}
+    }
+}
+#endif

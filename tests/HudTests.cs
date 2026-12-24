@@ -1,0 +1,777 @@
+#if !CAPTURE_ONLY || !DSCAN || !AUTHORITY_TESTS
+#error Simulator only
+#endif
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+
+namespace EveOS
+{
+    sealed partial class Server
+    {
+        // Same serialization as standalone Mouse over stdio. This test
+        // executable contains no OS input backend.
+        internal object SimulatedMouseCall(string tool,Map args)
+        {
+            lock(deviceGate)return TelemetryCall(tool,args,CancellationToken.None,null);
+        }
+    }
+
+    sealed class HudTests
+    {
+        static HudProfile p;
+        static void Assert(bool ok,string what)
+        {
+            if(!ok)throw new Exception(what);
+            Console.WriteLine("PASS "+what);
+        }
+        static void Paint(Graphics g,int x,int y,int armor)
+        {
+            PaintFixture(g,x,y,armor,p);
+        }
+        internal static void PaintFixture(Graphics g,int x,int y,int armor,HudProfile p)
+        {
+            g.Clear(Color.Black);
+            foreach(int r in new[]{50,59,68}){
+                using(var white=new Pen(Color.White,5))
+                using(var red=new Pen(Color.Red,5)){
+                    g.DrawArc(red,x-r,y-r,r*2,r*2,180,180);
+                    g.DrawArc(white,x-r,y-r,r*2,r*2,180,r==59?armor*1.8f:180);
+                }
+            }
+            foreach(var icon in new[]{p.Cloak,p.Mwd,p.Launcher}){
+                int idx=0;
+                for(int j=-12;j<=12;j+=3) for(int i=-12;i<=12;i+=3){
+                    var a=icon.Rgb;
+                    using(var brush=new SolidBrush(Color.FromArgb(a[idx++],a[idx++],a[idx++])))
+                        g.FillRectangle(brush,x+icon.X+i-1,y+icon.Y+j-1,3,3);
+                }
+            }
+        }
+        static void Pixels()
+        {
+            using(var b=new Bitmap(420,280)){
+                using(var g=Graphics.FromImage(b)) Paint(g,177,173,50);
+                var h=ShipHud.Read(b,p,177,173);
+                Assert(h.Matched && h.Shield==100 && h.Hull==100 && h.Armor>=48 && h.Armor<=52 && h.Cap==null,
+                    "half armor, unreadable cap "+Json.Encode(new {h.Shield,h.Hull,h.Armor,h.Cap,h.Reason}));
+                using(var g=Graphics.FromImage(b)){
+                    Paint(g,177,173,0);
+                    using(var pen=new Pen(Color.LimeGreen,5))g.DrawEllipse(pen,177+p.Mwd.X-23,173+p.Mwd.Y-23,46,46);
+                }
+                h=ShipHud.Read(b,p,177,173);
+                Assert(h.Armor==0 && h.Mwd=="active","red zero vs missing, green propulsion");
+                using(var g=Graphics.FromImage(b)){
+                    Paint(g,177,173,100);
+                    using(var pen=new Pen(Color.Red,5))g.DrawArc(pen,177+p.Mwd.X-23,173+p.Mwd.Y-23,46,46,0,85);
+                }
+                Assert(ShipHud.Read(b,p,177,173).Mwd!="deactivating","local red arc is not MWD shutdown");
+                using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,177+p.Cloak.X-18,173+p.Cloak.Y-18,36,36);
+                h=ShipHud.Read(b,p,177,173);
+                Assert(!h.Matched && h.Cloak=="unknown" && h.Mwd=="unknown","occluded icon rejects profile");
+                Assert(!ShipHud.Read(b,p,150,173).Visible,"moved HUD");
+                using(var g=Graphics.FromImage(b))g.Clear(Color.Black);
+                Assert(!ShipHud.Read(b,p,177,173).Shield.HasValue,"absent panel");
+            }
+        }
+        static void ScaleCheck()
+        {
+            var box=Server.HudRegion(1920,1008,p);
+            using(var source=new Bitmap(2400,1261,System.Drawing.Imaging.PixelFormat.Format32bppRgb)){
+                using(var g=Graphics.FromImage(source))Paint(g,1201,1161,100);
+                var clock=Stopwatch.StartNew();
+                using(var full=EveWindow.ScaleClient(source,1920,1008)){
+                    long ms=clock.ElapsedMilliseconds;
+                    clock.Restart();
+                    using(var part=EveWindow.ScaleRegion(source,1920,1008,box,false)){
+                        double cost=clock.Elapsed.TotalMilliseconds;
+                        int diff=0,max=0;
+                        for(int j=0;j<part.Height;j++)for(int i=0;i<part.Width;i++){
+                            var c=part.GetPixel(i,j);var f=full.GetPixel(i+box.X,j+box.Y);
+                            if(c!=f)diff++;
+                            max=Math.Max(max,Math.Max(Math.Abs(c.R-f.R),Math.Max(Math.Abs(c.B-f.B),Math.Abs(c.G-f.G))));
+                        }
+                        var a=ShipHud.Read(full,p,960,907,120);
+                        var b=ShipHud.Read(part,p,960-box.X,907-box.Y,120);
+                        // GDI+ interpolation rounds differently at a clipped edge.
+                        Assert(max<=12 && diff<part.Width*part.Height/20 && a.Matched && b.Matched &&
+                            a.CenterX==b.CenterX+box.X && a.CenterY==b.CenterY+box.Y &&
+                            a.Shield==b.Shield && a.Hull==b.Hull && a.Armor==b.Armor &&
+                            a.Mwd==b.Mwd && a.Cloak==b.Cloak,"HUD vs full scale differences="+diff+", max="+max+", fit="+a.Matched+"/"+b.Matched+", full="+ms+" ms, region="+cost.ToString("F2")+" ms");
+                    }
+                }
+            }
+        }
+        static ShipHud H(string state,int cap=100,int armor=100)
+        {
+            return new ShipHud{Visible=true,Matched=true,Cloak=state,Mwd="inactive",Cap=cap,Armor=armor,Reason=null};
+        }
+        static void Events()
+        {
+            var log=new ShipEvents();log.Expect(true,false);
+            for(int i=0;i<=20;i++)log.Add(H(i<4 || i>=15?"active":"inactive"),200*i,p);
+            var result=log.Snapshot(p,4000,null,false);
+            var events=result.Items("events",32);
+            Assert(events.Length==2 && events[0].AsMap().Str("event")=="CLOAK_LOST" &&
+                events[1].AsMap().Str("event")=="CLOAK_ON" && result.Str("cloak")=="active","4 s silent reader, loss then recovery");
+            log.Delivered();
+            log.Add(H("unknown"),4200,p);log.Add(H("inactive"),4400,p);log.Add(H("inactive"),4600,p);
+            Assert(!log.Snapshot(p,4600,null,false).ContainsKey("events"),"no duplicate or inferred loss across occlusion");
+            log.Add(H("active"),4800,p);log.Add(H("active"),5000,p);log.Delivered();
+            log.Add(H("inactive"),7000,p);log.Add(H("inactive"),7200,p);
+            log.Add(H("inactive"),7600,p);
+            var gap=log.Snapshot(p,7600,null,true);
+            var item=gap.Items("events",32).Single().AsMap();
+            Assert(item.Str("event")=="CLOAK_OFF" && (long)item["gapMs"]==2000 && !((bool)item["alert"]),
+                "observed change across a gap without inferred cloak loss");
+            log=new ShipEvents();
+            for(int i=0;i<8;i++)log.Add(H("inactive",i%2==0 || i<2?20:30,65),7400+i*100,p);
+            Assert(log.Snapshot(p,8200,null,false).Items("alerts",4).Length==2,"cap and armor thresholds, hysteresis");
+            Assert(log.Snapshot(p,9600,null,false).Get("armorPct")==null,"stale data cleared");
+            log.Delivered();log.Expect(false,true);
+            for(int i=0;i<80;i++){var h=H(i%4<2?"active":"inactive");h.Mwd="active";log.Add(h,9800+i*650,p);}
+            var bounded=log.Snapshot(p,61800,null,true);
+            Assert(bounded.Items("history",32).Length==32 && bounded.ContainsKey("droppedEvents") &&
+                ((object[])bounded["alerts"]).Length==0,"bounded backlog, dropped count, neutral cloak transitions");
+            log=new ShipEvents();log.Expect(true,true);
+            for(int i=0;i<10;i++){
+                var h=H(i==3 || i==4?"inactive":"active");h.Mwd="active";log.Add(h,i*100,p);
+            }
+            var alerts=log.Snapshot(p,1000,null,false).Items("alerts",4);
+            Assert(alerts.Length==1 && (string)alerts[0]=="PROPULSION_STILL_ACTIVE","short dimming rejected, propulsion warning");
+            log=new ShipEvents();
+            for(int i=0;i<14;i++){
+                var h=H("inactive");
+                h.Mwd=i<2?"inactive":i==3?"unknown":i<6?"active":i<9?"deactivating":"inactive";
+                log.Add(h,i*200+(i<2?0:1200),p);
+            }
+            var transitions=log.Snapshot(p,3800,null,false).Items("events",5);
+            log.Delivered();
+            var status=log.Snapshot(p,3900,null,true);
+            Assert(String.Join(",",transitions.Select(t=>t.AsMap().Str("event")))=="MWD_ON,MWD_DEACTIVATING,MWD_OFF" &&
+                status.Items("history",5).Length==3 && !status.ContainsKey("events"),"MWD gap, dim glow, red ring, end and persistent history");
+            log=new ShipEvents();
+            for(int i=0;i<9;i++){
+                var h=H("inactive");h.Mwd=i<4?"active":i<6?"deactivating":"inactive";
+                if(i==2)log.Expect(false,true);
+                log.Add(h,i*200,p);
+            }
+            var stale=log.Snapshot(p,3000,null,true);
+            Assert(stale.Str("mwd")=="unknown" && stale.Items("history",4).Length==2 &&
+                stale.Items("alerts",2).Length==1,"watch preserves baseline and stale shutdown stays unknown");
+        }
+
+        static Server service;
+        static Map Call(string name,Map args,bool error=false,int blocks=1)
+        {
+            var result=Json.Parse(Json.Encode(service.PilotCall(name,args,()=>true))).AsMap();
+            var parts=result.Items("content",12);
+            var meta=Json.Parse((string)parts[0].AsMap()["text"]).AsMap();
+            if(!Equals(result["isError"],error) || parts.Length!=blocks)
+                throw new Exception(name+" "+Json.Encode(meta));
+            return meta;
+        }
+        const string HugeDir="arcs/architecture-2/a2-08/ar-00/huge-hud/";
+        static Bitmap HugeFrame(string file){
+            var frame=new Bitmap(1920,1008);
+            using(var ship=new Bitmap(file))
+            using(var g=Graphics.FromImage(frame))g.DrawImage(ship,620,602,640,406);
+            return frame;
+        }
+        static bool IsPassive(ShipHud h){
+            return h.Huge!=null && h.Reason==ShipHud.HugeReason && !h.Visible && !h.Matched &&
+                h.Shield==null && h.Armor==null && h.Hull==null && h.Cap==null &&
+                h.Mwd=="unknown" && h.Cloak=="unknown" && h.Propulsion==null;
+        }
+        static void HugeTelemetry(){
+            using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
+                var h=ShipHud.Read(frame,p,960,907,120);
+                Assert(IsPassive(h) && h.Huge.ShieldArc==100 && h.Huge.Lit==64 &&
+                       h.CenterX==845 && h.CenterY==888,"Huge separate from trusted readings");
+                Assert(ShipHud.Read(frame,p,960,907,96).Huge==null,"Huge rejects mismatched DPI");
+                var keys=PilotChannel.AstraKeys();
+                var fit=Json.Parse(Json.Encode(keys.Keyboard.Fit(h))).AsMap();
+                Assert(fit.Str("status")=="blocked" && fit.Str("reason")==ShipHud.HugeReason,"Huge keyboard fit blocked");
+                var journal=new ShipEvents();
+                journal.Add(h,0,p);journal.Add(h,200,p);
+                Assert(journal.Snapshot(p,200,null,false).Get("hugeHud")!=null &&
+                       journal.Snapshot(p,1001,null,false).Get("hugeHud")==null &&
+                       journal.Snapshot(p,201,"paused",false).Get("hugeHud")==null,"Huge freshness and pause");
+                using(var shifted=new Bitmap(1920,1008)){
+                    using(var g=Graphics.FromImage(shifted))g.DrawImage(frame,20,0,1920,1008);
+                    Assert(ShipHud.Read(shifted,p,960,907,120).Huge==null,"Huge rejects moved HUD");
+                }
+                var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+                demo.TestDraw=(g,n)=>g.DrawImage(frame,0,0,1920,1008);
+                demo.TestHudRegion=box=>frame.Clone(box,frame.PixelFormat);
+                service=new Server("mouse",new Session("mouse",demo,true,keys,true));
+                int observations=0;
+                service.SensorSink=(key,data,state,age)=>{
+                    if(key=="hud" && data!=null && Json.Parse(Json.Encode(data)).AsMap().Get("hugeHud")!=null)
+                        Interlocked.Increment(ref observations);
+                };
+                Call("screenshot",new Map{{"regions",new object[]{new Map{{"name","Ship"},{"x",620},{"y",602},{"width",640},{"height",406}}}}},false,2);
+                const string tool="ship_telemetry";
+                var sample=Call(tool,new Map{{"action","sample"}})["shipTelemetry"].AsMap();
+                var info=sample.Get("hugeHud").AsMap();
+                Assert((bool)info["observationOnly"] && Equals(info["shieldArcWhitePct"],100) &&
+                    Equals(info["capacitorLit"],64) && Equals(info["capacitorProbes"],64) &&
+                    sample["shieldPct"]==null && sample["capacitorPct"]==null &&
+                    Equals(sample["reason"],ShipHud.HugeReason),"Huge MCP sample");
+                Call(tool,new Map{{"action","inspect"},{"indicator","gauges"}},false,2);
+                Call(tool,new Map{{"action","start"},{"fps",5}});
+                Thread.Sleep(510);
+                var end=Call(tool,new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+                Assert((int)end["regionSamples"]>0 && (int)end["regionRejects"]==0 &&
+                       observations>=4 && ((object[])end["alerts"]).Length==0 &&
+                       Json.Encode(end.Get("hugeHud"))==Json.Encode(info),"Huge background region, bus and stop");
+                // A blocked module fit must not disable a verified navigation shortcut.
+                var allowed=Call("get_window",new Map()).Items("allowedKeys",128);
+                Assert(allowed.Contains("Ctrl+Space") && allowed.Contains("Alt+F1") &&
+                    !Enumerable.Range(2,5).Any(i=>allowed.Contains("Alt+F"+i)),"Huge pilot key catalog");
+                Func<string,Map> command=key=>{
+                    var f=Call("screenshot",new Map{{"regions",new object[]{new Map{{"name","Ship"},
+                        {"x",620},{"y",602},{"width",640},{"height",406}}}}},false,2);
+                    return new Map{{"sessionId",f["sessionId"]},{"sourceFrameId",f["frameId"]},
+                        {"operationId","huge-"+f["frameId"]},{"key",key},{"uiReady",true}};
+                };
+                var mwd=command("Alt+F1");
+                mwd["desired"]="active";
+                var denied=Call("press_key",mwd,true);
+                Assert(denied.Str("reason")=="module_profile_unrecognized" && Equals(denied["inputEvents"],0),
+                    "Huge blocks Alt+F1 before input");
+                var stop=command("Ctrl+Space");
+                stop.Remove("uiReady");
+                Assert(Call("press_key",stop,true).Str("reason")=="ui_not_ready","Huge stop requires UI check");
+                stop=command("Ctrl+Space");
+                stop["waitAfterMs"]=0;
+                var sent=Call("press_key",stop,false,2);
+                Assert(Equals(sent["keyEvents"],4) && Equals(sent["releaseSucceeded"],true),
+                    "Huge Ctrl+Space press and release on virtual device");
+            }
+        }
+        static void HugeReplay(string dir,string csv){
+            var rows=File.ReadAllLines(csv).Skip(1).ToArray();
+            var events=new ShipEvents();
+            var box=Server.HudRegion(1920,1008,p,120);
+            var times=new System.Collections.Generic.List<double>();
+            foreach(string row in rows){
+                var fields=row.Split(',');
+                string id=fields[0].PadLeft(6,'0');
+                using(var image=HugeFrame(Path.Combine(dir,id+"-hud.png")))
+                using(var part=image.Clone(box,image.PixelFormat)){
+                    var watch=Stopwatch.StartNew();
+                    var full=ShipHud.Read(image,p,960,907,120);
+                    watch.Stop();
+                    times.Add(watch.Elapsed.TotalMilliseconds);
+                    var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,image.Size);
+                    if(!IsPassive(full) || !IsPassive(crop) ||
+                        Json.Encode(full.Huge.Report())!=Json.Encode(crop.Huge.Report()) ||
+                        (full.Huge.ShieldArc.HasValue?full.Huge.ShieldArc.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture):"")!=fields[8] ||
+                        full.Huge.Lit.ToString()!=fields[6] || string.Join(",",full.Huge.Arcs)!=string.Join(",",fields.Skip(3).Take(3)) ||
+                        full.CenterX!=620+int.Parse(fields[9]) || full.CenterY!=602+int.Parse(fields[10]))
+                        throw new Exception("Huge replay "+id);
+                    events.Add(full,long.Parse(fields[1]),p);
+                }
+            }
+            times.Sort();
+            Assert(times.Count>0 && events.Changes().Length==0 && ((Map[])events.Snapshot(p,events.At,null,true)["history"]).Length==0,
+                "Huge full/region "+times.Count+" frames without trusted events, p50="+times[times.Count/2].ToString("F2")+
+                " ms p95="+times[(int)Math.Ceiling(times.Count*.95)-1].ToString("F2")+" ms");
+        }
+#if COMBAT_REFLEX
+        internal static void HugeBlocked(){
+            using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
+                var vision=new CombatVision("Sansha's Servant","test",s=>{},true);
+                Assert(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason,"Huge blocks live band before target choice");
+            }
+        }
+#endif
+        static void Mcp()
+        {
+            DScanFixture.LoseFocusAfterTwo=false;
+            var demo=new Demo();
+            demo.TestDraw=(g,n)=>Paint(g,640,923,100);
+            var session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+            service=new Server("mouse",session);
+            int samplesOnBus=0,stopsOnBus=0;
+            service.SensorSink=(source,data,state,age)=>{
+                if(source!="hud")return;
+                if(data==null)stopsOnBus++;
+                else if(Equals(Json.Parse(Json.Encode(data)).AsMap().Get("armorPct"),100))samplesOnBus++;
+            };
+            const string tool="ship_telemetry";
+            var start=new Map{{"action","start"},{"fps",10}};
+            Assert(Call(tool,start,true).Str("reason")=="screenshot_required","cannot bind a new input source");
+            var crop=new Map{{"regions",new object[]{new Map{{"name","Icon"},{"x",0},{"y",0},{"width",100},{"height",200}}}}};
+            var frame=Call("screenshot",crop,false,2);
+            demo.TestHudRegion=box=>{
+                var b=new Bitmap(box.Width,box.Height);
+                using(var g=Graphics.FromImage(b))Paint(g,640-box.X,923-box.Y,100);
+                return b;
+            };
+            Assert(!frame.ContainsKey("shipTelemetry"),"opt in only");
+            Assert(Call(tool,new Map{{"action","sample"}}).Str("status")=="sample" && !service.Monitoring,"single sample");
+            Assert(Call(tool,new Map{{"action","start"},{"fps",11}},true).Str("reason")=="invalid_fps","fps bound");
+            Call(tool,new Map{{"action","start"}});
+            Call(tool,new Map{{"action","watch"},{"expectCloak",true}});
+            Thread.Sleep(470);
+            var end=Call(tool,new Map{{"action","stop"}});
+            var before=end["shipTelemetry"].AsMap();
+            Assert(samplesOnBus>=2 && stopsOnBus>0,"HUD telemetry reaches the local bus and stops");
+            service.SensorSink=(source,data,state,age)=>{throw new InvalidOperationException("observer disconnected");};
+            Assert(!service.Monitoring && (int)before["samples"]>=2 && (int)before["targetFps"]==5 && (int)before["regionSamples"]>0 &&
+                (bool)before["expectCloak"] && !Call("get_window",new Map()).ContainsKey("shipTelemetry"),"watch, 5 fps, explicit stop");
+            demo.TestHudRegion=box=>new Bitmap(box.Width,box.Height);
+            demo.TestPrintRegion=box=>{
+                var b=new Bitmap(box.Width,box.Height);
+                using(var g=Graphics.FromImage(b))Paint(g,640-box.X,923-box.Y,100);
+                return b;
+            };
+            Call(tool,start);
+            Thread.Sleep(460);
+            var print=Call(tool,new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+            Assert(service.SensorSink==null,"failed observer detached without breaking telemetry");
+            Assert((int)print["printRegionSamples"]>=2 && (int)print["fallbackSamples"]==0 &&
+                print.Str("lastRegionFailure")=="empty_region" && (int)print["armorPct"]==100,"empty GDI to printRegion");
+            int seq=0;
+            demo.TestPrintRegion=box=>{
+                int tick=Interlocked.Increment(ref seq);
+                var b=new Bitmap(box.Width,box.Height);
+                int x=640-box.X,y=923-box.Y;
+                using(var g=Graphics.FromImage(b)){
+                    Paint(g,x,y,100);
+                    if(tick>=3 && tick<10){
+                        using(var pen=new Pen(tick<6?Color.LimeGreen:Color.Red,5))
+                            g.DrawEllipse(pen,x+p.Mwd.X-23,y+p.Mwd.Y-23,46,46);
+                    }
+                    if(tick>=12 && tick<18){
+                        using(var pen=new Pen(Color.LimeGreen,5))
+                            g.DrawEllipse(pen,x+p.Cloak.X-23,y+p.Cloak.Y-23,46,46);
+                    }
+                }
+                return b;
+            };
+            Call(tool,start);
+            Assert(SpinWait.SpinUntil(()=>Volatile.Read(ref seq)>=27,5500),"timer delivered simulated cycle");
+            var received=Call("get_window",new Map())["shipTelemetry"].AsMap().Items("events",8);
+            var journal=Call(tool,new Map{{"action","status"}})["shipTelemetry"].AsMap();
+            var stopped=Call(tool,new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+            var names=String.Join(",",received.Select(e=>e.AsMap().Str("event")));
+            Assert(names=="MWD_ON,MWD_DEACTIVATING,CLOAK_ON,MWD_OFF,CLOAK_OFF" && !journal.ContainsKey("events") &&
+                journal.Items("history",8).Length==5 && stopped.Items("history",8).Length==5,"MCP timer history after delivery "+names);
+            demo.TestPrintRegion=null;
+            // Model the measured 294ms full capture. A slower fallback must
+            // neither wait for the next 200ms grid slot nor overlap reads.
+            var starts=new System.Collections.Generic.List<long>();
+            var clock=Stopwatch.StartNew();
+            demo.TestDraw=(g,n)=>{starts.Add(clock.ElapsedMilliseconds);Thread.Sleep(294);Paint(g,640,923,100);};
+            Call(tool,new Map{{"action","start"}});
+            Thread.Sleep(1050);
+            var slow=Call(tool,new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+            var gaps=starts.Skip(2).Select((t,i)=>t-starts[i+1]).ToArray();
+            Assert(gaps.Length>=1 && gaps.Min()>=294 && (int)slow["overruns"]>=2 && (int)slow["regionSamples"]==0,
+                "294ms fallback, sequential starts ms "+String.Join(",",gaps));
+            demo.TestDraw=(g,n)=>Paint(g,640,923,100);
+            Assert(Call(tool,start).Str("status")=="running","monitor start");
+            Thread.Sleep(550);
+            var detail=Call(tool,new Map{{"action","status"}})["shipTelemetry"].AsMap();
+            Assert((int)detail["samples"]>=3 && Equals(detail["armorPct"],100) && (int)detail["fallbackSamples"]>=2 &&
+                (int)detail["regionSamples"]==0,"empty region fallback "+Json.Encode(detail));
+            var inspect=Call(tool,new Map{{"action","inspect"},{"indicator","cloak"}},false,2);
+            Assert(!inspect.ContainsKey("frameId") && Equals(inspect["inputEvents"],0),"inspect sends no input, no source");
+            var w=Call("get_window",new Map());
+            Assert(w.ContainsKey("shipTelemetry") && (int)w["window"].AsMap()["simulation"].AsMap()["clicks"]==0,"compact telemetry, no autonomous click");
+            var a=new Map(crop){{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},{"x",30},{"y",160},{"durationMs",0},{"waitAfterMs",30}};
+            var hover=Call("hover",a,false,2);
+            Assert(hover.ContainsKey("shipTelemetry") && (int)hover["frameId"]==(int)frame["frameId"]+1,"timer preserves original source and response");
+            Assert(Call("hover",a,true).ContainsKey("shipTelemetry"),"failed replay stays rejected");
+            demo.LoseFocus=true;
+            Thread.Sleep(340);
+            var paused=Call(tool,new Map{{"action","status"}},true);
+            Assert(!service.Monitoring && session.LostControl && paused.Str("reason")=="order_revoked","focus loss stops monitor and revokes managed channel");
+            service.Retire();
+            Assert(!service.Monitoring,"retired");
+        }
+        static Map MixedCall(string tool,Map args)
+        {
+            var result=Json.Parse(Json.Encode(service.SimulatedMouseCall(tool,args))).AsMap();
+            var meta=Json.Parse((string)result.Items("content",12)[0].AsMap()["text"]).AsMap();
+            if(!Equals(result.Get("isError"),false))throw new Exception(tool+" "+Json.Encode(meta));
+            return meta;
+        }
+
+        // Simulate the measured order of magnitude of the two capture paths.
+        // The waits model a busy capture device, not CPU use or actual EVE FPS.
+        static void Mixed(bool keyboard=false,bool observe=true)
+        {
+            DScanFixture.LoseFocusAfterTwo=false;
+            var demo=new Demo();
+            var session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+            service=new Server("mouse",session);
+            var box=Server.HudRegion(1280,1024,p);
+            int scanUpdates=0,hudUpdates=0;
+            if(observe)service.SensorSink=(source,payload,key,age)=>{
+                if(payload==null)return;
+                if(source=="scan")Interlocked.Increment(ref scanUpdates);
+                if(source=="hud")Interlocked.Increment(ref hudUpdates);
+            };
+            var crop=new Map{{"regions",new object[]{new Map{{"name","Icon"},{"x",0},{"y",0},{"width",160},{"height",170}}}}};
+            int clicks=0,presses=0,toggles=0;
+            demo.AfterEffect=(kind,code)=>{
+                if(kind=="key.down" && code==112 && demo.Held(18))toggles++;
+                if(kind=="button.down")Interlocked.Increment(ref clicks);
+                if(kind=="key.down" && code==86)Interlocked.Increment(ref presses);
+            };
+            using(var hud=new Bitmap(box.Width,box.Height)){
+                using(var g=Graphics.FromImage(hud))Paint(g,640-box.X,923-box.Y,100);
+                Action<Graphics> draw=g=>{
+                    g.DrawImageUnscaled(hud,0,0);
+                    if(toggles%2==1)using(var pen=new Pen(Color.LimeGreen,5))
+                        g.DrawEllipse(pen,640-box.X+p.Mwd.X-23,923-box.Y-23,46,46);
+                };
+                demo.TestDraw=(g,n)=>{Thread.Sleep(210);g.TranslateTransform(box.X,box.Y);draw(g);};
+                demo.TestPrintRegion=area=>{
+                    Thread.Sleep(63);
+                    var b=new Bitmap(hud.Width,hud.Height);
+                    using(var g=Graphics.FromImage(b))draw(g);
+                    return b;
+                };
+                try{
+                    MixedCall("screenshot",crop);
+                    var preview=MixedCall("dscan",new Map{{"action","preview"},{"x",20},{"y",780},{"width",480},{"height",240}});
+                    MixedCall("ship_telemetry",new Map{{"action","start"},{"fps",10}});
+                    // D-Scan and HUD timers have commensurate periods. Probe
+                    // contention 25ms into a nominal 63ms HUD read.
+                    Thread.Sleep(25);
+                    MixedCall("dscan",new Map{{"action","start"},{"previewId",preview["previewId"]},{"intervalSeconds",5}});
+                    if(keyboard){
+                        var blocked=Call("press_key",new Map{{"key","Ctrl+B"},{"uiReady",true}},true);
+                        Assert(blocked.Str("reason")=="stop_dscan_first","block bookmark shortcut during D-Scan");
+                    }
+                    var clock=Stopwatch.StartNew();
+                    for(int i=0;i<6;i++){
+                        int due=(keyboard?850:1450)+2500*i;
+                        Thread.Sleep(Math.Max(0,due-(int)clock.ElapsedMilliseconds));
+                        var frame=MixedCall("screenshot",crop);
+                        if(keyboard){
+                            string goal=i%2==0?"active":"inactive";
+                            var module=MixedCall("press_key",new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                                {"module","mwd"},{"desired",goal},{"uiReady",true},{"operationId","toggle-"+i}});
+                            bool pending=goal=="inactive" && module.Str("status")=="pending";
+                            Assert((pending || module.Str("status")=="confirmed") && Equals(module["imageBytes"],0) &&
+                                module["shipTelemetry"].AsMap().Str("mwd")==module.Str("current"),"local MWD "+goal+" with HUD + D-Scan");
+                            if(pending){
+                                Thread.Sleep(980);
+                                var status=MixedCall("ship_telemetry",new Map{{"action","status"}});
+                                Assert(status["shipTelemetry"].AsMap().Str("mwd")=="inactive","OFF settled without another press");
+                            }
+                            continue;
+                        }
+                        var click=new Map(crop){{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                            {"x",55+5*i},{"y",65},{"kind","left"},{"operationId","mixed-"+i}};
+                        var result=MixedCall("click",click);
+                        if(!Equals(result.Get("inputCompleted"),true))throw new Exception("unconfirmed simulated click");
+                    }
+                    Thread.Sleep(Math.Max(0,16600-(int)clock.ElapsedMilliseconds));
+                    var scan=MixedCall("dscan",new Map{{"action","status"}})["dscan"].AsMap();
+                    MixedCall("dscan",new Map{{"action","stop"}});
+                    var end=MixedCall("ship_telemetry",new Map{{"action","stop"}})["shipTelemetry"].AsMap();
+                    Console.WriteLine("D-Scan {0}, missed {1}, virtual V {2}, clicks {3}, HUD {4:F2} Hz, HUD waits {5}",
+                        scan["scanId"],scan["missed"],presses,clicks,1000.0*(int)end["samples"]/(int)end["elapsedMs"],scan["hudWaits"]);
+                    Console.WriteLine(Json.Encode(end));
+                    Assert(clicks==(keyboard?0:6) && toggles==(keyboard?6:0) && presses==(int)scan["scanId"] &&
+                        !demo.Held(86) && !demo.Held(18) && !demo.Held(112) && !service.Monitoring,
+                        "simulated input count, V released, timers stopped");
+                    Assert(presses==3 && Equals(scan["missed"],0),"three D-Scan ticks despite simultaneous HUD timer");
+                    if(observe)Assert(scanUpdates==3 && hudUpdates>0,"combined D-Scan and HUD sensor feed");
+                }finally{service.Retire();}
+            }
+        }
+
+        // Replay local Mouse archives through the actual preview/start guards.
+        // The simulator is smaller than the physical display, but both panels
+        // fit at their original client coordinates without any rescaling.
+        static void ScanField()
+        {
+            const string folder="bin/dscan-field/";
+            var demo=new Demo();
+            service=new Server("mouse",new Session("mouse",demo,true,PilotChannel.AstraKeys(),true));
+            int effects=0;
+            demo.AfterEffect=(kind,code)=>Interlocked.Increment(ref effects);
+            try{
+                foreach(string file in new[]{"34-400.jpg","49-396.jpg","18-full.jpg"})
+                using(var original=new Bitmap(folder+file)){
+                    foreach(var area in new[]{new Rectangle(35,744,400,254),new Rectangle(37,746,396,249)}){
+                        if(original.Width!=1920 && original.Size!=area.Size)continue;
+                        using(var panel=original.Clone(original.Width==1920?area:new Rectangle(Point.Empty,original.Size),
+                            System.Drawing.Imaging.PixelFormat.Format32bppRgb)){
+                            // Archived JPEGs carry 120 DPI metadata. Specify both
+                            // rectangles in pixels to prevent a second 120 -> 96 conversion.
+                            demo.TestDraw=(g,n)=>g.DrawImage(panel,area,0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+                            var args=new Map{{"action","preview"},{"x",area.X},{"y",area.Y},{"width",area.Width},{"height",area.Height}};
+                            var preview=MixedCall("dscan",args);
+                            Assert(Equals(preview["headerVerified"],true) && Equals(preview["headerReference"],true) &&
+                                Equals(preview["angle360Detected"],true) && Equals(preview["inputEvents"],0),
+                                file+" "+area.Width+" preview "+preview.Str("headerMethod")+" / "+preview.Str("angleMethod"));
+                            MixedCall("dscan",new Map{{"action","start"},{"previewId",preview["previewId"]},{"profile","site"}});
+                            MixedCall("dscan",new Map{{"action","stop"}});
+                            var verified=ScanText.Read(panel,false,null,true);
+                            var check=ScanText.Read(panel,true,verified.Reference);
+                            Assert(check.Angle360 && check.HeaderExcluded && check.Keys.Length==1 &&
+                                check.Keys[0]=="Omen Navy Issue","second check and ship type "+check.HeaderMethod);
+                            using(var g=Graphics.FromImage(panel))g.FillRectangle(Brushes.Black,0,area.Height-52,area.Width,52);
+                            Assert(!ScanText.Read(panel,false,verified.Reference).Angle360,"no reuse of old angle");
+                            using(var g=Graphics.FromImage(panel))g.FillRectangle(Brushes.Black,0,0,area.Width,25);
+                            var reject=Call("dscan",args,true);
+                            Assert(reject.Str("reason")=="dscan_header_missing","no header remains blocked");
+                        }
+                    }
+                }
+                Assert(effects==0 && !service.Monitoring,"no keys, gestures or remaining timer");
+            }finally{service.Retire();}
+        }
+        static void Replay(string dir)
+        {
+            int total=0,recognized=0,matched=0,unknown=0,on=0,off=0,energy=0;
+            var time=new Stopwatch();
+            foreach(var file in Directory.GetFiles(dir,"*.jpg").OrderBy(s=>s)){
+                using(var b=new Bitmap(file)){
+                    int x=b.Width==375?170:b.Width==340?140:b.Width/2;
+                    int y=b.Height==310?225:b.Height==235?150:b.Height-101;
+                    var id=Path.GetFileNameWithoutExtension(file);
+                    var fields=id.Split('-');
+                    if(fields.Length==3){x=int.Parse(fields[1]);y=int.Parse(fields[2]);}
+                    time.Start();
+                    bool field=dir.TrimEnd('\\','/').EndsWith("hud-field");
+                    bool calibration=dir.TrimEnd('\\','/').EndsWith("hud-calibration");
+                    var h=ShipHud.Read(b,p,x,y,field || calibration?120:96);
+                    time.Stop();
+                    total++;
+                    if(h.Visible)recognized++;
+                    if(h.Matched)matched++;
+                    if(h.Cap.HasValue)energy++;
+                    if(calibration){
+                        bool red=id.StartsWith("044_") || id.StartsWith("098_");
+                        Assert(h.Matched && (h.Mwd=="deactivating")==red,"field "+id+" mwd="+h.Mwd);
+                        if(id.StartsWith("093_1") || id.StartsWith("038_0"))Assert(h.Mwd=="active","active MWD");
+                    }
+                    if(field){
+                        if(b.Width==1920)Assert(!h.Visible && !h.Matched,"docked at 120 DPI "+id);
+                        else {
+                            Assert(h.Visible && h.Shield==100 && h.Armor==100 && h.Hull==100 && h.Scale==.8,
+                                "field gauges at 120 DPI "+id);
+                            if(b.Width==480)Assert(h.Matched && h.Cap.HasValue && (id.StartsWith("69-")?h.Cap<100:h.Cap==100)
+                                && h.Cloak=="inactive" && h.Mwd=="inactive" && h.CenterX==161 && h.CenterY==148,
+                                "field modules and capacitor "+id+" "+h.Cap);
+                            if(b.Width==480){
+                                var region=Server.HudRegion(1920,1008,p);
+                                region.Offset(-800,-780);
+                                using(var part=b.Clone(region,System.Drawing.Imaging.PixelFormat.Format32bppRgb)){
+                                    var measured=ShipHud.Read(part,p,x-region.X,y-region.Y,120);
+                                    Assert(measured.Matched && measured.Cap==h.Cap && measured.Cloak==h.Cloak &&
+                                        measured.Mwd==h.Mwd && measured.Shield==h.Shield,"field fast region "+id);
+                                }
+                            }
+                        }
+                    }
+                    if(h.Cloak=="unknown")unknown++;else if(h.Cloak=="active")on++;else off++;
+                    if(id=="136-181-229")Assert(h.Mwd=="active" && h.Propulsion.X==283 && h.Cloak=="inactive","fourth slot propulsion, lingering blue badge");
+                    if(id=="373-160-222")Assert(h.Shield<95 && h.Cloak=="inactive","shield loss, no false cloak");
+                    if(id=="380-160-222")Assert(h.Shield<85 && h.Armor==100 && h.Cloak=="inactive","shield damage only");
+                    if(id=="0325-0" || id=="0415-0" || id=="0217-1" || id=="0163-2" || id=="0609-0"){
+                        if(id=="0415-0"){
+                            var native=ShipHud.Read(b,p,x,y,120);
+                            Assert(native.Matched && native.Scale==1 && native.Cloak=="active","native HUD at 120 DPI");
+                        }
+                        string expected=id=="0163-2"?"unknown":id=="0217-1" || id=="0325-0"?"inactive":"active";
+                        Assert(h.Cloak==expected,"archive "+id+" "+h.Cloak+" cap="+h.Cap);
+                    }
+                }
+            }
+            Console.WriteLine("Frames {0}, HUD {1}, matched {2}, energy {3}, cloak on/off/unknown {4}/{5}/{6}, analysis mean {7:F2} ms",
+                total,recognized,matched,energy,on,off,unknown,time.Elapsed.TotalMilliseconds/Math.Max(1,total));
+            Assert(total>0 && matched>0,"replay");
+        }
+        static void ProfileTest(){
+            string yaml=File.ReadAllText(PilotProfile.PathName());
+            string fit=File.ReadAllText(KeyboardProfile.PathName());
+            Func<string,string,string,KeyBindings> load=(data,hardware,mission)=>
+                PilotChannel.ProfileKeys(new PilotProfile(data,file=>hardware,mission));
+            var standard=load(yaml,fit,"standard");
+            var old=new KeyBindings(new[]{"Alt+C","Alt+P","Ctrl+D"},new[]{"Ctrl"},new CombatProfile(),true,true);
+            Assert(standard.Names.SequenceEqual(old.Names) && standard.ClickModifiers.SequenceEqual(old.ClickModifiers)
+                && standard.AllowReflex && standard.AllowBookmark,"pilot standard compatibility");
+            var navigation=load(yaml,fit,"navigation");
+            Assert(navigation.Names.Contains("Ctrl+Space") && !navigation.Names.Contains("Alt+F1") &&
+                !navigation.Names.Contains("F") && !navigation.AllowReflex,"navigation excludes drones, modules and reflex");
+            var shadow=load(yaml,fit,"shadow-03");
+            Assert(shadow.Names.SequenceEqual(new[]{"E"}) && shadow.ClickModifiers.SequenceEqual(new[]{"E"}) &&
+                shadow.Combat.Commands.SequenceEqual(new[]{"keep_at_range"}) && !shadow.AllowReflex &&
+                !shadow.AllowsPilotTool("type_bookmark") && !shadow.AllowsPilotTool("dscan") &&
+                !shadow.AllowsPilotTool("drone") && shadow.Keyboard.Modules.Length==0,"shadow restricted catalog");
+            var demo=new Demo();
+            int effects=0;
+            demo.AfterEffect=(kind,code)=>effects++;
+            var session=new Session("mouse",demo,true,shadow,true);
+            service=new Server("mouse",session);
+            var info=Call("get_window",new Map());
+            Assert(info["pilotProfile"].AsMap().Str("mission")=="shadow-03" &&
+                info.Items("allowedKeys",64).Length==1,"pilot profile visible in MCP");
+            Func<Map> source=()=>{
+                var frame=Call("screenshot",new Map(),false,2);
+                return new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},{"operationId","profile-"+frame["frameId"]}};
+            };
+            var a=source();a["key"]="W";
+            Assert(Call("press_key",a,true).Str("reason")=="unsupported_key","pilot rejects raw key");
+            a=source();a["command"]="orbit";
+            Assert(Call("shortcut",a,true).Str("reason")=="unbound_shortcut","pilot rejects shortcut");
+            a=source();a["kind"]="left";a["x"]=650;a["y"]=450;a["modifier"]="Ctrl";
+            Assert(Call("click",a,true).Str("reason")=="unsupported_click_modifier","pilot rejects click modifier");
+            a=source();a["module"]="mwd";a["desired"]="active";a["uiReady"]=true;
+            Assert(Call("press_key",a,true).Str("reason")=="module_slot_unbound" && effects==0,
+                "pilot rejects module by name, no effects");
+            a=source();a["command"]="keep_at_range";a["waitAfterMs"]=0;
+            Assert(Equals(Call("shortcut",a,false,2)["keyEvents"],2) && effects==2,"pilot permits E on virtual device");
+            service.Retire();
+            var motion=load(yaml,fit,"motion");
+            var arrows=new[]{"Left","Right","Up","Down"};
+            Assert(motion.Names.Length==5 && arrows.All(motion.Names.Contains) && motion.Names.Contains("E") &&
+                motion.ClickModifiers.SequenceEqual(shadow.ClickModifiers) && !motion.AllowReflex && !motion.AllowBookmark &&
+                motion.Keyboard.Modules.Length==0 && motion.Combat.Commands.SequenceEqual(shadow.Combat.Commands),
+                "motion permits only arrows and Keep");
+            demo=new Demo();
+            var events=new System.Collections.Generic.List<string>();
+            demo.AfterEffect=(kind,code)=>events.Add(kind+code);
+            session=new Session("mouse",demo,true,motion,true);
+            service=new Server("mouse",session);
+            foreach(string key in arrows){
+                a=source();a["key"]=key;a["waitAfterMs"]=0;
+                Assert(Equals(Call("press_key",a,false,2)["keyEvents"],2),"motion arrow "+key);
+            }
+            Assert(string.Join(",",events)=="key.down37,key.up37,key.down39,key.up39,key.down38,key.up38,key.down40,key.up40",
+                "motion arrow codes and releases");
+            service.Retire();
+            Action<string,string,string> reject=(data,hardware,mission)=>{
+                bool rejected=false;
+                try{load(data,hardware,mission);}
+                catch(InvalidDataException){rejected=true;}
+                catch(ArgumentException){rejected=true;}
+                Assert(rejected,"reject invalid pilot profile "+mission);
+            };
+            reject(yaml+"\nship: duplicate",fit,null);
+            reject(yaml.Replace("keyboard.json","../keyboard.json"),fit,null);
+            reject(yaml.Replace("range: [keep_at_range]","range: [Alt+F4]"),fit,null);
+            reject(yaml.Replace("range: [keep_at_range]","range: [Alt+F1]"),fit,null);
+            reject(yaml.Replace("shadow-03: [range]","shadow-03: [missing]"),fit,null);
+            reject(yaml.Replace("mission: standard","mission: shadow-03"),fit,"standard");
+            reject(yaml,fit.Replace("Alt+F1","Alt+F4"),null);
+            reject(yaml,fit,"missing");
+        }
+        static void Keyboard()
+        {
+            DScanFixture.LoseFocusAfterTwo=false;
+            var demo=new Demo();
+            var keys=PilotChannel.AstraKeys();
+            var session=new Session("mouse",demo,true,keys,true);
+            service=new Server("mouse",session);
+            var events=new System.Collections.Generic.List<string>();
+            bool lit=false,cloak=false,changed=false,ignore=false,shutting=false;
+            demo.AfterEffect=(kind,code)=>{
+                events.Add(kind+code);
+                if(kind=="key.down" && !ignore){
+                    if(code==112 && demo.Held(18))lit=!lit;
+                    if(code==113)cloak=!cloak;
+                }
+            };
+            demo.TestDraw=(g,n)=>{
+                Paint(g,640,923,100);
+                using(var pen=new Pen(shutting?Color.Red:Color.LimeGreen,5)){
+                    if(lit || shutting)g.DrawEllipse(pen,640+p.Mwd.X-23,923-23,46,46);
+                    if(cloak)g.DrawEllipse(pen,640+p.Cloak.X-23,923+p.Cloak.Y-23,46,46);
+                }
+                if(changed)g.FillRectangle(Brushes.Black,640+p.Mwd.X-18,923-18,36,36);
+            };
+            var window=Call("get_window",new Map());
+            Assert(window.Get("keyboard")!=null && new[]{"F2","Alt+F1","Ctrl+B","Ctrl+Space","Alt+D","F9","L","S","D","V","Shift+R"}
+                .All(keys.Names.Contains) && !keys.Names.Contains("Alt+F4"),"Keyboard First profile and existing controls");
+            var invalid=Json.Parse(File.ReadAllText(KeyboardProfile.PathName())).AsMap();
+            invalid.Items("modules",3)[0].AsMap()["key"]="Alt+F4";
+            bool denied=false;
+            try{new KeyboardProfile(invalid,p,new System.Collections.Generic.Dictionary<string,int[]>());}
+            catch(ArgumentException){denied=true;}
+            Assert(denied,"Alt+F4 rejected in slot config");
+            var crop=new Map{{"regions",new object[]{new Map{{"name","HUD"},{"x",520},{"y",830},{"width",440},{"height",190}}}}};
+            Func<Map> request=()=>{
+                var f=Call("screenshot",crop,false,2);
+                return new Map{{"sessionId",session.Id},{"sourceFrameId",f["frameId"]},{"operationId","kf-"+f["frameId"]},
+                    {"module","mwd"},{"desired","active"},{"uiReady",true}};
+            };
+            const string tool="press_key";
+            var a=request();a.Remove("uiReady");
+            Assert(Call(tool,a,true).Str("reason")=="ui_not_ready","no input without UI check");
+            a=request();a["key"]="F2";
+            Assert(Call(tool,a,true).Str("reason")=="module_slot_unbound","wrong slot");
+            a=request();a["module"]="cloak";
+            Assert(Call(tool,a,true).Str("reason")=="verify_module_binding","unverified cloak");
+            a=request();changed=true;
+            Assert(Call(tool,a,true).Str("reason")=="module_observation_changed","HUD changed after screenshot");
+            Assert(Call(tool,request(),true).Str("reason")=="module_profile_unrecognized","occlusion");
+            changed=false;shutting=true;
+            Assert(Call(tool,request(),true).Str("reason")=="module_state_uncertain" && events.Count==0,"shutdown and rejected commands sent nothing");
+            shutting=false;
+            a=request();
+            var r=Call(tool,a);
+            Assert(r.Str("status")=="confirmed" && r.Str("current")=="active" && Equals(r["imageBytes"],0) &&
+                string.Join(",",events)=="key.down18,key.down112,key.up112,key.up18" && (int)r["completedMoves"]==0,
+                "MWD Alt+F1, reverse release, local confirmation, zero images or movement");
+            Call(tool,a,true);
+            Assert(Call(tool,request()).Str("status")=="already_satisfied" && events.Count==4,"no double toggle or replay");
+            a=request();a.Remove("module");a["key"]="Alt+F1";a["desired"]="inactive";
+            Assert(Call(tool,a).Str("status")=="pending" && !lit,"explicit Alt+F1 off needs stable observation");
+            a=request();a["module"]="cloak";a["bindingVerified"]=true;
+            Assert(Call(tool,a).Str("status")=="confirmed" && cloak,"verified cloak");
+            ignore=true;
+            a=request();int before=events.Count;
+            Assert(Call(tool,a).Str("status")=="unconfirmed" && events.Count==before+4,"no automatic retry when activation fails");
+            a=request();a.Remove("module");a.Remove("desired");a["key"]="Ctrl+Space";a["waitAfterMs"]=0;
+            Assert(Equals(Call(tool,a,false,2)["keyEvents"],4),"stop ship");
+            a=request();demo.LoseFocus=true;before=events.Count;
+            Assert(Call(tool,a,true).Str("reason")=="focus_or_geometry_changed" && events.Count==before,"module focus guard");
+            service.Retire();
+        }
+        static void MissedClick(string file)
+        {
+            using(var crop=new Bitmap(file))
+            using(var b=new Bitmap(1920,1008)){
+                using(var g=Graphics.FromImage(b))
+                    g.DrawImage(crop,new Rectangle(850,810,380,195),0,0,380,195,GraphicsUnit.Pixel);
+                var h=PilotChannel.AstraKeys().Keyboard.Read(b,120);
+                Assert(h.Matched && h.Mwd=="inactive" && h.Propulsion.X==130 &&
+                    Math.Abs(h.CenterX+Math.Round(h.Scale*h.Propulsion.X)-1065)<=2 && Math.Abs(h.CenterY-928)<=2,
+                    "trial 4: identifies middle-1 at 1065,928 instead of click 1091,962");
+            }
+        }
+        static int Main(string[] args)
+        {
+            try {
+                p=HudProfile.Load();
+                if(args.Length==1 && args[0]=="--profile"){ProfileTest();return 0;}
+                if(args.Length>0 && args[0]=="--keyboard"){Keyboard();if(args.Length==2)MissedClick(args[1]);return 0;}
+                if(args.Length==1 && args[0]=="--mixed"){Mixed();return 0;}
+                if(args.Length==1 && args[0]=="--mixed-keys"){Mixed(true);return 0;}
+                if(args.Length==1 && args[0]=="--mixed-keys-no-events"){Mixed(true,false);return 0;}
+                if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
+                if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
+                if(args.Length==3 && args[0]=="--huge-replay"){HugeReplay(args[1],args[2]);return 0;}
+                Pixels();ScaleCheck();Events();Mcp();Keyboard();HugeTelemetry();ProfileTest();
+                if(args.Length>=2 && args[0]=="--archive")foreach(var dir in args.Skip(1))Replay(dir);
+                return 0;
+            } catch(Exception e){Console.Error.WriteLine(e);return 1;}
+        }
+    }
+}

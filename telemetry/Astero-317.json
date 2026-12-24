@@ -1,0 +1,25 @@
+{
+  "profile": "Astero-317",
+  "offsetX": 0,
+  "alternateMwdX": 283,
+  "bottom": 101,
+  "capLow": 25,
+  "capClear": 35,
+  "armorLow": 95,
+  "armorClear": 99,
+  "cloak": {
+    "x": 156,
+    "y": -45,
+    "rgb": "W1tbZmZmRENHWFhZUlFONTQ0UVhcPExTUF1kPT09UlJSiIaKjIqMc3JxT1VZZnyKeZ2xa4eXV1dXNjY2dHJ2mZeaVFZXSVZfSWyCe6vJZIqif39/ioqKent/KCwvMkJLVXSIfJ+4aYSVZHN6UlJSPj4+Oz09Njg3Sl9qgKrFRWh/Z3R7kpmcNDQ0Li4uISYnJjhCS3KKe6W9U2p2VVpaVlhXMDAwLS0tLTY7Qmd/dKbHa4ORW2BhTVBRT09NLi4uLS0tLDc+YX6QPF1yMzxBPz89S01OYWNjLy4vMzAyMDM2MDc7MTc8ODs8Pz8/Pz8/MDAv"
+  },
+  "mwd": {
+    "x": 130,
+    "y": 0,
+    "rgb": "5d3J3NK3qpmFmpGGioqBT01HPUFARD5CVlNW+vXm/vz3/vz29PjutryxaG1lPEVFRE5XQk9S+OzR/fz05vfy0OrmwuThUoB9YX97X398ao2KrpR38O7hvtLO2e/u2vz7iM/JOnJtL01IO2BhZFND5uXTtcrAyPfz0Pz8tPr4Wre1SoaGTnR1OjIpsKKaXHFkYKeWd8O6UbWratnTX7m1QIaDOz08SkA9NzYuJkg/WIaEIFtaPJWROpaPbsO7QD9COz05MywpKi0vWnt6L0VKWX2APXJxYZ+ZMC0uPUE+OUE9QD5EVnVzXoF+bpqXdainVoWE"
+  },
+  "launcher": {
+    "x": 105,
+    "y": -45,
+    "rgb": "ZFdPXVJIk4Z5g29Rrpxvsadyt7ORaGdZGxsZWk5EnJKFZFI4noFK5sl1z7VfkX1DUUgxUVFIemxhZ1pCkHRB7ct97cpj3rpPoYU8bmU9foBvh3xzlopj0rRe4rxI5sA61a06t5ZQrJ13XVtPwr+06uTGvadotpA+y6Q1zqdHeFkpfG9TOTkqrbKnnqCPiIBjalcsd2QiY1AcWEYuXFRIMjIwvsS8cXVsHh0XERAQMzMyAwEDAwEAAgEAAAAGdHdyExMOGBgXNjU5bW1pAgIEAAADAAEAAQEBcnVvP0A7Ojs7JCInS0lJBAQEBwYHBgUEDAwK"
+  }
+}
