@@ -51,7 +51,7 @@
   escort: [targeting, range]
 ```
 
-Для проверки до выбора миссии выполни `.\bin\EveOS.DirectPilot.Profile.v3.exe --check-profile escort` при исходном наборе `standard`. Затем укажи `mission: escort` на верхнем уровне. Для активного рефлекса одновременно нужны `combat_reflex`, `approach`, `orbit` и `keep_at_range`. На Huge доступ к реальному манёвру по-прежнему закрыт.
+Для проверки до выбора миссии выполни `.\bin\EveOS.DirectPilot.Profile.v4.exe --check-profile escort` при исходном наборе `standard`. Затем укажи `mission: escort` на верхнем уровне. Для активного рефлекса одновременно нужны `combat_reflex`, `approach`, `orbit` и `keep_at_range`. На Huge доступ к реальному манёвру по-прежнему закрыт.
 
 ## Проверка в MCP
 
@@ -67,10 +67,10 @@
 
 ```powershell
 .\cmd_runners\build\build-pilot.cmd
-.\bin\EveOS.DirectPilot.Profile.v3.exe --check-profile
-.\bin\EveOS.DirectPilot.Profile.v3.exe --check-profile navigation
-.\bin\EveOS.DirectPilot.Profile.v3.exe --check-profile shadow-03
-.\bin\EveOS.DirectPilot.Profile.v3.exe --check-profile motion
+.\bin\EveOS.DirectPilot.Profile.v4.exe --check-profile
+.\bin\EveOS.DirectPilot.Profile.v4.exe --check-profile navigation
+.\bin\EveOS.DirectPilot.Profile.v4.exe --check-profile shadow-03
+.\bin\EveOS.DirectPilot.Profile.v4.exe --check-profile motion
 .\cmd_runners\tests\test-telemetry.cmd --profile
 .\cmd_runners\tests\test-telemetry.cmd --huge
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\arcs\architecture-2\Test-DirectPilot.ps1

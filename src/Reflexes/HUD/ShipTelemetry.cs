@@ -103,7 +103,8 @@ namespace EveOS
                 top=Math.Min(top,icon.Y-30);bottom=Math.Max(bottom,icon.Y+30);
             }
             var box=Rectangle.FromLTRB(x+left,y+top,x+right+1,y+bottom+1+p.Bottom/2);
-            if(width==1920 && height==1008 && dpi==120)box=Rectangle.Union(box,HugeHud.Region);
+            if(width==1920 && height==1008 && dpi==120)
+                box=Rectangle.Union(box,Rectangle.Union(HugeHud.Region,HugeHud.Bank));
             return Rectangle.Intersect(new Rectangle(0,0,width,height),box);
         }
         // Called under deviceGate inside the verified Session, never rebind the window.

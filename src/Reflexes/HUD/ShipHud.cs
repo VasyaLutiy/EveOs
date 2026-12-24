@@ -214,7 +214,7 @@ namespace EveOS
         {
             var h=ReadClassic(frame,profile,x,y,dpi);
             if(h.Matched || client.Width!=1920 || client.Height!=1008 || dpi!=120)return h;
-            var huge=HugeHud.TryRead(frame,area,dpi);
+            var huge=HugeHud.TryRead(frame,area,dpi,profile.Mwd.Rgb,profile.Cloak.Rgb);
             if(huge==null)return h;
             // Keep all trusted legacy fields empty. Neither keyboard nor motion
             // control can infer a verified fit from a geometrical observation.

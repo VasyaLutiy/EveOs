@@ -43,13 +43,16 @@ namespace EveOS
                     g.DrawArc(white,x-r,y-r,r*2,r*2,180,r==59?armor*1.8f:180);
                 }
             }
-            foreach(var icon in new[]{p.Cloak,p.Mwd,p.Launcher}){
-                int idx=0;
-                for(int j=-12;j<=12;j+=3) for(int i=-12;i<=12;i+=3){
-                    var a=icon.Rgb;
-                    using(var brush=new SolidBrush(Color.FromArgb(a[idx++],a[idx++],a[idx++])))
-                        g.FillRectangle(brush,x+icon.X+i-1,y+icon.Y+j-1,3,3);
-                }
+            foreach(var icon in new[]{p.Cloak,p.Mwd,p.Launcher})
+                PaintIcon(g,icon,x+icon.X,y+icon.Y);
+        }
+        static void PaintIcon(Graphics g,HudProfile.Icon icon,int x,int y)
+        {
+            int idx=0;
+            for(int j=-12;j<=12;j+=3) for(int i=-12;i<=12;i+=3){
+                var a=icon.Rgb;
+                using(var brush=new SolidBrush(Color.FromArgb(a[idx++],a[idx++],a[idx++])))
+                    g.FillRectangle(brush,x+i-1,y+j-1,3,3);
             }
         }
         static void Pixels()
@@ -187,7 +190,85 @@ namespace EveOS
                 h.Shield==null && h.Armor==null && h.Hull==null && h.Cap==null &&
                 h.Mwd=="unknown" && h.Cloak=="unknown" && h.Propulsion==null;
         }
+        // No flight images required. Slot evidence never authorizes a module.
+        static void HugeSlots(){
+            using(var frame=new Bitmap(1920,1008)){
+                Func<ShipHud> read=()=>ShipHud.Read(frame,p,960,907,120);
+                using(var g=Graphics.FromImage(frame)){
+                    g.Clear(Color.Black);
+                    using(var pen=new Pen(Color.White,5))g.DrawEllipse(pen,845-73,889-73,146,146);
+                    PaintIcon(g,p.Mwd,1008,889);
+                    PaintIcon(g,p.Cloak,1035,836);
+                }
+                var h=read();
+                Assert(IsPassive(h) && h.Huge.CompleteBank && h.Huge.MwdSlot.Name=="middle-1" && h.Huge.CloakSlot.Name=="upper-2" &&
+                    h.Huge.MwdSlot.Center==new Point(1008,889) && h.Huge.CloakSlot.Center==new Point(1035,836),
+                    "Huge two independent icons without module authority");
+                var conflict=HugeHud.TryRead(frame,new Rectangle(Point.Empty,frame.Size),120,p.Mwd.Rgb,p.Mwd.Rgb);
+                Assert(conflict.MwdSlot.Reason=="conflicting_icons" && conflict.CloakSlot.Reason=="conflicting_icons",
+                    "Huge one slot cannot identify two modules");
+                var box=Server.HudRegion(1920,1008,p,120);
+                using(var part=frame.Clone(box,frame.PixelFormat)){
+                    var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size);
+                    Assert(IsPassive(crop) && Json.Encode(h.Huge.Report())==Json.Encode(crop.Huge.Report()),
+                        "Huge slot positions in client pixels on both capture paths");
+                }
+                using(var part=frame.Clone(HugeHud.Region,frame.PixelFormat)){
+                    var gauges=HugeHud.TryRead(part,HugeHud.Region,120,p.Mwd.Rgb,p.Cloak.Rgb);
+                    Assert(gauges!=null && gauges.MwdSlot.Reason=="bank_incomplete" && !gauges.CloakSlot.Center.HasValue,
+                        "Huge missing bank preserves gauges without slot evidence");
+                }
+                var clipped=Rectangle.FromLTRB(710,645,1038,987);
+                using(var part=frame.Clone(clipped,frame.PixelFormat)){
+                    var crop=ShipHud.ReadArea(part,p,960-clipped.X,907-clipped.Y,120,clipped,frame.Size);
+                    Assert(IsPassive(crop) && !crop.Huge.CompleteBank && crop.Huge.MwdSlot.Name=="middle-1" &&
+                        crop.Huge.CloakSlot.Reason=="bank_incomplete","Huge cropped bank keeps only complete icons");
+                }
+                using(var g=Graphics.FromImage(frame)){
+                    PaintIcon(g,p.Cloak,1008,889);
+                    PaintIcon(g,p.Mwd,1035,836);
+                }
+                h=read();
+                Assert(IsPassive(h) && h.Huge.MwdSlot.Name=="upper-2" && h.Huge.CloakSlot.Name=="middle-1",
+                    "Huge swapped icons follow the pixels");
+                using(var g=Graphics.FromImage(frame))PaintIcon(g,p.Mwd,1116,889);
+                h=read();
+                Assert(IsPassive(h) && h.Huge.MwdSlot.Reason=="ambiguous_icon" && !h.Huge.MwdSlot.Center.HasValue &&
+                    h.Huge.CloakSlot.Name=="middle-1","Huge duplicate affects one module only");
+                using(var g=Graphics.FromImage(frame)){
+                    g.FillRectangle(Brushes.Black,1100,873,32,32);
+                    g.FillRectangle(Brushes.Gray,1028,829,15,15);
+                }
+                h=read();
+                Assert(IsPassive(h) && h.Huge.MwdSlot.Reason=="icon_unverified" && h.Huge.CloakSlot.Name=="middle-1",
+                    "Huge tooltip interrupts one icon");
+                using(var g=Graphics.FromImage(frame)){
+                    PaintIcon(g,p.Launcher,1035,836);
+                    g.FillRectangle(Brushes.Black,990,871,36,36);
+                }
+                h=read();
+                Assert(IsPassive(h) && !h.Huge.MwdSlot.Center.HasValue && !h.Huge.CloakSlot.Center.HasValue,
+                    "Huge unrelated icon and empty slot are unknown");
+                using(var g=Graphics.FromImage(frame)){
+                    g.TranslateTransform(1008,889);
+                    g.RotateTransform(180);
+                    PaintIcon(g,p.Mwd,0,0);
+                }
+                h=read();
+                Assert(IsPassive(h) && h.Huge.MwdSlot.Reason=="icon_unverified",
+                    "Huge matching colours without the icon pattern are insufficient");
+                using(var g=Graphics.FromImage(frame)){
+                    PaintIcon(g,p.Cloak,1035,836);
+                    g.FillRectangle(Brushes.Black,1021,822,28,14);
+                    PaintIcon(g,p.Mwd,1008,889);
+                }
+                h=read();
+                Assert(IsPassive(h) && h.Huge.MwdSlot.Name=="middle-1" && h.Huge.CloakSlot.Reason=="icon_unverified",
+                    "Huge partial cloak does not hide MWD");
+            }
+        }
         static void HugeTelemetry(){
+            HugeSlots();
             using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
                 var h=ShipHud.Read(frame,p,960,907,120);
                 Assert(IsPassive(h) && h.Huge.ShieldArc==100 && h.Huge.Lit==64 &&
@@ -218,6 +299,11 @@ namespace EveOS
                 const string tool="ship_telemetry";
                 var sample=Call(tool,new Map{{"action","sample"}})["shipTelemetry"].AsMap();
                 var info=sample.Get("hugeHud").AsMap();
+                var modules=info.Get("modules").AsMap();
+                Assert(modules.Get("mwd").AsMap().Str("slot")=="middle-1" &&
+                    modules.Get("cloak").AsMap().Str("status")=="unknown" &&
+                    sample.Str("mwd")=="unknown" && sample.Str("cloak")=="unknown",
+                    "Huge MCP reports icon evidence separately from activity");
                 Assert((bool)info["observationOnly"] && Equals(info["shieldArcWhitePct"],100) &&
                     Equals(info["capacitorLit"],64) && Equals(info["capacitorProbes"],64) &&
                     sample["shieldPct"]==null && sample["capacitorPct"]==null &&
@@ -259,6 +345,7 @@ namespace EveOS
             var events=new ShipEvents();
             var box=Server.HudRegion(1920,1008,p,120);
             var times=new System.Collections.Generic.List<double>();
+            int mwd=0,cloak=0;
             foreach(string row in rows){
                 var fields=row.Split(',');
                 string id=fields[0].PadLeft(6,'0');
@@ -269,6 +356,13 @@ namespace EveOS
                     watch.Stop();
                     times.Add(watch.Elapsed.TotalMilliseconds);
                     var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,image.Size);
+                    if(full.Huge!=null){
+                        var m=full.Huge.MwdSlot;var c=full.Huge.CloakSlot;
+                        if((m.Name!=null && m.Name!="middle-1") || (c.Name!=null && c.Name!="upper-2"))
+                            throw new Exception("Unexpected slot on fixed layout "+id);
+                        if(m.Name!=null)mwd++;
+                        if(c.Name!=null)cloak++;
+                    }
                     if(!IsPassive(full) || !IsPassive(crop) ||
                         Json.Encode(full.Huge.Report())!=Json.Encode(crop.Huge.Report()) ||
                         (full.Huge.ShieldArc.HasValue?full.Huge.ShieldArc.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture):"")!=fields[8] ||
@@ -279,6 +373,8 @@ namespace EveOS
                 }
             }
             times.Sort();
+            Assert(mwd>0 && cloak>0,"Huge fixed layout matches: MWD "+mwd+"/"+times.Count+
+                ", cloak "+cloak+"/"+times.Count+", no incorrect slot");
             Assert(times.Count>0 && events.Changes().Length==0 && ((Map[])events.Snapshot(p,events.At,null,true)["history"]).Length==0,
                 "Huge full/region "+times.Count+" frames without trusted events, p50="+times[times.Count/2].ToString("F2")+
                 " ms p95="+times[(int)Math.Ceiling(times.Count*.95)-1].ToString("F2")+" ms");
@@ -766,6 +862,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--mixed-keys"){Mixed(true);return 0;}
                 if(args.Length==1 && args[0]=="--mixed-keys-no-events"){Mixed(true,false);return 0;}
                 if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
+                if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==3 && args[0]=="--huge-replay"){HugeReplay(args[1],args[2]);return 0;}
                 Pixels();ScaleCheck();Events();Mcp();Keyboard();HugeTelemetry();ProfileTest();

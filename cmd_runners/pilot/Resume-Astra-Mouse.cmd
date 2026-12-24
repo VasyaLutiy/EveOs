@@ -29,8 +29,8 @@ rem cmd expands the trial name substrings even when the IF guard is false.
 set "TRIAL_NAME=persistent"
 if not defined EVEOS_THREAD (
     set "TOOL_TIMEOUT=330"
-    set "EVEOS=%PROJECT%\bin\EveOS.DirectPilot.Profile.v3.exe"
-    if not exist "%PROJECT%\bin\EveOS.DirectPilot.Profile.v3.exe" call "%~dp0..\build\build-pilot.cmd"
+    set "EVEOS=%PROJECT%\bin\EveOS.DirectPilot.Profile.v4.exe"
+    if not exist "%PROJECT%\bin\EveOS.DirectPilot.Profile.v4.exe" call "%~dp0..\build\build-pilot.cmd"
 )
 set "MCP_CMD=mcp_servers.eveos_mouse.command='%EVEOS%'"
 set "NAV=%PROJECT%\bin\navigator-1.3.0\EveOS.Navigator.exe"
