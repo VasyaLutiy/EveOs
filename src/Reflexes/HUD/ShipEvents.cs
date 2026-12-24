@@ -1,6 +1,7 @@
 #if DSCAN
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
@@ -48,8 +49,39 @@ namespace EveOS
         long next,delivered,previous=-1;
         long beforeSample;
         internal string CloakReading {get{return cloak.Stable=="active" && cloak.Pending=="inactive"?"unknown":Last.Cloak;}}
-        internal string MwdReading {get{return mwd.Pending=="inactive" && mwd.Stable=="deactivating"?"deactivating":
+        Point? hugeMwdPosition;
+        long hugeMwdSeen;
+        string hugeMwdReading="unknown";
+        internal string MwdReading {get{return Last.Huge!=null?hugeMwdReading:
+            mwd.Pending=="inactive" && mwd.Stable=="deactivating"?"deactivating":
             mwd.Stable=="active" && mwd.Pending=="inactive"?"unknown":Last.Mwd;}}
+        // Only the monitor can associate a short overlay with an already
+        // identified slot. The raw ShipHud stays unavailable to keyboard input.
+        string HugeMwdSample(HugeHud hud,long at,out bool uncertain)
+        {
+            uncertain=false;
+            var slot=hud.MwdSlot;
+            if(!hud.CompleteBank)return "unknown";
+            if(slot.Center.HasValue){
+                if(hugeMwdPosition!=slot.Center){
+                    mwd.Reset();
+                    hugeMwdPosition=slot.Center;
+                }
+                hugeMwdSeen=at;
+            }else if(slot.Reason!="icon_unverified" || !hugeMwdPosition.HasValue ||
+                hud.CloakSlot.Center==hugeMwdPosition)return "unknown";
+            var marker=hud.MarkerAt(hugeMwdPosition.Value);
+            if(marker==HugeHud.Marker.Idle && slot.Center.HasValue)return "inactive";
+            // Bright phases can wash out the icon for two 2 Hz samples.
+            if(marker==HugeHud.Marker.Cycle && at-hugeMwdSeen<=1200){
+                if(slot.Center.HasValue || mwd.Stable=="active")return "active";
+                uncertain=true;
+            }
+            if(marker==HugeHud.Marker.Countdown && at-hugeMwdSeen<=5000 &&
+                (mwd.Stable=="active" || mwd.Stable=="deactivating"))return "deactivating";
+            if(slot.Center.HasValue)uncertain=true;
+            return "unknown";
+        }
         internal Map[] Changes(){return journal.Where(e=>(long)e["id"]>beforeSample).ToArray();}
         internal bool ExpectCloak,ExpectMwdOff;
         int watchActive;
@@ -80,6 +112,11 @@ namespace EveOS
         internal void Add(ShipHud h,long at,HudProfile p)
         {
             beforeSample=next;
+            if(h.Huge!=null && (at<=previous || (Last!=null && h.Huge==Last.Huge)))return;
+            bool huge=h.Huge!=null;
+            if((Last!=null && Last.Huge!=null)!=huge || (huge && at-previous>FreshMs)){
+                mwd.Reset();hugeMwdPosition=null;watchActive=0;
+            }
             if(previous>=0 && at-previous>FreshMs){
                 Gaps++;cloak.Interrupt(at);mwd.Interrupt(at);cap.Reset();armor.Reset();
                 if(watchActive>0)watchActive=2;
@@ -91,15 +128,20 @@ namespace EveOS
                 Event(lost?"CLOAK_LOST":b=="active"?"CLOAK_ON":"CLOAK_OFF",a,b,
                     ExpectCloak && cloak.GapMs==0?(bool?)(b=="active"):null,lost,cloak.GapMs);
             },at,h.Matched && h.Cloak=="unknown");
-            mwd.Read(h.Mwd,(a,b)=>{
+            bool obscured=false;
+            string propulsion=huge?HugeMwdSample(h.Huge,at,out obscured):h.Mwd;
+            if(huge && propulsion=="unknown" && !obscured)hugeMwdPosition=null;
+            if(obscured)mwd.Pending=null;
+            mwd.Read(propulsion,(a,b)=>{
                 watchActive=0;
                 bool warn=ExpectMwdOff && b=="active";
                 string name=b=="active"?"MWD_ON":b=="deactivating"?"MWD_DEACTIVATING":"MWD_OFF";
                 if(warn || a!=null) Event(warn?"PROPULSION_STILL_ACTIVE":name,
                     a,b,ExpectMwdOff?(bool?)(b=="inactive"):null,warn,mwd.GapMs);
-            },at,h.Matched && h.Mwd=="unknown");
+            },at,obscured || (h.Matched && propulsion=="unknown"));
+            hugeMwdReading=huge && mwd.Stable==propulsion && mwd.Pending==null?propulsion:"unknown";
             if(watchActive>0){
-                if(h.Mwd!="active")watchActive=2;
+                if(propulsion!="active")watchActive=2;
                 else if(--watchActive==0)Event("PROPULSION_STILL_ACTIVE","active","active",false,true);
             }
             Threshold(cap,h.Cap,p.CapLow,p.CapClear,"CAPACITOR_LOW");
@@ -114,8 +156,7 @@ namespace EveOS
             var data=new Map{{"profile",p.Name},{"ageMs",Last==null?(long?)null:age},{"fresh",fresh},
                 {"confidence",h.Confidence},{"shieldPct",h.Shield},{"armorPct",h.Armor},{"hullPct",h.Hull},
                 {"capacitorPct",h.Cap},{"cloak",cloak.Stable=="active" && cloak.Pending=="inactive"?"unknown":h.Cloak},
-                {"mwd",fresh && mwd.Pending=="inactive" && mwd.Stable=="deactivating"?"deactivating":
-                    mwd.Stable=="active" && mwd.Pending=="inactive"?"unknown":h.Mwd},
+                {"mwd",fresh?MwdReading:"unknown"},
                 {"alerts",events.Where(e=>(bool)e["alert"]).Select(e=>e["event"]).ToArray()}};
             string why=pause??(!fresh?"stale":h.Reason);
             if(why==null && (Equals(data["cloak"],"unknown") || Equals(data["mwd"],"unknown"))){

@@ -267,8 +267,73 @@ namespace EveOS
                     "Huge partial cloak does not hide MWD");
             }
         }
+        static ShipHud HugeMwdFrame(string phase,int x=1008)
+        {
+            using(var frame=new Bitmap(1920,1008)){
+                using(var g=Graphics.FromImage(frame)){
+                    g.Clear(Color.Black);
+                    using(var pen=new Pen(Color.White,5))g.DrawEllipse(pen,845-73,889-73,146,146);
+                    if(phase=="active" || phase=="pulse"){
+                        g.FillEllipse(Brushes.SteelBlue,x-20,869,41,41);
+                        using(var pen=new Pen(Color.White,3))g.DrawArc(pen,x-23,866,46,46,0,150);
+                        g.FillRectangle(Brushes.Cyan,x-3,865,6,4);
+                    }
+                    if(phase!="absent" && phase!="pulse")PaintIcon(g,p.Mwd,x,889);
+                    if(phase=="hover")g.FillRectangle(Brushes.Cyan,x-24,886,4,6);
+                    if(phase=="red")g.FillRectangle(Brushes.Red,x-3,870,6,6);
+                    if(phase=="timer"){
+                        g.FillEllipse(Brushes.Red,x-20,869,41,41);
+                        g.FillRectangle(Brushes.Black,x-9,878,19,23);
+                        g.FillRectangle(Brushes.White,x-1,882,2,14);
+                    }
+                }
+                return ShipHud.Read(frame,p,960,907,120);
+            }
+        }
+        static void HugeMwd(){
+            var events=new ShipEvents();
+            Action<string,long> next=(phase,at)=>events.Add(HugeMwdFrame(phase),at,p);
+            var idle=HugeMwdFrame("idle");
+            events.Add(idle,0,p);events.Add(idle,100,p);
+            Assert(IsPassive(idle) && events.MwdReading=="unknown" && events.Samples==1,
+                "Huge MWD single sample and repeated frame stay unknown");
+            next("idle",200);
+            Assert(events.MwdReading=="inactive" && events.Snapshot(p,1001,null,false).Str("mwd")=="unknown",
+                "Huge MWD confirmed idle expires");
+            next("hover",400);next("hover",600);
+            Assert(events.MwdReading=="unknown" && events.Changes().Length==0,"Huge MWD hover cannot start a cycle");
+            next("pulse",800);next("pulse",1000);
+            Assert(events.MwdReading=="unknown","Huge MWD no activation from an obscured icon");
+            next("active",1200);next("active",1400);
+            Assert(events.MwdReading=="active" && events.Changes().Single().Str("event")=="MWD_ON",
+                "Huge MWD active from two fresh icons");
+            next("pulse",1600);next("active",1800);
+            Assert(events.MwdReading=="active" && events.Changes().Length==0,"Huge MWD glow phase without duplicate");
+            next("red",2000);next("active",2200);
+            Assert(events.MwdReading=="active" && events.Changes().Length==0,"Huge MWD red mark is not a timer");
+            next("timer",2400);next("timer",2600);
+            Assert(events.MwdReading=="deactivating" && events.Changes().Single().Str("event")=="MWD_DEACTIVATING",
+                "Huge MWD countdown at last active slot");
+            next("idle",2800);next("idle",3000);next("idle",3200);
+            Assert(events.MwdReading=="unknown" && events.Changes().Length==0,"Huge MWD waits for stable shutdown");
+            next("idle",3400);
+            var history=(Map[])events.Snapshot(p,3400,null,true)["history"];
+            Assert(events.MwdReading=="inactive" && history.Select(e=>e.Str("event")).SequenceEqual(
+                new[]{"MWD_ON","MWD_DEACTIVATING","MWD_OFF"}),"Huge MWD one event per transition");
+            next("active",3600);next("active",3800);
+            next("absent",4000);next("timer",4200);next("timer",4400);
+            Assert(events.MwdReading=="unknown" && events.Changes().Length==0,"Huge MWD lost slot cannot inherit countdown");
+            next("active",4600);next("active",4800);
+            events.Add(HugeMwdFrame("idle",1062),5000,p);
+            Assert(events.MwdReading=="unknown" && events.Changes().Length==0,"Huge MWD relocation requires a fresh baseline");
+            next("active",5200);next("active",5400);
+            next("timer",6400);next("timer",6600);
+            Assert(events.MwdReading=="unknown" && events.Gaps==1 && events.Changes().Length==0,
+                "Huge MWD cannot bridge a stale gap");
+        }
         static void HugeTelemetry(){
             HugeSlots();
+            HugeMwd();
             using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
                 var h=ShipHud.Read(frame,p,960,907,120);
                 Assert(IsPassive(h) && h.Huge.ShieldArc==100 && h.Huge.Lit==64 &&
@@ -340,9 +405,11 @@ namespace EveOS
                     "Huge Ctrl+Space press and release on virtual device");
             }
         }
-        static void HugeReplay(string dir,string csv){
+        static void HugeReplay(string dir,string csv,bool expectCycle){
             var rows=File.ReadAllLines(csv).Skip(1).ToArray();
             var events=new ShipEvents();
+            var regional=new ShipEvents();
+            var transitions=new System.Collections.Generic.List<string>();
             var box=Server.HudRegion(1920,1008,p,120);
             var times=new System.Collections.Generic.List<double>();
             int mwd=0,cloak=0;
@@ -370,13 +437,22 @@ namespace EveOS
                         full.CenterX!=620+int.Parse(fields[9]) || full.CenterY!=602+int.Parse(fields[10]))
                         throw new Exception("Huge replay "+id);
                     events.Add(full,long.Parse(fields[1]),p);
+                    regional.Add(crop,long.Parse(fields[1]),p);
+                    if(events.MwdReading!=regional.MwdReading ||
+                        !events.Changes().Select(e=>e.Str("event")).SequenceEqual(regional.Changes().Select(e=>e.Str("event"))))
+                        throw new Exception("Huge region transition mismatch "+id);
+                    foreach(var change in events.Changes()){
+                        transitions.Add(change.Str("event"));
+                        Console.WriteLine("Frame "+id+" "+change.Str("event"));
+                    }
                 }
             }
             times.Sort();
             Assert(mwd>0 && cloak>0,"Huge fixed layout matches: MWD "+mwd+"/"+times.Count+
                 ", cloak "+cloak+"/"+times.Count+", no incorrect slot");
-            Assert(times.Count>0 && events.Changes().Length==0 && ((Map[])events.Snapshot(p,events.At,null,true)["history"]).Length==0,
-                "Huge full/region "+times.Count+" frames without trusted events, p50="+times[times.Count/2].ToString("F2")+
+            string[] expected=expectCycle?new[]{"MWD_ON","MWD_DEACTIVATING","MWD_OFF"}:new string[0];
+            Assert(times.Count>0 && transitions.SequenceEqual(expected),
+                "Huge full/region "+times.Count+" frames with expected transitions, p50="+times[times.Count/2].ToString("F2")+
                 " ms p95="+times[(int)Math.Ceiling(times.Count*.95)-1].ToString("F2")+" ms");
         }
 #if COMBAT_REFLEX
@@ -864,7 +940,10 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
-                if(args.Length==3 && args[0]=="--huge-replay"){HugeReplay(args[1],args[2]);return 0;}
+                if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
+                if(args.Length==3 && (args[0]=="--huge-replay" || args[0]=="--huge-replay-mwd")){
+                    HugeReplay(args[1],args[2],args[0]=="--huge-replay-mwd");return 0;
+                }
                 Pixels();ScaleCheck();Events();Mcp();Keyboard();HugeTelemetry();ProfileTest();
                 if(args.Length>=2 && args[0]=="--archive")foreach(var dir in args.Skip(1))Replay(dir);
                 return 0;
