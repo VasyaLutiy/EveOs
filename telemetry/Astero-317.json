@@ -2,6 +2,10 @@
   "profile": "Astero-317",
   "offsetX": 0,
   "alternateMwdX": 283,
+  "classicSlots": {
+    "mwd": "middle-1",
+    "cloak": "upper-2"
+  },
   "bottom": 101,
   "capLow": 25,
   "capClear": 35,

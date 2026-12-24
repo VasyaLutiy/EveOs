@@ -34,6 +34,8 @@
 
 **[Средний ряд #33](https://github.com/VasyaLutiy/EveOs/issues/33)** — сверяй [назначения и наблюдения](pilot-control/PILOT-PROFILE.md#инвентаризация-среднего-ряда) в `keyboard.middleSlots` и `keyboardFit.middleSlots`. На стенде пройдены 45 проверок (`--middle-slots`). На Huge откалиброваны первые четыре позиции. У штатного комплекта в среднем ряду назначена только Alt+F1. Alt+F4 запрещена. При смене монитора и разрешения см. [#41](https://github.com/VasyaLutiy/EveOs/issues/41).
 
+**[Слоты модулей #34](https://github.com/VasyaLutiy/EveOs/issues/34)**. В [#30](https://github.com/VasyaLutiy/EveOs/issues/30) ручной полёт #35 принят без MWD. До #36 отдельно проверь #34 и стенд #48 после Resume. На прежнем HUD сверяй [калибровку иконок](docs/TELEMETRY.md#проверка-слота-на-прежнем-hud) со слотом и смещением привязки. Без `classicSlots` и для запасной позиции MWD доступно только наблюдение соответствующего модуля. Проверка Demo — `.\cmd_runners\tests\test-telemetry.cmd --module-slots`. До полётной приёмки сверь `keyboardFit` с текущим HUD и привязками клиента.
+
 **[Epic #1 · Asynchronous Combat Reflex](https://github.com/VasyaLutiy/EveOs/issues/1)** · [Этап A2-08](https://github.com/VasyaLutiy/EveOs/milestone/1) · [Инженерный чек-лист](arcs/architecture-2/a2-08/PILOT-REFLEX-CHECKLIST.md)
 
 Основной путь — обычный DirectPilot v4. Малая сама решает, как реагировать на внезапную угрозу. Тактика остаётся за LLM, удержание дистанции она может поручить C#. Не привязывай включение рефлекса к фразе оператора, локации или заранее заданному манёвру. Навигация независима от боевого цикла.

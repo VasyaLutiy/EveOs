@@ -1670,6 +1670,155 @@ namespace EveOS
                 service.Retire();
             }
         }
+        static void ClassicCalibration()
+        {
+            var path=Path.Combine(Path.GetDirectoryName(KeyboardProfile.PathName()),"Astero-317.json");
+            var data=Json.Parse(File.ReadAllText(path)).AsMap();
+            var positions=data["classicSlots"].AsMap();
+            foreach(string invalid in new[]{"upper-1","middle-8"}){
+                positions["mwd"]=invalid;
+                bool rejected=false;
+                try{new HudProfile(data);}
+                catch(ArgumentException e){rejected=e.Message=="invalid_classic_slots";}
+                Assert(rejected,"classic refuses "+invalid+" calibration for MWD");
+            }
+            data.Remove("classicSlots");
+            var legacy=new HudProfile(data);
+            var keyboard=PilotChannel.AstraKeys().Keyboard;
+            using(var b=new Bitmap(640,320)){
+                using(var g=Graphics.FromImage(b))Paint(g,250,200,100);
+                var current=ShipHud.Read(b,p,250,200);
+                var observed=keyboard.Fit(current).AsMap();
+                Assert(observed.Str("mwdSlot")=="middle-1" && observed.Str("cloakSlot")=="upper-2",
+                    "classic reports calibrated positions independently of keyboard bindings");
+                var old=ShipHud.Read(b,legacy,250,200);
+                var fit=keyboard.Fit(old).AsMap();
+                Assert(old.Matched && old.Mwd=="inactive" && old.Cloak=="inactive" &&
+                    fit.Str("mwd")=="unbound" && fit.Str("cloak")=="unbound","old profile retains telemetry only");
+                foreach(string name in new[]{"mwd","cloak"}){
+                    var args=new Map{{"module",name},{"desired","active"},{"bindingVerified",true},
+                        {"sessionId","test"},{"sourceFrameId",1},{"operationId","test"}};
+                    var order=new Map(args);
+                    bool rejected=false;
+                    try{keyboard.Prepare(ref order,PressKeyContract.Module,old);}
+                    catch(ArgumentException e){rejected=e.Message=="module_slot_unbound";}
+                    Assert(rejected,name+" cannot use an uncalibrated profile");
+                    var request=keyboard.Prepare(ref args,PressKeyContract.Module,current);
+                    Assert(request.State(old)=="unknown",name+" cannot confirm after loss of calibration");
+                }
+            }
+        }
+        static void ClassicEffects()
+        {
+            foreach(string name in new[]{"mwd","cloak"}){
+                bool mwd=name=="mwd";
+                var target=mwd?p.Mwd:p.Cloak;
+                var neighbor=mwd?p.Cloak:p.Mwd;
+                var demo=new Demo();
+                var session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+                service=new Server("mouse",session);
+                string effect=null;
+                bool pressed=false;
+                int events=0;
+                demo.TestDraw=(g,n)=>{
+                    Paint(g,640,923,100);
+                    if(!pressed)return;
+                    if(effect=="lost")g.FillRectangle(Brushes.Black,640+target.X-15,923+target.Y-15,30,30);
+                    if(effect=="other" || effect=="active"){
+                        var icon=effect=="other"?neighbor:target;
+                        using(var pen=new Pen(Color.LimeGreen,5))
+                            g.DrawEllipse(pen,640+icon.X-23,923+icon.Y-23,46,46);
+                    }
+                };
+                demo.AfterEffect=(kind,code)=>{
+                    events++;
+                    if(kind=="key.down" && code==(mwd?112:113))pressed=true;
+                };
+                try{
+                    foreach(string result in new[]{"ignored","other","lost","active"}){
+                        pressed=false;events=0;effect=result;
+                        bool monitor=result=="active";
+                        if(monitor)Call("ship_telemetry",new Map{{"action","start"},{"fps",5}});
+                        var frame=Call("screenshot",new Map(),false,2);
+                        var order=new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                            {"operationId","classic-"+result},{"module",name},{"desired","active"},{"uiReady",true}};
+                        if(!mwd)order["bindingVerified"]=true;
+                        var r=Call("press_key",order);
+                        if(monitor)Call("ship_telemetry",new Map{{"action","stop"}});
+                        Assert(r.Str("status")==(monitor?"confirmed":"unconfirmed") && pressed &&
+                            events==(mwd?4:2),"classic "+name+" "+result+" single gesture"+(monitor?" with monitor":""));
+                    }
+                }finally{service.Retire();}
+            }
+        }
+        static void ModuleSlots()
+        {
+            DScanFixture.LoseFocusAfterTwo=false;
+            ClassicCalibration();
+            ClassicEffects();
+            string yaml=File.ReadAllText(PilotProfile.PathName());
+            string fit=File.ReadAllText(KeyboardProfile.PathName());
+            foreach(var which in new[]{"wrong-mwd","unsupported","wrong-cloak","duplicate","moved","alternate","swap",
+                                      "wrong-huge","duplicate-huge","swap-huge","alt-release","alt-release-huge"}){
+                bool huge=which.EndsWith("-huge"),cloak=which=="wrong-cloak" || which=="swap-huge";
+                bool interrupt=which.StartsWith("alt-release");
+                string config=fit;
+                if(which=="wrong-mwd" || which=="unsupported" || which=="wrong-huge")
+                    config=fit.Replace("middle-1",which=="unsupported"?"middle-8":"middle-4")
+                              .Replace("Alt+F1","Ctrl+F6");
+                if(which=="wrong-cloak")config=fit.Replace("upper-2","upper-3");
+                if(which=="alternate")config=fit.Replace("130","283").Replace("middle-1","middle-4").Replace("Alt+F1","Ctrl+F6");
+                var keys=PilotChannel.ProfileKeys(new PilotProfile(yaml,f=>config));
+                var demo=huge ? new Demo{Width=1920,Height=1008,TestDpi=120} : new Demo();
+                var session=new Session("mouse",demo,true,keys,true);
+                service=new Server("mouse",session);
+                var events=new System.Collections.Generic.List<string>();
+                demo.AfterEffect=(kind,code)=>{
+                    events.Add(kind+code);
+                    if(interrupt && kind=="key.down" && code==18)demo.LoseFocus=true;
+                };
+                demo.TestDraw=(g,n)=>{
+                    if(huge){
+                        PaintHuge(g,"idle","idle");
+                        if(which=="duplicate-huge")PaintModule(g,p.Mwd,1062,889,"idle");
+                        if(which=="swap-huge"){
+                            PaintModule(g,p.Cloak,1008,889,"idle");
+                            PaintModule(g,p.Mwd,1035,836,"idle");
+                        }
+                    }else{
+                        Paint(g,640,923,100);
+                        bool moved=which=="moved" || which=="alternate";
+                        if(which=="duplicate" || moved)PaintIcon(g,p.Mwd,640+p.AlternateMwd.X,923);
+                        if(moved)g.FillRectangle(Brushes.Black,640+p.Mwd.X-15,908,30,30);
+                        if(which=="swap"){
+                            PaintIcon(g,p.Cloak,640+p.Mwd.X,923);
+                            PaintIcon(g,p.Mwd,640+p.Cloak.X,923+p.Cloak.Y);
+                        }
+                    }
+                };
+                try{
+                    var frame=Call("screenshot",new Map(),false,2);
+                    var order=new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                        {"operationId","slots-"+which},{"desired","active"},{"uiReady",true}};
+                    if(which=="wrong-mwd")order["key"]="Ctrl+F6";
+                    else order["module"]=cloak?"cloak":"mwd";
+                    if(cloak)order["bindingVerified"]=true;
+                    var r=Call("press_key",order,true);
+                    if(interrupt){
+                        Assert(r.Str("reason")=="focus_or_geometry_changed" && Equals(r["releaseSucceeded"],true) &&
+                            string.Join(",",events)=="key.down18,key.up18" && !demo.Held(18) && !demo.Held(112),
+                            which+" interruption releases Alt without sending F1");
+                    }else{
+                        bool unrecognized=which=="duplicate" || which=="swap";
+                        Assert(r.Str("reason")== (unrecognized?"module_profile_unrecognized":"module_slot_unbound") &&
+                            Equals(r["inputEvents"],0) && events.Count==0,which+" no input on slot mismatch");
+                        if(!huge && !unrecognized)
+                            Assert(frame["keyboardFit"].AsMap().Str(cloak?"cloak":"mwd")=="unbound",
+                                which+" keyboardFit and executor agree");
+                    }
+                }finally{service.Retire();}
+            }
+        }
         static void Keyboard()
         {
             DScanFixture.LoseFocusAfterTwo=false;
@@ -1766,6 +1915,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--mixed-keys-no-events"){Mixed(true,false);return 0;}
                 if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
                 if(args.Length==1 && args[0]=="--middle-slots"){MiddleSlots();return 0;}
+                if(args.Length==1 && args[0]=="--module-slots"){ModuleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
