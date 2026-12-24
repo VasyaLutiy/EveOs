@@ -189,7 +189,7 @@ namespace EveOS
                     name="press_key",
                     description="One real key from get_window.allowedKeys. Verify binding and fresh screenshot, no text focus. Cursor stays inside active EVE. Single-use frame within 30s, unique operationId. Never retry. "+
                         (keyboard?"Check get_window.pilotProfile and keyboard. For keyboard.shortcuts use key and uiReady=true. ":"")+
-                        (modules.Length!=0?"Use only listed modules with desired=active or inactive and uiReady=true. Candidate needs bindingVerified=true after verification. Module mode returns local state only, no burst/regions/timing. ":"")+
+                        (modules.Length!=0?"Use only listed modules with desired=active or inactive and uiReady=true. Candidate needs bindingVerified=true after verification. On Huge check keyboardFit for this module. recheck means the server checks the slot and state before and after a single command, even without a monitor. Stop on unconfirmed. Module mode returns local state only, no burst/regions/timing. ":"")+
                         "Ordinary key: holdMs, release, waitAfterMs and capture. Optional burst replaces waitAfterMs with a timed series from primary key-down (default 3000 ms, 10 fps), one small crop. Check holdCompleted, releaseSucceeded, images and missed slots.",
                     annotations=new {readOnlyHint=false,destructiveHint=true,idempotentHint=false},
                     inputSchema=Shape(properties,modules.Length!=0?new[]{"sessionId","sourceFrameId","operationId"}:

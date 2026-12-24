@@ -216,8 +216,8 @@ namespace EveOS
             if(h.Matched || client.Width!=1920 || client.Height!=1008 || dpi!=120)return h;
             var huge=HugeHud.TryRead(frame,area,dpi,profile.Mwd.Rgb,profile.Cloak.Rgb);
             if(huge==null)return h;
-            // Keep all trusted legacy fields empty. Neither keyboard nor motion
-            // control can infer a verified fit from a geometrical observation.
+            // Geometry alone cannot establish a fit. A guarded module command
+            // verifies its own slot separately. Keep classic motion gates closed.
             return new ShipHud{Huge=huge,Reason=HugeReason,CenterX=huge.Center.X-area.X,CenterY=huge.Center.Y-area.Y};
         }
         static ShipHud ReadClassic(Bitmap frame,HudProfile profile,int x,int y,int dpi)

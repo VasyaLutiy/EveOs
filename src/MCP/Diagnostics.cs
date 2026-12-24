@@ -37,6 +37,7 @@ namespace EveOS
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
         static readonly string[] Fields={"utc","runId","callId","combatRun","backend","tool","stage","status",
             "reason","unexpectedField","detail","latestFrameId","latestSourceAgeMs","inputAttempts",
+            "module","moduleSlot","moduleKey","desired","previous","moduleBeforeInput","moduleObserved","moduleResult",
             "inputEvents","keyEvents","buttonEvents","releaseSucceeded","halted","delivery"};
         internal static void Append(string directory,Map source)
         {
@@ -353,6 +354,15 @@ namespace EveOS
             tool=name;
             var row=Event("call.start",received);
             if (args==null) return row;
+            if(name=="press_key"){
+                // Record only bounded request values, even on validation failure.
+                string module=args.Get("module") as string,desired=args.Get("desired") as string;
+                if(module=="mwd" || module=="cloak")row["module"]=Fields["module"]=module;
+                if(desired=="active" || desired=="inactive")row["desired"]=Fields["desired"]=desired;
+                string key=args.Get("key") as string;
+                if(key!=null && key.Length<=7 && System.Text.RegularExpressions.Regex.IsMatch(key,@"\A((Ctrl|Alt)\+)?F[1-8]\z"))
+                    row["moduleKey"]=Fields["moduleKey"]=key;
+            }
             foreach (string key in new[]{"x","y","toX","toY","sourceFrameId","durationMs","holdMs","waitAfterMs","waitForActiveMs","dragMs","ticks","modifierLeadMs","modifierTailMs"})
                 if (args.Get(key) is int) row[key]=args[key];
             var regions=args.Get("regions") as object[];
