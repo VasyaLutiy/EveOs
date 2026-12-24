@@ -15,6 +15,10 @@ namespace EveOS
         readonly Map config;
         Map[] slots;
         readonly Map shortcuts;
+        internal string[] ShortcutKeys {get{return shortcuts.Values.Cast<string>().ToArray();}}
+        internal string[] CandidateKeys {get{return slots.Where(s=>s.Str("source")=="candidate").Select(s=>s.Str("key")).ToArray();}}
+        internal string[] CandidateModules {get{return slots.GroupBy(s=>s.Str("module"))
+            .Where(g=>g.All(s=>s.Str("source")=="candidate")).Select(g=>g.Key).ToArray();}}
         static readonly Dictionary<string,string> UiKeys=new Dictionary<string,string>{
             {"stop_ship","Ctrl+Space"},{"directional_scanner","Alt+D"},{"system_map","F9"},
             {"save_location","Ctrl+B"},{"locations","L"}
@@ -116,21 +120,16 @@ namespace EveOS
         {
             return ShipHud.Read(frame,Hud,frame.Width/2+Hud.Offset,frame.Height-Hud.Bottom,dpi);
         }
-        internal ModuleRequest Prepare(ref Map args,ShipHud source,Map trace=null)
+        internal ModuleRequest Prepare(ref Map args,PressKeyContract.Rule variant,ShipHud source,Map trace=null)
         {
-            string key=args.Str("key","");
-            string module=args.Str("module","");
-            if(module=="" && !slots.Any(s=>s.Str("key")==key)){
-                if(shortcuts.Values.Contains(key)){
-                    if(!Equals(args.Get("uiReady"),true))throw new ArgumentException("ui_not_ready");
-                    args.Only("sessionId sourceFrameId operationId key uiReady regions waitAfterMs format");
-                    args=new Map(args);
-                    args.Remove("uiReady");
-                }
+            if(variant==PressKeyContract.Ordinary)return null;
+            if(variant==PressKeyContract.Shortcut){
+                args=new Map(args);
+                args.Remove("uiReady");
                 return null;
             }
-            args.Only("sessionId sourceFrameId operationId key module desired uiReady bindingVerified");
-            if(!Equals(args.Get("uiReady"),true))throw new ArgumentException("ui_not_ready");
+            string key=args.Str("key","");
+            string module=args.Str("module","");
             if(module!="" && !Modules.Contains(module))throw new ArgumentException("module_slot_unbound");
             if(source==null || (!source.Matched && source.Huge==null))
                 throw new InvalidOperationException("module_profile_unrecognized");

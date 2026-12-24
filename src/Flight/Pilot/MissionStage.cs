@@ -108,7 +108,7 @@ namespace EveOS
                     }
                     awaitingFrame=true;
                     link.Fact=name+" отклонён до ввода ("+code+"). Проверяю свежий кадр.";
-                    return PilotFeedback.Feedback(name,code);
+                    return PilotFeedback.Feedback(name,code,m);
                 }
                 if(name=="get_window" || focus || shot) {
                     PilotProgram.Verify(Equals(m.Get("sessionId"),channel.SessionId) && Equals(m.Get("mode"),"mouse"),"foreign_frame");

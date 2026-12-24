@@ -164,12 +164,7 @@ namespace EveOS
             }
             if (Allows(mode,"press_key",pressEnabled))
             {
-                bool keyboard=false;
-                string[] modules=new string[0];
-#if DSCAN
-                keyboard=bindings.Keyboard!=null;
-                if(keyboard)modules=bindings.Keyboard.Modules;
-#endif
+                var contract=bindings.PressKeys;
                 var properties=Json.Parse(Json.Encode(new {sessionId=str,sourceFrameId=Number(1,int.MaxValue),operationId=str,
                     key=new {type="string",@enum=bindings.Names},
                     holdMs=new {type="integer",minimum=KeyPress.MinHoldMs,maximum=KeyPress.MaxHoldMs,@default=KeyPress.DefaultHoldMs,
@@ -177,23 +172,22 @@ namespace EveOS
                     waitAfterMs=new {type="integer",minimum=0,maximum=PointerMotion.MaxWaitMs,@default=KeyPress.DefaultWaitMs},
                     burst=Shape(new {durationMs=Number(100,3000),fps=Number(1,10)}),
                     regions=regions,format=format})).AsMap();
-                if(keyboard){
-                    properties["uiReady"]=new {type="boolean",description="Confirm no chat, input field or modal has focus and verify the binding in this client."};
+                if(contract.NeedsUi){
+                    // A client that inserts global defaults would corrupt shortcuts and module commands.
+                    properties["holdMs"].AsMap().Remove("default");
+                    properties["waitAfterMs"].AsMap().Remove("default");
+                    properties["uiReady"]=new {type="boolean",@enum=new[]{true},description="Confirm no chat, input field or modal has focus and verify the binding in this client."};
                 }
-                if(modules.Length!=0){
-                    properties["module"]=new {type="string",@enum=modules};
+                if(contract.Modules.Length!=0){
+                    properties["module"]=new {type="string",@enum=contract.Modules};
                     properties["desired"]=Choice("active inactive");
                     properties["bindingVerified"]=new {type="boolean",description="For a candidate only after confirming its hotkey in the current client."};
                 }
                 tools.Add(new {
                     name="press_key",
-                    description="One real key from get_window.allowedKeys. Verify binding and fresh screenshot, no text focus. Cursor stays inside active EVE. Single-use frame within 30s, unique operationId. Never retry. "+
-                        (keyboard?"Check get_window.pilotProfile and keyboard. For keyboard.shortcuts use key and uiReady=true. ":"")+
-                        (modules.Length!=0?"Use only listed modules with desired=active or inactive and uiReady=true. Candidate needs bindingVerified=true after verification. On Huge check keyboardFit for this module. recheck means the server checks the slot and state before and after a single command, even without a monitor. Stop on unconfirmed. Module mode returns local state only, no burst/regions/timing. ":"")+
-                        "Ordinary key: holdMs, release, waitAfterMs and capture. Optional burst replaces waitAfterMs with a timed series from primary key-down (default 3000 ms, 10 fps), one small crop. Check holdCompleted, releaseSucceeded, images and missed slots.",
+                    description=contract.Description(),
                     annotations=new {readOnlyHint=false,destructiveHint=true,idempotentHint=false},
-                    inputSchema=Shape(properties,modules.Length!=0?new[]{"sessionId","sourceFrameId","operationId"}:
-                        new[]{"sessionId","sourceFrameId","operationId","key"})
+                    inputSchema=contract.Schema(properties)
                 });
             }
             if (Allows(mode,"shortcut",pressEnabled,pressEnabled && bindings.Combat!=null) && bindings.Combat.Commands.Length!=0)

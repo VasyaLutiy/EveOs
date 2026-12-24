@@ -224,6 +224,8 @@ namespace EveOS
             bool targeting=tool=="hover" || gestureTool;
             bool bookmark=tool=="type_bookmark";
             bool keyTool=tool=="press_key" || bookmark;
+            Map keyArgs=requestedTool=="press_key"?args:null;
+            var variant=keyArgs!=null && Bindings!=null?Bindings.PressKeys.Select(keyArgs):null;
             bool fromFrame=targeting || keyTool;
             bool inputCompleted=false;
             string visualStatus="no_frame";
@@ -341,7 +343,7 @@ namespace EveOS
                 if (fromFrame)
                 {
                     if (args.Str("sessionId")!=Id) throw new InvalidOperationException("wrong_session");
-                    if (gestureTool || keyTool)
+                    if (gestureTool || (keyTool && variant==null))
                     {
                         op=args.Str("operationId");
                         CheckOperation(op,trace);
@@ -351,6 +353,11 @@ namespace EveOS
                     // Spend a matching source before validating the rest. Replays never move.
                     usableFrame=0;
                     SourceChanged(trace,"consumed");
+                    if(variant!=null){
+                        op=args.Str("operationId");
+                        CheckOperation(op,trace);
+                        variant.Validate(args);
+                    }
                 }
                 if (shortcut)
                 {
@@ -360,8 +367,8 @@ namespace EveOS
                 if (keyTool)
                 {
 #if DSCAN
-                    if(requestedTool=="press_key" && Bindings.Keyboard!=null)
-                        module=Bindings.Keyboard.Prepare(ref args,keyboardSource,trace==null?null:trace.Fields);
+                    if(variant!=null && Bindings.Keyboard!=null)
+                        module=Bindings.Keyboard.Prepare(ref args,variant,keyboardSource,trace==null?null:trace.Fields);
 #endif
                     press=bookmark?new KeyPress(args,device):new KeyPress(args,Bindings);
                     targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,bookmark?250:KeyPress.DefaultWaitMs);
@@ -874,7 +881,25 @@ namespace EveOS
                 if (keyTool)
                 {
                     int events=press==null?0:press.Events;
+                    string keyVariant=null,missingField=null,unexpectedField=null;
+                    if(variant!=null){
+                        keyVariant=variant.Name;
+                        if(why=="unexpected_field"){
+                            string extra=keyArgs.Keys.FirstOrDefault(k=>!variant.Fields.Contains(k));
+                            if(extra!=null)unexpectedField=PressKeyContract.SafeField(extra);
+                        }
+                        if(why=="verify_module_binding" && !keyArgs.ContainsKey("bindingVerified"))missingField="bindingVerified";
+                        else if(why=="ui_not_ready" && !keyArgs.ContainsKey("uiReady"))missingField="uiReady";
+                        else missingField=PressKeyContract.Common.Concat(variant.Required)
+                            .FirstOrDefault(k=>why=="invalid_"+k && !keyArgs.ContainsKey(k));
+                        if(trace!=null){
+                            trace.Fields["keyVariant"]=keyVariant;
+                            if(missingField!=null)trace.Fields["missingField"]=missingField;
+                            if(unexpectedField!=null)trace.Fields["unexpectedField"]=unexpectedField;
+                        }
+                    }
                     return Report(new {mode=mode,sessionId=Id,operationId=op,sourceFrameId=sourceFrame,
+                        keyVariant,missingField,unexpectedField,
                         status=press!=null && press.Attempted?"unconfirmed":"rejected",reason=why,pointerGuard,
                         inputCompleted,visualConfirmed=false,visualStatus,
                         holdMs=press==null?(int?)null:press.HoldMs,heldMs=press==null?null:press.HeldMs,
