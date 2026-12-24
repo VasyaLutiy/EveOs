@@ -9,7 +9,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 namespace EveOS
 {
     // Shared by the CLI and the managed pilot. Only explicit, complete chords.
-    sealed class KeyboardProfile
+    sealed partial class KeyboardProfile
     {
         internal readonly HudProfile Hud;
         readonly Map config;
@@ -27,7 +27,7 @@ namespace EveOS
         }
         internal KeyboardProfile(Map file,HudProfile hud,Dictionary<string,int[]> keys)
         {
-            file.Only("version profile shortcuts modules");
+            file.Only("version profile shortcuts modules emptySlots");
             file.Num("version",1,1);
             if(file.Str("profile")!=hud.Name)throw new ArgumentException("keyboard_profile_mismatch");
             Hud=hud;
@@ -43,6 +43,7 @@ namespace EveOS
             var configured=file.Get("modules") as object[];
             if(configured==null || configured.Length>3)throw new ArgumentException("invalid_keyboard_modules");
             slots=configured.Select(v=>v.AsMap()).ToArray();
+            ReadEmptySlots(file);
             var seen=new HashSet<string>();
             foreach(var s in slots){
                 s.Only("module offsetX slot key source date");
@@ -53,6 +54,9 @@ namespace EveOS
                     !seen.Add(module+"."+x) || !(module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
                     module=="cloak" && x==hud.Cloak.X))throw new ArgumentException("invalid_module_slot");
                 // A remap must still be one of the bounded function chords. Never Alt+F4.
+                if(emptySlots.Contains(slot) || (slot=="middle-4" && s.Str("source")=="candidate"))
+                    throw new ArgumentException("invalid_module_slot");
+                if(key=="Alt+F4")throw new ArgumentException("invalid_module_key");
                 if(!seen.Add(slot) || !System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A(upper|middle|lower)-[1-8]\z") ||
                     !System.Text.RegularExpressions.Regex.IsMatch(key,@"\A((Ctrl|Alt)\+)?F[1-8]\z"))
                     throw new ArgumentException("invalid_module_key");
@@ -65,20 +69,35 @@ namespace EveOS
         {
             return new KeyboardProfile(Json.Parse(File.ReadAllText(PathName())).AsMap(),HudProfile.Load(),keys);
         }
-        internal object Describe(){return config;}
+        internal object Describe(bool pressAllowed=true){
+            var info=new Map(config);
+            info.Remove("emptySlots");
+            if(!pressAllowed){
+                info["shortcuts"]=new Map();
+                info["modules"]=new object[0];
+            }
+            info["middleSlots"]=MiddleSlots(null,pressAllowed);
+            return info;
+        }
         internal Dictionary<string,string> SlotKeys(){
             return slots.ToDictionary(s=>s.Str("slot"),s=>s.Str("key"));
         }
         internal string[] Modules {get{return slots.Select(s=>s.Str("module")).Distinct().ToArray();}}
-        internal void Restrict(HashSet<string> allowed){
+        internal void Restrict(HashSet<string> allowed,HashSet<string> positions){
+            grantedSlots=positions;
             foreach(var name in shortcuts.Keys.Where(k=>!allowed.Contains(shortcuts.Str(k))).ToArray())
                 shortcuts.Remove(name);
             slots=slots.Where(s=>allowed.Contains(s.Str("key"))).ToArray();
             config["modules"]=slots;
         }
-        internal object Fit(ShipHud h)
+        internal object Fit(ShipHud h,bool pressAllowed=true)
         {
-            var result=new Map{{"profile",Hud.Name}};
+            var result=new Map{{"profile",Hud.Name},{"middleSlots",MiddleSlots(h,pressAllowed)}};
+            if(!pressAllowed){
+                result["status"]="blocked";
+                result["reason"]="mission_denied";
+                return result;
+            }
             if(h.Huge!=null){
                 bool available=false;
                 foreach(string name in new[]{"mwd","cloak"}){

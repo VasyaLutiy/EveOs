@@ -344,8 +344,9 @@ namespace EveOS
             if(args.Length>=1 && args.Length<=2 && args[0]=="--check-profile"){
                 try{
                     var keys=PilotChannel.ProfileKeys(PilotProfile.Load(args.Length==2?args[1]:null));
-                    Console.WriteLine(Json.Encode(new {pilotProfile=keys.PilotInfo,allowedKeys=keys.Names,
-                        allowedClickModifiers=keys.ClickModifiers,keyboard=keys.Keyboard.Describe(),commands=keys.Combat.Commands}));
+                    bool showKeys=RolePolicy.Current.Pilot("press_key");
+                    Console.WriteLine(Json.Encode(new {pilotProfile=keys.PilotInfo,allowedKeys=showKeys?keys.Names:new string[0],
+                        allowedClickModifiers=keys.ClickModifiers,keyboard=keys.Keyboard.Describe(showKeys),commands=keys.Combat.Commands}));
                     return 0;
                 }catch(Exception e){Console.Error.WriteLine("Pilot profile rejected: "+e.Message);return 2;}
             }
@@ -421,6 +422,7 @@ namespace EveOS
             if(!panic || !focus || !combat || !press || overrides.Count!=0 ||
                 !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("EVEOS_THREAD")))return 2;
             server.directOrder=order;
+            server.session.ShowPressKeys=RolePolicy.Current.Pilot("press_key");
             if((order==null)!=(grant==Guid.Empty))return 2;
             server.directGrant=grant;
 #endif

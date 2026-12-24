@@ -19,6 +19,7 @@ namespace EveOS
         internal MissionStage(PilotChannel p,PanelLink l,Action<string> log,RolePolicy rights)
         {
             channel=p;link=l;audit=log;policy=rights;
+            if(ObserveOnly(l.MissionOrder) || !policy.Pilot("press_key"))p.HidePressKeys();
             if(l.Sensor!=null)p.ObserveSensors(l.Sensor);
         }
         internal static bool ObserveOnly(string order)

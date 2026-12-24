@@ -93,6 +93,7 @@ namespace EveOS
         internal object Apply(CombatProfile combat,KeyboardProfile keyboard,
             Dictionary<string,int[]> keys,Dictionary<string,int[]> modifiers,out bool bookmark,out bool reflex){
             var allowed=new HashSet<string>();
+            var grantedSlots=new HashSet<string>();
             var inactive=new List<string>();
             var active=new HashSet<string>(missions[mission]);
             var commands=combat.Commands;
@@ -105,6 +106,7 @@ namespace EveOS
                     if(item=="combat_reflex"){reflex|=enabled;continue;}
                     string chord;
                     if(Slot.IsMatch(item)){
+                        if(enabled)grantedSlots.Add(item);
                         if(!slots.TryGetValue(item,out chord)){
                             if(enabled)inactive.Add(item);
                             continue;
@@ -125,7 +127,7 @@ namespace EveOS
             foreach(string k in keys.Keys.Where(k=>!allowed.Contains(k)).ToArray())keys.Remove(k);
             foreach(string k in modifiers.Keys.Where(k=>!allowed.Contains(k)).ToArray())modifiers.Remove(k);
             combat.Restrict(allowed);
-            keyboard.Restrict(allowed);
+            keyboard.Restrict(allowed,grantedSlots);
             return new {version=1,pilot,ship,mission,groups=missions[mission],unboundSlots=inactive.ToArray(),
                 combatReflex=reflex,typeBookmark=bookmark,targetSelection=TargetSelection.Report()};
         }
