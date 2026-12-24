@@ -7,7 +7,7 @@
 | Перелёт, стыковка, Safe Spot | [eve-flight](eve-flight/SKILL.md) |
 | Оценка обстановки и угроз, выбор рефлекса | [eve-logic](eve-logic/SKILL.md) |
 | Боевая дистанция, манёвр и отход | [eve-combat-tactics](eve-combat-tactics/SKILL.md) |
-| Ручной курс и тактическая сетка | [eve-spatial-maneuver](eve-spatial-maneuver/SKILL.md) |
+| [Ручной полёт без MWD](../../docs/MANUAL-FLIGHT.md), старт, тактическая сетка и остановка | [eve-spatial-maneuver](eve-spatial-maneuver/SKILL.md#старт-и-поворот) |
 | Astero и управление дронами | [eve-astero-drones](eve-astero-drones/SKILL.md) |
 | Разведка на Buzzard и пробы | [eve-buzzard-scout](eve-buzzard-scout/SKILL.md) |
 | Направленный подскан | [eve-dscan](eve-dscan/SKILL.md) |

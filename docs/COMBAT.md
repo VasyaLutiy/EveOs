@@ -1,8 +1,8 @@
 # EveOS v0.1.15 · Combat для Astra Light
 
-Этот документ описывает одиночные команды `shortcut` и назначение клавиш. Автоматический выбор манёвра описан в [Combat Reflex](../arcs/combat-reflexes/README.md). Для ручного полёта с Huge см. [Combat Shadow](../COMBAT-SHADOW.md).
+Здесь описаны одиночные команды `shortcut` и назначение клавиш. [Ручной полёт Малой](MANUAL-FLIGHT.md) на Huge проверен через `press_key` без MWD. Автоматический выбор манёвра описан в [Combat Reflex](../arcs/combat-reflexes/README.md), запись предложений без ввода — в [Combat Shadow](../COMBAT-SHADOW.md).
 
-[Справочник · Input Guard](SYSTEMS.md#input-guard) · [Запуск](../README.md#запуск) · [Разбор отказов](INPUT-GUARD.md) · [Управление модулями](../arcs/keyboard-first/USAGE.md)
+[Справочник · Input Guard](SYSTEMS.md#input-guard) · [Запуск](../README.md#запуск) · [Разбор отказов](INPUT-GUARD.md) · [Управление модулями](TELEMETRY.md)
 
 [Интерфейс MCP](../MCP.md) · [Проверки](archive/CHECKLIST.md) · [Список в коде](../src/Input/CombatProfile.cs)
 

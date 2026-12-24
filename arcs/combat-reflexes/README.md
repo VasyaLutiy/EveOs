@@ -18,11 +18,13 @@
 
 ## Ручной полёт с Huge
 
+Для [ручного полёта Малой без MWD](../../docs/MANUAL-FLIGHT.md) используй обычный DirectPilot. Ниже описана отдельная запись Shadow, при которой корабль ведёт оператор.
+
 Из корня EveOS в PowerShell. Первая команда проверяет каталог MCP без доступа к окну. Вторая запускает запись на 60 секунд.
 
 ```powershell
-.\Start-Combat-Shadow.cmd -Check
-.\Start-Combat-Shadow.cmd 60
+.\cmd_runners\observe\Start-Combat-Shadow.cmd -Check
+.\cmd_runners\observe\Start-Combat-Shadow.cmd 60
 ```
 
 Переключись в EVE в течение минуты. Оставь открытыми Overview на General или PvE и Selected Item. Проверенная геометрия — 1920×1008, DPI 120, центр HUD около (845, 888). Пилотируй вручную. **Esc или потеря фокуса останавливают запись.** Самостоятельного возврата в игру нет.

@@ -26,7 +26,7 @@
 | Взлом | `eve-relic-hacking` | [hacking_vision](HACKING.md), `click` |
 | Риск, приоритет угроз и пересмотр решения | `eve-logic` | [Профиль оценки угроз](../src/Core/TargetSelectionPolicy.cs), `screenshot` и доступная телеметрия |
 | Боевая дистанция | `eve-combat-tactics` | [combat_reflex и combat_reflex_async](../arcs/architecture-2/DIRECT-PILOT.md). На Huge доступно только [наблюдение](../COMBAT-SHADOW.md) при подключённом Shadow |
-| Ручной курс и тактическая сетка | `eve-spatial-maneuver` | `click`, `shortcut`, [манёвр](COMBAT.md) |
+| [Ручной полёт без MWD](MANUAL-FLIGHT.md) | [Роль](../pilot-control/prompts/pilot.md) задаёт проверки до манёвра, [eve-spatial-maneuver](../pilot/skills/eve-spatial-maneuver/SKILL.md#старт-и-поворот) описывает траекторию | `get_window.manualFlight`, `ownSpeedDisplay` на снимке, `press_key`. Для разрешённого старта с места — `click` |
 | Дроны и проверка перед варпом | `eve-astero-drones` | [drone](DRONE.md) |
 | Щит, модули и состояние корабля | Общая роль и профиль текущего корабля | [ship_telemetry](TELEMETRY.md), `press_key` |
 | Разметка Overview | `eve-overview-calibration` | `screenshot`, [профили захвата](PROFILES.md). Настройка отдельно от боя |

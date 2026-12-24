@@ -9,7 +9,7 @@
 | Раздел | Действующие справочники |
 | --- | --- |
 | Навигация | [Маршрут](GHOST-HIGHWAY.md), [цепочка WH](NAVIGATOR.md), [расчёты](CELESTIAL.md), [закладки](ATLAS.md) |
-| Управление кораблём | [Клавиши и манёвры](COMBAT.md), [дроны](DRONE.md), [телеметрия](TELEMETRY.md) |
+| Управление кораблём | [Ручной полёт](MANUAL-FLIGHT.md), [Клавиши и манёвры](COMBAT.md), [дроны](DRONE.md), [телеметрия](TELEMETRY.md) |
 | Разведка и взлом | [D-Scan](DSCAN.md), [Hacking Vision](HACKING.md) |
 | Диагностика | [Защита ввода](INPUT-GUARD.md), [профили кадров](PROFILES.md), [запись HUD](HUD-RECORDER.md), [ошибки](DEBUG.md) |
 
@@ -19,7 +19,8 @@
 |---|---|---|
 | Изменить правила выбора цели | [Профиль](../pilot-control/PILOT-PROFILE.md) и [границы настроек](../arcs/architecture-2/PILOT-BEHAVIOR.md) | [pilot.yaml](../pilot-control/pilot.yaml), [TargetSelector.cs](../src/Reflexes/Combat/TargetSelector.cs) |
 | Проверить, что доступно Малой | [DirectPilot](../arcs/architecture-2/DIRECT-PILOT.md) и [права](../pilot-control/09-PERMISSIONS.md) | [Служба полёта](../src/Flight/), [права](../pilot-control/permissions.json), [промпты](../pilot-control/prompts/) |
-| Разобрать манёвр | [Доступные режимы](../arcs/combat-reflexes/README.md) и [целевая архитектура](../arcs/architecture-2/a2-08/COMBAT-REFLEX.md) | [Combat](../src/Reflexes/Combat/), [PveManeuver.cs](../src/Reflexes/Combat/PveManeuver.cs) |
+| Проверить ручной курс и остановку | [Протокол полёта](MANUAL-FLIGHT.md#что-показал-полёт) и [журнал](DEBUG.md) | [Навык](../pilot/skills/eve-spatial-maneuver/SKILL.md), [контракт клавиш](../src/Input/PressKeyContract.cs) |
+| Разобрать манёвр Combat Reflex | [Доступные режимы](../arcs/combat-reflexes/README.md) и [этап A2-08](../arcs/architecture-2/a2-08/README.md) | [Combat](../src/Reflexes/Combat/), [PveManeuver.cs](../src/Reflexes/Combat/PveManeuver.cs) |
 | Проверить распознавание Huge | [Combat Shadow](../COMBAT-SHADOW.md), [самописец](HUD-RECORDER.md) | [HUD](../src/Reflexes/HUD/), [Huge и Shadow](../arcs/architecture-2/a2-08/ar-00/huge-hud/), [калибровки](../telemetry/) |
 | Изменить захват и ввод | [Профили захвата](PROFILES.md), [телеметрия](TELEMETRY.md) | [Vision](../src/Vision/), [Input](../src/Input/), [MCP](../src/MCP/) |
 | Проверить маршрут | [Навигатор](NAVIGATOR.md), [атлас](ATLAS.md) | [Navigation](../src/Navigation/), [Atlas](../src/Atlas/), [данные](../navigator/) |
