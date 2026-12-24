@@ -63,19 +63,14 @@ namespace EveOS
                 }
             return b.ToString();
         }
-        internal static object Feedback(string tool,string code,Map result=null)
+        internal static object Feedback(string tool,string code)
         {
-            var key=tool=="press_key"?result:null;
             return new {success=false,contentItems=new[]{new {type="inputText",text=Json.Encode(new {
                 tool,status="rejected",reason=code,inputEvents=0,inputCompleted=false,releaseSucceeded=true,
-                keyVariant=key==null?null:key.Get("keyVariant"),missingField=key==null?null:key.Get("missingField"),
-                unexpectedField=key==null?null:key.Get("unexpectedField"),
                 canCorrect=true,requiresFreshObservation=true,
                 recovery="No input sent. Inspect a NEW full eveos_screenshot first. For move_cursor then use get_cursor. "+
                     "Reassess the target. Only if still needed, issue a corrected call with a fresh source and new operationId where required. "+
-                    (tool=="press_key"?"Use only the fields of the indicated key variant. ":
-                    "Use integer client pixels, durationMs 0..1500 and waitAfterMs 0..3000. hover has no operationId. ")+
-                    "Do not replay the old call."
+                    "Use integer client pixels, durationMs 0..1500 and waitAfterMs 0..3000. hover has no operationId. Do not replay the old call."
             })}}};
         }
     }
