@@ -13,6 +13,9 @@ namespace EveOS {
         const int W=184,H=184,Cx=W/2,Cy=H/2;
         internal static readonly Rectangle Region=new Rectangle(845-Cx,888-Cy,W,H);
         internal readonly Point Center;
+        // The speed display sits to the lower left of the Huge dial. Only use
+        // this as a crop hint. Occlusion and the speed itself require observation.
+        internal Rectangle SpeedDisplay {get{return new Rectangle(Center.X-144,Center.Y+42,64,52);}}
         internal readonly double? ShieldArc;
         internal readonly int? Lit;
         internal readonly string[] Arcs;

@@ -410,7 +410,7 @@ namespace EveOS
             "combat_denied combat_scope combat_busy order_used order_revoked order_used_or_unavailable control_unavailable "+
             "session_closed read_previous_result session_limit wrong_run invalid_op request_conflict future_cursor "+
             "observation_only invalid_pid invalid_requestId invalid_durationSec invalid_after invalid_run invalid_op "+
-            "focus_lost focus_paused hud_unrecognized hud_unstable unsupported_layout layout invalid_capture "+
+            "focus_lost focus_paused hud_unrecognized hud_unstable unsupported_layout layout invalid_capture invalid_action "+
             "worker_failed worker_start_failed cancelled_or_escape huge_hud_observation_only fresh_full_frame_required "+
             "dscan_running stopped busy revoked expired combat_failed "+
             "drone_region_required drone_panel_missing drone_count_uncertain drone_check_unavailable check_drones_before_warp "+
