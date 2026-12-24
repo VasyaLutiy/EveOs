@@ -15,9 +15,9 @@ namespace EveOS
     {
         // Same serialization as standalone Mouse over stdio. This test
         // executable contains no OS input backend.
-        internal object SimulatedMouseCall(string tool,Map args)
+        internal object SimulatedMouseCall(string tool,Map args,CallTrace trace=null)
         {
-            lock(deviceGate)return TelemetryCall(tool,args,CancellationToken.None,null);
+            lock(deviceGate)return TelemetryCall(tool,args,CancellationToken.None,trace);
         }
     }
 
@@ -382,10 +382,144 @@ namespace EveOS
                     "Huge cloak new baseline without false loss "+gap);
             }
         }
+        static void HugeTakeover(string name,int primary,int count)
+        {
+            using(var owner=new InputAuthority(5000,()=>0)){
+                var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+                panel.TestDraw=(g,n)=>PaintHuge(g,"active","active");
+                var channel=owner.Grant("demo",1,"modules","test",panel);
+                Func<string,Map,Map> call=(tool,args)=>{
+                    var data=Json.Parse(Json.Encode(channel.Call(tool,args))).AsMap();
+                    return Json.Parse((string)data.Items("content",2)[0].AsMap()["text"]).AsMap();
+                };
+                var frame=call("screenshot",new Map());
+                var order=new Map{{"sessionId",channel.SessionId},{"sourceFrameId",frame["frameId"]},
+                    {"operationId","takeover"},{"module",name},{"desired","inactive"},{"uiReady",true}};
+                if(name=="cloak")order["bindingVerified"]=true;
+                var manual=new Thread(owner.TakeOver);
+                panel.AfterEffect=(kind,code)=>{
+                    if(kind!="key.down" || code!=primary)return;
+                    manual.Start();
+                    SpinWait.SpinUntil(()=>owner.Mode==ControlMode.Revoking,1000);
+                };
+                var reply=call("press_key",order);
+                Assert(reply.Str("status")=="unconfirmed" && manual.Join(2000) && owner.Mode==ControlMode.Manual &&
+                    owner.Interrupted && !panel.Held(primary) && !panel.Held(18) && Equals(reply["keyEvents"],count),
+                    name+" takeover during key hold releases exactly once");
+                Assert(call("press_key",order).Str("reason")=="order_revoked",name+" retired authority cannot send");
+            }
+        }
+        static void HugeCommands(){
+            foreach(string name in new[]{"mwd","cloak"}){
+                bool mwd=name=="mwd";
+                string hotkey=mwd?"Alt+F1":"F2";
+                int primary=mwd?112:113, count=mwd?4:2;
+                string sequence=mwd?"key.down18,key.down112,key.up112,key.up18":"key.down113,key.up113";
+                var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+                var session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+                service=new Server("mouse",session);
+                string phase="idle",other="idle",effect="toggle";
+                bool relocated=false;
+                var events=new System.Collections.Generic.List<string>();
+                demo.TestDraw=(g,n)=>PaintHuge(g,mwd?phase:other,mwd?other:phase,
+                    mwd && relocated?1062:1008,!mwd && relocated?1089:1035);
+                demo.AfterEffect=(kind,code)=>{
+                    events.Add(kind+code);
+                    if(kind!="key.down" || code!=primary)return;
+                    if(effect=="toggle")phase=phase=="idle"?"active":"idle";
+                    if(effect=="other")other="active";
+                    if(effect=="moved")relocated=true;
+                    if(effect=="lost")phase="absent";
+                    if(effect=="focus")demo.LoseFocus=true;
+                };
+                Func<string,Map> request=goal=>{
+                    var frame=Call("screenshot",new Map(),false,2);
+                    var args=new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},
+                        {"operationId","huge-"+frame["frameId"]},{"module",name},{"desired",goal},{"uiReady",true}};
+                    if(!mwd)args["bindingVerified"]=true;
+                    return args;
+                };
+                const string tool="press_key";
+                var a=request("active");
+                a["key"]=mwd?"F2":"Alt+F1";
+                Assert(Call(tool,a,true).Str("reason")=="module_slot_unbound",name+" wrong key");
+                if(!mwd){
+                    a=request("active");a.Remove("bindingVerified");
+                    Assert(Call(tool,a,true).Str("reason")=="verify_module_binding","Huge F2 still requires client verification");
+                }
+                a=request("active");request("active");
+                Assert(Call(tool,a,true).Str("reason")=="stale_frame",name+" stale source");
+                a=request("active");relocated=true;
+                Assert(Call(tool,a,true).Str("reason")=="module_observation_changed",name+" moved before gesture");
+                Assert(Call(tool,request("active"),true).Str("reason")=="module_slot_unbound",name+" wrong slot");
+                relocated=false;
+                a=request("active");phase="timer";
+                Assert(Call(tool,a,true).Str("reason")=="module_observation_changed",name+" countdown before input");
+                phase="hover";
+                Assert(Call(tool,request("active"),true).Str("reason")=="module_state_uncertain",name+" uncertain state");
+                phase="idle";
+                var original=session.ModuleSample;
+                var frozen=HugeMwdFrame("idle",1008,"idle");
+                session.ModuleSample=()=>frozen;
+                Assert(Call(tool,request("active"),true).Str("reason")=="module_observation_changed",name+" repeated sample");
+                session.ModuleSample=original;
+                Assert(events.Count==0,name+" no input on validation failures");
+                other="absent";
+                a=request("active");
+                var trace=new CallTrace(null,1,Stopwatch.GetTimestamp());
+                var start=trace.Start(tool,a);
+                var reply=Json.Parse(Json.Encode(service.SimulatedMouseCall(tool,a,trace))).AsMap();
+                var r=Json.Parse((string)reply.Items("content",1)[0].AsMap()["text"]).AsMap();
+                Assert(r.Str("status")=="confirmed" && r.Str("current")=="active" && Equals(r["inputEvents"],count) &&
+                    r.Str("slot")==(mwd?"middle-1":"upper-2") && string.Join(",",events)==sequence,name+" one verified gesture with other module hidden");
+                Assert(start.Str("module")==name && start.Str("desired")=="active" &&
+                    trace.Fields.Str("moduleBeforeInput")=="inactive" && trace.Fields.Str("moduleObserved")=="active" &&
+                    trace.Fields.Str("moduleResult")=="confirmed",name+" request and result trace");
+                Call(tool,a,true);
+                Assert(Call(tool,request("active")).Str("status")=="already_satisfied" && events.Count==count,name+" no replay or duplicate");
+                a=request("inactive");a.Remove("module");a["key"]=hotkey;
+                r=Call(tool,a);
+                Assert(r.Str("status")=="confirmed" && r.Str("current")=="inactive" && events.Count==count*2,
+                    name+" hotkey off with sustained evidence and no monitor");
+                foreach(var failure in new[]{"lost","other","moved"}){
+                    effect=failure;events.Clear();relocated=false;phase=other="idle";
+                    r=Call(tool,request("active"));
+                    Assert(r.Str("status")=="unconfirmed" && Equals(r["confirmed"],false) &&
+                        string.Join(",",events)==sequence,name+" no retry after "+failure);
+                }
+                relocated=false;effect="toggle";events.Clear();
+                Call("ship_telemetry",new Map{{"action","start"},{"fps",5}});
+                r=Call(tool,request("active"));
+                Call("ship_telemetry",new Map{{"action","stop"}});
+                Assert(r.Str("status")=="confirmed" && string.Join(",",events)==sequence,name+" monitor agrees");
+                service.Retire();
+                foreach(bool focus in new[]{false,true}){
+                    demo.LoseFocus=false;events.Clear();phase="active";
+                    session=new Session("mouse",demo,true,PilotChannel.AstraKeys(),true);
+                    service=new Server("mouse",session);
+                    demo.AfterEffect=(kind,code)=>{
+                        if(code==27)return;
+                        events.Add(kind+code);
+                        if(kind=="key.down" && code==primary){
+                            if(focus)demo.LoseFocus=true;
+                            else demo.Key(27,true);
+                        }
+                    };
+                    r=Call(tool,request("inactive"),true);
+                    Assert(r.Str("status")=="unconfirmed" && Equals(r["releaseSucceeded"],true) &&
+                        !demo.Held(18) && !demo.Held(primary) && string.Join(",",events)==sequence,
+                        name+" releases after "+(focus?"lost focus":"operator stop"));
+                    if(!focus)demo.Key(27,false);
+                    service.Retire();
+                }
+                HugeTakeover(name,primary,count);
+            }
+        }
         static void HugeTelemetry(){
             HugeSlots();
             HugeMwd();
             HugeCloak();
+            HugeCommands();
             using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
                 var h=ShipHud.Read(frame,p,960,907,120);
                 Assert(IsPassive(h) && h.Huge.ShieldArc==100 && h.Huge.Lit==64 &&
@@ -393,7 +527,8 @@ namespace EveOS
                 Assert(ShipHud.Read(frame,p,960,907,96).Huge==null,"Huge rejects mismatched DPI");
                 var keys=PilotChannel.AstraKeys();
                 var fit=Json.Parse(Json.Encode(keys.Keyboard.Fit(h))).AsMap();
-                Assert(fit.Str("status")=="blocked" && fit.Str("reason")==ShipHud.HugeReason,"Huge keyboard fit blocked");
+                Assert(fit.Str("status")=="guarded" && fit.Str("mwd")=="recheck" && fit.Str("cloak")=="unknown",
+                    "Huge independent fit and unverified cloak");
                 var journal=new ShipEvents();
                 journal.Add(h,0,p);journal.Add(h,200,p);
                 Assert(journal.Snapshot(p,200,null,false).Get("hugeHud")!=null &&
@@ -432,7 +567,7 @@ namespace EveOS
                 Assert((int)end["regionSamples"]>0 && (int)end["regionRejects"]==0 &&
                        observations>=4 && ((object[])end["alerts"]).Length==0 &&
                        Json.Encode(end.Get("hugeHud"))==Json.Encode(info),"Huge background region, bus and stop");
-                // A blocked module fit must not disable a verified navigation shortcut.
+                // A missing module must not disable a verified navigation shortcut.
                 var allowed=Call("get_window",new Map()).Items("allowedKeys",128);
                 Assert(allowed.Contains("Ctrl+Space") && allowed.Contains("Alt+F1") &&
                     !Enumerable.Range(2,5).Any(i=>allowed.Contains("Alt+F"+i)),"Huge pilot key catalog");
@@ -442,11 +577,11 @@ namespace EveOS
                     return new Map{{"sessionId",f["sessionId"]},{"sourceFrameId",f["frameId"]},
                         {"operationId","huge-"+f["frameId"]},{"key",key},{"uiReady",true}};
                 };
-                var mwd=command("Alt+F1");
-                mwd["desired"]="active";
-                var denied=Call("press_key",mwd,true);
-                Assert(denied.Str("reason")=="module_profile_unrecognized" && Equals(denied["inputEvents"],0),
-                    "Huge blocks Alt+F1 before input");
+                var masked=command("F2");
+                masked["desired"]="active";masked["bindingVerified"]=true;
+                var denied=Call("press_key",masked,true);
+                Assert(denied.Str("reason")=="module_slot_unbound" && Equals(denied["inputEvents"],0),
+                    "Huge rejects unrecognized cloak even with binding verification");
                 var stop=command("Ctrl+Space");
                 stop.Remove("uiReady");
                 Assert(Call("press_key",stop,true).Str("reason")=="ui_not_ready","Huge stop requires UI check");
@@ -994,6 +1129,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
                 if(args.Length==1 && args[0]=="--huge-cloak"){HugeCloak();return 0;}
+                if(args.Length==1 && args[0]=="--huge-commands"){HugeCommands();return 0;}
                 if(args.Length==3 && (args[0]=="--huge-replay" || args[0]=="--huge-replay-mwd")){
                     HugeReplay(args[1],args[2],args[0]=="--huge-replay-mwd");return 0;
                 }

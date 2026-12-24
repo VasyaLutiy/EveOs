@@ -58,6 +58,31 @@ namespace EveOS
         ShipHud keyboardSource;
         internal Func<string,string> ModuleState;
         internal Func<ShipHud> ModuleSample;
+        // A screenshot provides the address and the expected initial state.
+        // Huge requires independent fresh observations on each side of one
+        // gesture. These captures never create another usable input frame.
+        string ReadModule(ModuleRequest request,int x,int y,CancellationToken token)
+        {
+            if(!request.Huge)return request.State(ModuleSample());
+            string first=null;
+            long previous=clock.ElapsedMilliseconds;
+            ShipHud last=keyboardSource;
+            for(int i=0;;i++){
+                if(i!=0)pointer.WaitAt(x,y,200,token);
+                pointer.CheckAt(x,y,token);
+                var sample=ModuleSample();
+                pointer.CheckAt(x,y,token);
+                long at=clock.ElapsedMilliseconds;
+                if(sample==null || sample==last || sample.Huge==null || sample.Huge==last.Huge ||
+                    at-previous>ShipEvents.FreshMs)return "unknown";
+                string state=request.State(sample);
+                if(state=="unknown" || (first!=null && first!=state))return "unknown";
+                first=state;
+                // Four observations cover the 600 ms minimum off interval.
+                if(i>=(first=="inactive"?3:1))return first;
+                previous=at;last=sample;
+            }
+        }
         internal Action<string> GuardFailed { get; set; }
         internal void InvalidateScanSource()
         {
@@ -336,7 +361,7 @@ namespace EveOS
                 {
 #if DSCAN
                     if(requestedTool=="press_key" && Bindings.Keyboard!=null)
-                        module=Bindings.Keyboard.Prepare(ref args,keyboardSource);
+                        module=Bindings.Keyboard.Prepare(ref args,keyboardSource,trace==null?null:trace.Fields);
 #endif
                     press=bookmark?new KeyPress(args,device):new KeyPress(args,Bindings);
                     targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,bookmark?250:KeyPress.DefaultWaitMs);
@@ -450,12 +475,14 @@ namespace EveOS
                     if(module!=null){
                         pointer.CheckAt(targetX,targetY,token);
                         if(ModuleSample==null)throw new InvalidOperationException("module_profile_unrecognized");
-                        bool needed=module.NeedsPress(ModuleSample(),ModuleState);
+                        string reading=ReadModule(module,targetX,targetY,token);
+                        if(trace!=null)trace.Fields["moduleBeforeInput"]=reading;
+                        bool needed=module.NeedsPress(reading,ModuleState);
                         pointer.CheckAt(targetX,targetY,token);
                         if(clock.ElapsedMilliseconds-lastAt>MaxAge)throw new InvalidOperationException("expired_frame");
                         if(!needed){
                             visualStatus="confirmed";
-                            if(trace!=null)trace.Status="verified";
+                            if(trace!=null){trace.Status="verified";trace.Fields["moduleResult"]="already_satisfied";}
                             return module.Reply(Id,op,sourceFrame,"already_satisfied",module.Before,0,0,clock.ElapsedMilliseconds-start);
                         }
                     }
@@ -523,7 +550,7 @@ namespace EveOS
 #if DSCAN
                 if(module!=null){
                     pointer.CheckAt(targetX,targetY,token);
-                    var sample=ModuleSample();
+                    string sample=ReadModule(module,targetX,targetY,token);
                     long captured=clock.ElapsedMilliseconds;
                     string observed;
                     string outcome=module.Result(sample,ModuleState,out observed);
@@ -532,6 +559,8 @@ namespace EveOS
                     visualStatus=outcome;
                     if(trace!=null){
                         trace.Fields["captureMs"]=captured-before;
+                        trace.Fields["moduleObserved"]=observed;
+                        trace.Fields["moduleResult"]=outcome;
                         trace.Status=outcome=="confirmed"?"verified":"unconfirmed";
                     }
                     return module.Reply(Id,op,sourceFrame,outcome,observed,press.Events,
