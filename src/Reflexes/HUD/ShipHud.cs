@@ -24,6 +24,7 @@ namespace EveOS
             }
         }
         internal readonly Icon Cloak,Mwd,AlternateMwd,Launcher;
+        internal readonly string MwdSlot,CloakSlot;
         internal readonly int Offset,Bottom,CapLow,CapClear,ArmorLow,ArmorClear;
         internal readonly string Name;
         internal HudProfile(Map m)
@@ -35,6 +36,19 @@ namespace EveOS
             Cloak=new Icon(m.Get("cloak").AsMap()); Mwd=new Icon(m.Get("mwd").AsMap());
             AlternateMwd=new Icon(Mwd,m.Num("alternateMwdX",-360,360,Mwd.X));
             Launcher=new Icon(m.Get("launcher").AsMap());
+            // Classic icon positions are calibrated independently of the keyboard fit.
+            // An older HUD profile can still supply telemetry without authorizing a key.
+            if(m.ContainsKey("classicSlots")){
+                var positions=m["classicSlots"].AsMap();
+                positions.Only("mwd cloak");
+                MwdSlot=positions.Str("mwd");
+                CloakSlot=positions.Str("cloak");
+                if(!ClassicSlot(MwdSlot,"middle") || !ClassicSlot(CloakSlot,"upper"))
+                    throw new ArgumentException("invalid_classic_slots");
+            }
+        }
+        static bool ClassicSlot(string value,string row){
+            return System.Text.RegularExpressions.Regex.IsMatch(value,@"\A"+row+@"-[1-4]\z");
         }
         internal static HudProfile Load()
         {
@@ -50,6 +64,7 @@ namespace EveOS
         internal int? Shield,Armor,Hull,Cap;
         internal string Cloak="unknown",Mwd="unknown";
         internal HudProfile.Icon Propulsion;
+        internal string ClassicMwdSlot,ClassicCloakSlot;
         internal bool Visible,Matched;
         internal HugeHud Huge;
         internal const string HugeReason="huge_hud_observation_only";
@@ -255,6 +270,9 @@ namespace EveOS
             bool alternate=profile.Mwd.X!=profile.AlternateMwd.X && p.Difference(profile.AlternateMwd)<=26;
             if(first==alternate)return;
             h.Propulsion=first?profile.Mwd:profile.AlternateMwd;
+            // The alternate icon has only a telemetry anchor, no verified slot.
+            h.ClassicMwdSlot=first?profile.MwdSlot:null;
+            h.ClassicCloakSlot=profile.CloakSlot;
             h.Matched=true;
             h.Cap=p.Capacitor();
             // The blue badge above the HUD can outlast decloaking.

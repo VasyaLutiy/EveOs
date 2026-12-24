@@ -94,6 +94,15 @@ namespace EveOS
             slots=slots.Where(s=>allowed.Contains(s.Str("key"))).ToArray();
             config["modules"]=slots;
         }
+        bool MatchesSlot(Map binding,ShipHud frame)
+        {
+            bool mwd=binding.Str("module")=="mwd";
+            string slot=binding.Str("slot");
+            if(frame.Huge!=null)
+                return slot==(mwd?frame.Huge.MwdSlot:frame.Huge.CloakSlot).Name;
+            return frame.Matched && slot==(mwd?frame.ClassicMwdSlot:frame.ClassicCloakSlot) &&
+                (int)binding["offsetX"]==(mwd?frame.Propulsion.X:Hud.Cloak.X);
+        }
         internal object Fit(ShipHud h,bool pressAllowed=true)
         {
             var result=new Map{{"profile",Hud.Name},{"middleSlots",MiddleSlots(h,pressAllowed)}};
@@ -106,7 +115,7 @@ namespace EveOS
                 bool available=false;
                 foreach(string name in new[]{"mwd","cloak"}){
                     var icon=name=="mwd"?h.Huge.MwdSlot:h.Huge.CloakSlot;
-                    var binding=slots.SingleOrDefault(s=>s.Str("module")==name && s.Str("slot")==icon.Name);
+                    var binding=slots.SingleOrDefault(s=>s.Str("module")==name && MatchesSlot(s,h));
                     string evidence=h.Huge.IconState(icon);
                     result[name+"Slot"]=icon.Name;
                     if(evidence=="unknown")result[name]="unknown";
@@ -126,9 +135,9 @@ namespace EveOS
                 return result;
             }
             foreach(string name in new[]{"mwd","cloak"}){
-                int offset=name=="mwd"?h.Propulsion.X:Hud.Cloak.X;
-                var s=slots.SingleOrDefault(v=>v.Str("module")==name && (int)v["offsetX"]==offset);
+                var s=slots.SingleOrDefault(v=>v.Str("module")==name && MatchesSlot(v,h));
                 string state=name=="mwd"?h.Mwd:h.Cloak;
+                result[name+"Slot"]=name=="mwd"?h.ClassicMwdSlot:h.ClassicCloakSlot;
                 result[name]=s==null?"unbound":state=="unknown" || state=="deactivating"?state:
                     s.Str("source")=="candidate"?"verify_binding":state;
             }
@@ -153,10 +162,7 @@ namespace EveOS
             if(source==null || (!source.Matched && source.Huge==null))
                 throw new InvalidOperationException("module_profile_unrecognized");
             var slot=slots.SingleOrDefault(s=>(module=="" || s.Str("module")==module) &&
-                (key=="" || s.Str("key")==key) &&
-                (source.Huge==null
-                    ? (int)s["offsetX"]==(s.Str("module")=="mwd"?source.Propulsion.X:Hud.Cloak.X)
-                    : s.Str("slot")== (s.Str("module")=="mwd"?source.Huge.MwdSlot:source.Huge.CloakSlot).Name));
+                (key=="" || s.Str("key")==key) && MatchesSlot(s,source));
             if(slot==null)throw new ArgumentException("module_slot_unbound");
             if(trace!=null){
                 trace["module"]=slot.Str("module");trace["moduleSlot"]=slot.Str("slot");
@@ -201,7 +207,8 @@ namespace EveOS
                 var icon=module=="mwd"?h.Huge.MwdSlot:h.Huge.CloakSlot;
                 return icon.Name==slotName?h.Huge.IconState(icon):"unknown";
             }
-            if(!h.Matched || h.Scale!=source.Scale || h.Propulsion.X!=source.Propulsion.X ||
+            if(!h.Matched || slotName!=(module=="mwd"?h.ClassicMwdSlot:h.ClassicCloakSlot) ||
+                h.Scale!=source.Scale || h.Propulsion.X!=source.Propulsion.X ||
                 Math.Abs(h.CenterX-source.CenterX)>3 || Math.Abs(h.CenterY-source.CenterY)>3)return "unknown";
             return module=="mwd"?h.Mwd:h.Cloak;
         }
