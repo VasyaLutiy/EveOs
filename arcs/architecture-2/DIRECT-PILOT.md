@@ -4,7 +4,9 @@
 
 [Режимы Combat Reflex](../combat-reflexes/README.md) · [Контракт band](../../MCP.md#combat-reflex-band) · [Ручная запись на Huge](../../COMBAT-SHADOW.md)
 
-**Доступность инструмента и готовность к манёвру проверяются отдельно.** Для нового HUD Huge в DirectPilot проверено наблюдение. При `huge_hud_observation_only` боевой ввод заблокирован. Профили из виртуальной лаборатории к DirectPilot и Flight не подключены.
+**[Ручное управление на Huge](../../docs/MANUAL-FLIGHT.md)** принято для нового диалога в `standard` без MWD. Через `get_window.manualFlight` Малая проверяет доступные направления и остановку. После Resume заново сверь поручение и права. Проверка поведения после Resume остаётся в [#48](https://github.com/VasyaLutiy/EveOs/issues/48).
+
+При `huge_hud_observation_only` активный Combat Reflex заблокирован. Этот статус не определяет доступность ручного ввода. Профили из виртуальной лаборатории к DirectPilot и Flight не подключены.
 
 В новой сессии `Start-Astra-Mouse.cmd --debug` Малая может отдельно вызвать [eveos_shadow.combat_shadow](../../COMBAT-SHADOW.md#поручение-малой) на 1–120 с. Запись и сводка выполняются за один вызов без команд кораблю. Этот сервер не входит в каталог DirectPilot или Flight.
 
