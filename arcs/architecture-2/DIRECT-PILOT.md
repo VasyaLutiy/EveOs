@@ -35,7 +35,7 @@
 
 ## Обычный запуск
 
-Клавиши и модули определяются [Pilot Profile](../../pilot-control/PILOT-PROFILE.md). Текущая сборка — `bin\EveOS.DirectPilot.Profile.v3.exe`. Для SHADOW-03 доступен запуск `.\cmd_runners\pilot\Start-Astra-Mouse.cmd --debug --shadow-03`. Из клавиш доступна только E. Команды мыши контролируются отдельно.
+Клавиши и модули определяются [Pilot Profile](../../pilot-control/PILOT-PROFILE.md). Текущая сборка — `bin\EveOS.DirectPilot.Profile.v4.exe`. Для SHADOW-03 доступен запуск `.\cmd_runners\pilot\Start-Astra-Mouse.cmd --debug --shadow-03`. Из клавиш доступна только E. Команды мыши контролируются отдельно.
 
 В EveElite достаточно `.\Start-Astra-Mouse.cmd` или `.\Resume-Astra-Mouse.cmd`. Для проверки конфигурации добавь `check`. Инструменты доступны с начала сессии. До вызова Малой цикл манёвра не работает. То же правило действует в свободных поручениях Flight. Специализированный маршрут /flight сохраняет собственный набор команд.
 

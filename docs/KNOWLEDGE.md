@@ -60,4 +60,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-PilotKnowle
 .\cmd_runners\pilot\Resume-Astra-Mouse.cmd --debug check
 ```
 
-При обычном запуске DirectPilot v3 подключены Mouse, Navigator, Skills и пассивный Shadow. При Resume по умолчанию подключены первые три сервера. Оба пути используют EveElite. Прежний диалог может сохранить историю. Работающий процесс не подменяется. Проверка каталога не подтверждает самостоятельное решение LLM в полёте.
+При обычном запуске DirectPilot v4 подключены Mouse, Navigator, Skills и пассивный Shadow. При Resume по умолчанию подключены первые три сервера. Оба пути используют EveElite. Прежний диалог может сохранить историю. Работающий процесс не подменяется. Проверка каталога не подтверждает самостоятельное решение LLM в полёте.

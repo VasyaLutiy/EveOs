@@ -16,9 +16,12 @@ namespace EveOS {
         internal readonly double? ShieldArc;
         internal readonly int? Lit;
         internal readonly string[] Arcs;
+        internal readonly Slot MwdSlot, CloakSlot;
+        internal readonly bool CompleteBank;
 
-        HugeHud(Point center,int[] pixels){
+        HugeHud(Point center,int[] pixels,Slot mwd,Slot cloak,bool complete){
             Center=center;
+            MwdSlot=mwd;CloakSlot=cloak;CompleteBank=complete;
             Lit=Read(pixels,out Arcs);
             ShieldArc=Shield(pixels,Arcs);
             Arcs[0]=!ShieldArc.HasValue?"unknown":ShieldArc.Value<100?"red_visible":"white";
@@ -27,27 +30,93 @@ namespace EveOS {
         internal object Report(){
             return new {observationOnly=true,centerX=Center.X,centerY=Center.Y,
                 shieldArcWhitePct=ShieldArc.HasValue?(int?)Math.Round(ShieldArc.Value):null,
-                capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2]};
+                capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2],
+                modules=new {completeBank=CompleteBank,mwd=MwdSlot.Report(),cloak=CloakSlot.Report()}};
         }
 
-        internal static HugeHud TryRead(Bitmap image,Rectangle clientArea,int dpi){
-            if(dpi!=120 || !clientArea.Contains(Region) || image.Size!=clientArea.Size)return null;
-            var box=Region;
+        // The bank moves relative to the classic gauges. Its icons retain the
+        // original 9 x 9 RGB signatures. No shortcut or activity is inferred.
+        internal sealed class Slot {
+            internal readonly string Name,Reason;
+            internal readonly Point? Center;
+            internal Slot(string reason){Reason=reason;}
+            internal Slot(string name,Point center){Name=name;Center=center;}
+            internal object Report(){
+                return new {status=Center.HasValue?"identified":"unknown",slot=Name,
+                    x=Center.HasValue?(int?)Center.Value.X:null,y=Center.HasValue?(int?)Center.Value.Y:null,
+                    reason=Reason};
+            }
+        }
+        // Fixed client coordinates for Astero-317. The middle row is staggered.
+        // Never pad a clipped icon with guessed pixels. Only claim what was visible.
+        const int FirstX=981,Pitch=54,Columns=4,Radius=13;
+        static readonly int[] RowY={836,889,941};
+        static readonly string[] RowNames={"upper","middle","lower"};
+        internal static readonly Rectangle Bank=Rectangle.FromLTRB(FirstX-Radius,RowY[0]-Radius,
+            FirstX+Pitch*(Columns-1)+Pitch/2+Radius+1,RowY[2]+Radius+1);
+        static Slot FindSlot(int[] pixels,Rectangle area,byte[] icon){
+            Slot found=null;
+            for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
+                int x=FirstX+Pitch*col+(row==1?Pitch/2:0),y=RowY[row];
+                if(!area.Contains(x-Radius,y-Radius) || !area.Contains(x+Radius,y+Radius))continue;
+                if(!Matches(pixels,area.Width,x-area.X,y-area.Y,icon))continue;
+                if(found!=null)return new Slot("ambiguous_icon");
+                found=new Slot(RowNames[row]+"-"+(col+1),new Point(x,y));
+            }
+            return found??new Slot(area==Bank?"icon_unverified":"bank_incomplete");
+        }
+        // Check both colour error and spatial correlation. A dim, almost
+        // uniform patch can otherwise resemble the darker cloak template.
+        static bool Matches(int[] pixels,int stride,int x,int y,byte[] icon){
+            int n=0,error=0,unreliable=0;
+            double a=0,b=0,aa=0,bb=0,ab=0;
+            for(int j=-12;j<=12;j+=3)for(int i=-12;i<=12;i+=3){
+                int r=0,g=0,blue=0;
+                for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                    int c=pixels[(y+j+dy)*stride+x+i+dx];
+                    r+=(c>>16)&255;g+=(c>>8)&255;blue+=c&255;
+                }
+                int block=0;
+                for(int k=0;k<3;k++){
+                    int actual=(k==0?r:k==1?g:blue)/9,expected=icon[n++];
+                    block+=Math.Abs(actual-expected);
+                    a+=actual;b+=expected;aa+=actual*actual;bb+=expected*expected;ab+=actual*expected;
+                }
+                if(block>3*75 && ++unreliable>4)return false;
+                error+=block;
+                if(error>26*icon.Length)return false;
+            }
+            double norm=(n*aa-a*a)*(n*bb-b*b);
+            return norm>0 && n*ab-a*b>=.90*Math.Sqrt(norm);
+        }
+        static int[] CopyPixels(Bitmap image,Rectangle clientArea,Rectangle box){
             box.Offset(-clientArea.X,-clientArea.Y);
-            int[] pixels=new int[W*H];
+            int[] pixels=new int[box.Width*box.Height];
             var data=image.LockBits(box,ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
             try{
-                for(int y=0;y<H;y++)
-                    Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),pixels,y*W,W);
+                for(int y=0;y<box.Height;y++)
+                    Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),pixels,y*box.Width,box.Width);
             }finally{image.UnlockBits(data);}
-            return Analyze(pixels);
+            return pixels;
         }
-        static HugeHud Analyze(int[] pixels){
+        internal static HugeHud TryRead(Bitmap image,Rectangle clientArea,int dpi,byte[] mwd=null,byte[] cloak=null){
+            if(dpi!=120 || !clientArea.Contains(Region) || image.Size!=clientArea.Size)return null;
+            var pixels=CopyPixels(image,clientArea,Region);
             var c=HudLocator.Find(pixels,W,H);
             // Keep masks pinned. Do not follow a tooltip or a moved panel.
             if(Math.Abs(c.X-Cx)>1 || Math.Abs(c.Y-Cy)>1)return null;
             c.Offset(Region.Location);
-            return new HugeHud(c,pixels);
+            var visible=Rectangle.Intersect(clientArea,Bank);
+            if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){
+                var missing=new Slot(mwd==null || cloak==null?"icons_not_requested":"bank_incomplete");
+                return new HugeHud(c,pixels,missing,missing,false);
+            }
+            var bank=CopyPixels(image,clientArea,visible);
+            var propulsion=FindSlot(bank,visible,mwd);
+            var masking=FindSlot(bank,visible,cloak);
+            if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
+                propulsion=masking=new Slot("conflicting_icons");
+            return new HugeHud(c,pixels,propulsion,masking,visible==Bank);
         }
         static int Index(int deg,int radius){
             double a=deg*Math.PI/180;
