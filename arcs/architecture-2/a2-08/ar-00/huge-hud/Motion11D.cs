@@ -32,7 +32,7 @@ namespace EveOS {
     // substitute arc and capacitor samples for the trusted classic HUD fields.
     static partial class HugeBench {
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=5;
+        internal const int MotionReaderVersion=6;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
@@ -120,6 +120,28 @@ namespace EveOS {
                 unit.Similarity(labels.Value.metre)<.94)return null;
             int? m=ReadInteger(Cell(b,31,row,46,false,73,labels.Value.overviewZero));
             return m>=1000 && m<10000?m:null;
+        }
+        // The compact Overview font puts the comma at x=50..51 and the
+        // hundreds digit at x=52, sometimes without an empty column. Preserve
+        // every digit and the comma. Give the separator its own boundary and
+        // centre the narrower m on the calibrated grid before the same checks.
+        static int? Metres6(Raster b,int row){
+            int? original=Metres(b,row);
+            if(original.HasValue)return original;
+            var run=Split(b,31,row-7,64,15);
+            if((run.Count!=5 && run.Count!=6) || run[1].x!=50)return null;
+            var unit=run.Last();
+            if(unit.x!=80 || unit.w!=8 || unit.y!=row-3 || unit.h<7 || unit.h>8)return null;
+            var cell=new Raster(95,15);
+            for(int y=0;y<15;y++){
+                int src=(row-7+y)*b.w,dst=y*cell.w;
+                Array.Copy(b.p,src+31,cell.p,dst+31,21);
+                cell.p[dst+52]=b.p[src+31];
+                Array.Copy(b.p,src+52,cell.p,dst+53,26);
+                for(int x=79;x<95;x++)
+                    cell.p[dst+x]=((b.G(x-1,row-7+y)+b.G(x,row-7+y)+1)/2)<<8;
+            }
+            return Metres(cell,7);
         }
         internal static void PrepareMotion(){
             // Load the caption references before starting the capture clock.
@@ -298,6 +320,25 @@ namespace EveOS {
             }
             Console.WriteLine("PASS 2B: aligned 0/-3 px, masked names, missing headings and whole-panel displacement.");
         }
+        static void CheckCompactMetres(Bitmap eight){
+            // Render the compact spacing using the existing 8,298 m fixture.
+            var b=new Raster(eight);
+            for(int y=222;y<237;y++){
+                int i=y*b.w;
+                b.p[i+50]=b.p[i+51];
+                Array.Copy(b.p,i+53,b.p,i+52,7);
+                for(int x=79;x<90;x++)b.p[i+x]=((b.G(x,y)+b.G(x+1,y)+1)/2)<<8;
+            }
+            Require(Split(b,31,222,64,15).Count==5 && Metres(b,229)==null &&
+                Metres6(b,229)==8298,"compact metres and historical v5 gap");
+            foreach(var gap in new[]{new Rectangle(43,222,6,15),new Rectangle(50,222,2,15),
+                new Rectangle(52,222,7,15),new Rectangle(80,222,8,15)}){
+                var masked=new Raster(b.w,b.h);
+                Array.Copy(b.p,masked.p,b.p.Length);
+                for(int y=gap.Top;y<gap.Bottom;y++)Array.Clear(masked.p,y*b.w+gap.Left,gap.Width);
+                Require(Metres6(masked,229)==null,"incomplete compact metres "+gap.Left);
+            }
+        }
         static void CheckApproach(){
             using(var q=new Bitmap(FileName("motion/Approach","hud")))
             using(var first=new Bitmap(FileName("motion/Approach","panel")))
@@ -309,6 +350,7 @@ namespace EveOS {
                 Require(ShadowRows(first,out km,out dx,MotionReaderVersion)[0].Distance==8416,"first Overview metres");
                 using(var zero=new Bitmap(FileName("motion/MetresZero","panel")))
                 using(var eight=new Bitmap(FileName("motion/MetresEight","panel"))){
+                    CheckCompactMetres(eight);
                     Require(ShadowRows(zero,out km,out dx,MotionReaderVersion)[0].Distance==9280 &&
                         ShadowRows(eight,out km,out dx,MotionReaderVersion)[0].Distance==8298,"metre units 0 vs 8");
                 }

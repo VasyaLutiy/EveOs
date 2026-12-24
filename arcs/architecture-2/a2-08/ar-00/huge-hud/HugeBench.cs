@@ -30,6 +30,7 @@ namespace EveOS {
         sealed class Raster {
             internal int w,h;
             internal int[] p;
+            internal Raster(int width,int height){w=width;h=height;p=new int[w*h];}
             internal Raster(Bitmap b){
                 w=b.Width;h=b.Height;p=new int[w*h];
                 var pixels=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
@@ -456,10 +457,11 @@ namespace EveOS {
                     var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,
                         Bracket=OverviewSensor.ReadBracket(frame,y)};
                     if(icon!=NpcIcon.Unknown){
+                        if(readerVersion>=6)c.TypeMark=OverviewSensor.ReadType(frame,y);
                         int? km=ReadInteger(Distance(b,0,y));
                         if(km>0 && km<=500)c.Distance=km*1000;
 #if MOTION_11D
-                        else if(readerVersion>=5 && !km.HasValue)c.Distance=Metres(b,y);
+                        else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
 #endif
                         c.Velocity=ReadInteger(Velocity(b,velocityDx.Value,y,false));
                         c.Radial=ReadInteger(Velocity(b,velocityDx.Value,y,true));
