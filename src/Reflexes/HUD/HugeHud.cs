@@ -49,21 +49,64 @@ namespace EveOS {
         }
         // Fixed client coordinates for Astero-317. The middle row is staggered.
         // Never pad a clipped icon with guessed pixels. Only claim what was visible.
-        const int FirstX=981,Pitch=54,Columns=4,Radius=13;
+        const int FirstX=981,Pitch=54,Columns=4,Radius=13,Outer=24;
         static readonly int[] RowY={836,889,941};
         static readonly string[] RowNames={"upper","middle","lower"};
-        internal static readonly Rectangle Bank=Rectangle.FromLTRB(FirstX-Radius,RowY[0]-Radius,
-            FirstX+Pitch*(Columns-1)+Pitch/2+Radius+1,RowY[2]+Radius+1);
+        internal static readonly Rectangle Bank=Rectangle.FromLTRB(FirstX-Outer,RowY[0]-Outer,
+            FirstX+Pitch*(Columns-1)+Pitch/2+Outer+1,RowY[2]+Outer+1);
+        static Point Position(int row,int col){
+            return new Point(FirstX+Pitch*col+(row==1?Pitch/2:0),RowY[row]);
+        }
         static Slot FindSlot(int[] pixels,Rectangle area,byte[] icon){
             Slot found=null;
             for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
-                int x=FirstX+Pitch*col+(row==1?Pitch/2:0),y=RowY[row];
+                var point=Position(row,col);
+                int x=point.X,y=point.Y;
                 if(!area.Contains(x-Radius,y-Radius) || !area.Contains(x+Radius,y+Radius))continue;
                 if(!Matches(pixels,area.Width,x-area.X,y-area.Y,icon))continue;
                 if(found!=null)return new Slot("ambiguous_icon");
-                found=new Slot(RowNames[row]+"-"+(col+1),new Point(x,y));
+                found=new Slot(RowNames[row]+"-"+(col+1),point);
             }
             return found??new Slot(area==Bank?"icon_unverified":"bank_incomplete");
+        }
+        // A countdown masks the very icon we would otherwise use to locate it.
+        // Keep only per-position evidence. ShipEvents owns continuity and identity.
+        internal enum Marker { Unknown, Idle, Cycle, Countdown }
+        readonly Dictionary<Point,Marker> markers=new Dictionary<Point,Marker>();
+        internal Marker MarkerAt(Point position){
+            Marker mark;
+            return markers.TryGetValue(position,out mark)?mark:Marker.Unknown;
+        }
+        static Marker Measure(int[] pixels,int stride,int center){
+            int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0;
+            for(int j=-Outer;j<=Outer;j++)for(int i=-Outer;i<=Outer;i++){
+                int rr=i*i+j*j;
+                if(rr>=25*25)continue;
+                int c=pixels[center+j*stride+i],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+                if(b>115 && b-r>30 && g-r>20){
+                    if(j<=-20 && Math.Abs(i)<=4)top++;
+                    if(i<=-20 && Math.Abs(j)<=4)hover++;
+                }
+                if(rr>=13*13 && rr<=19*19 && r>98 && r-g>45)red++;
+                if(Math.Abs(i)<=8 && Math.Abs(j)<=10){
+                    if(r<25 && g<25 && b<25)mask++;
+                    if(r>125 && g>125 && b>125)ink++;
+                }
+                if(rr>=17*17 && rr<=20*20){
+                    if(g<65)dark++;
+                    if(b-r>20 && b>90)lit++;
+                }
+                if(rr>=22*22){
+                    if(g>115 && Math.Abs(g-r)<35 && Math.Abs(b-g)<35)rim++;
+                    if(g<55)edge++;
+                }
+            }
+            // The red sector, dark timer plate and digit must coincide.
+            if(red>=220 && mask>=200 && ink>=5)return Marker.Countdown;
+            if(red>20 || hover>=6 || mask>=60)return Marker.Unknown;
+            if(top>=12 && dark<110 && (rim>=16 || lit>=90))return Marker.Cycle;
+            if(top<=2 && dark>=260 && edge>=320 && rim<=5)return Marker.Idle;
+            return Marker.Unknown;
         }
         // Check both colour error and spatial correlation. A dim, almost
         // uniform patch can otherwise resemble the darker cloak template.
@@ -116,7 +159,15 @@ namespace EveOS {
             var masking=FindSlot(bank,visible,cloak);
             if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
                 propulsion=masking=new Slot("conflicting_icons");
-            return new HugeHud(c,pixels,propulsion,masking,visible==Bank);
+            var hud=new HugeHud(c,pixels,propulsion,masking,visible==Bank);
+            if(hud.CompleteBank){
+                for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
+                    var point=Position(row,col);
+                    int index=(point.Y-visible.Top)*visible.Width+point.X-visible.Left;
+                    hud.markers[point]=Measure(bank,visible.Width,index);
+                }
+            }
+            return hud;
         }
         static int Index(int deg,int radius){
             double a=deg*Math.PI/180;

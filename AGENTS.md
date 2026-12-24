@@ -20,7 +20,9 @@
 
 **[Epic #16 · Ship Telemetry — Huge HUD](https://github.com/VasyaLutiy/EveOs/issues/16)** одобрен. В [#17](https://github.com/VasyaLutiy/EveOs/issues/17) DirectPilot v4 распознаёт позиции MWD и клоки в [`hugeHud.modules`](docs/TELEMETRY.md#иконки-модулей-на-huge). На повторе восьми кадров облёта найдены оба слота. На 600 архивных кадрах подтверждены 577 позиций MWD и 555 клоки без подмен. В игре новая сборка пока не проверена. Рабочая v3 обновится при следующем запуске Малой.
 
-Слот не подтверждает активность, клавишу или право ввода. Для [#20](https://github.com/VasyaLutiy/EveOs/issues/20) нужны независимые численные эталоны приборов. Белую долю дуги и светлые точки сохраняй отдельно от HP и энергии. Без частных кадров проверяй слоты через `.\cmd_runners\tests\test-telemetry.cmd --huge-slots`.
+**[Состояние MWD #18](https://github.com/VasyaLutiy/EveOs/issues/18)** — работает в `ship_telemetry` после нескольких свежих кадров монитора. На 240 кадрах повтора получена одна последовательность ON → DEACTIVATING → OFF, на 360 контрольных кадрах переходов нет. Для проверки без записей используй `.\cmd_runners\tests\test-telemetry.cmd --huge-mwd` и `--huge-slots`. После изменения кода пересобери v4. Ввод на Huge остаётся заблокирован для клавиш модулей и активного Combat Reflex.
+
+Проверка клоки — [#19](https://github.com/VasyaLutiy/EveOs/issues/19). Для [#20](https://github.com/VasyaLutiy/EveOs/issues/20) нужны независимые численные эталоны приборов. Белую долю дуги и светлые точки сохраняй отдельно от HP и энергии.
 
 **[Epic #1 · Asynchronous Combat Reflex](https://github.com/VasyaLutiy/EveOs/issues/1)** · [Этап A2-08](https://github.com/VasyaLutiy/EveOs/milestone/1) · [Инженерный чек-лист](arcs/architecture-2/a2-08/PILOT-REFLEX-CHECKLIST.md)
 
