@@ -118,7 +118,6 @@ namespace EveOS
         readonly Dictionary<string,int[]> bindings=new Dictionary<string,int[]>(StringComparer.Ordinal);
         readonly Dictionary<string,int[]> clickModifiers=new Dictionary<string,int[]>(StringComparer.Ordinal);
         public readonly CombatProfile Combat;
-        internal readonly PressKeyContract PressKeys;
 #if DSCAN
         internal readonly KeyboardProfile Keyboard;
         internal readonly string KeyboardError;
@@ -185,7 +184,6 @@ namespace EveOS
                 }
 #endif
             }
-            PressKeys=new PressKeyContract(this);
         }
 
         public int[] Resolve(string name)
@@ -239,7 +237,7 @@ namespace EveOS
         }
         public KeyPress(Map args,KeyBindings bindings)
         {
-            PressKeyContract.Ordinary.Validate(args);
+            args.Only("sessionId sourceFrameId operationId key holdMs waitAfterMs regions format burst");
             Name=args.Str("key");
             int[] codes=bindings.Resolve(Name);
             HoldMs=args.Num("holdMs",MinHoldMs,MaxHoldMs,DefaultHoldMs);
