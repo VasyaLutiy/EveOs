@@ -48,7 +48,40 @@ namespace EveOS
         readonly Queue<Map> journal=new Queue<Map>();
         long next,delivered,previous=-1;
         long beforeSample;
-        internal string CloakReading {get{return cloak.Stable=="active" && cloak.Pending=="inactive"?"unknown":Last.Cloak;}}
+        internal string CloakReading {get{return Last.Huge!=null?hugeCloakReading:
+            cloak.Stable=="active" && cloak.Pending=="inactive"?"unknown":Last.Cloak;}}
+        string hugeCloakReading="unknown";
+        Point? hugeCloakPosition;
+        long hugeCloakSeen;
+        int cloakGaps;
+        void BreakCloakTrack(){
+            if(hugeCloakPosition.HasValue)cloakGaps++;
+            cloak.Reset();hugeCloakPosition=null;
+        }
+        string HugeCloakSample(HugeHud hud,long at)
+        {
+            var slot=hud.CloakSlot;
+            if(hugeCloakPosition.HasValue && slot.Center.HasValue && hugeCloakPosition!=slot.Center)
+                BreakCloakTrack();
+            string state=hud.IconState(slot);
+            if(state!="unknown"){
+                hugeCloakPosition=slot.Center;hugeCloakSeen=at;
+                return state;
+            }
+            if(hud.CompleteBank && slot.Reason=="icon_unverified" && hugeCloakPosition.HasValue &&
+                hud.MwdSlot.Center!=hugeCloakPosition){
+                var mark=hud.MarkerAt(hugeCloakPosition.Value);
+                // A bright pulse may continue, but never establish, an active track.
+                if(mark==HugeHud.Marker.Cycle && cloak.Stable=="active" &&
+                    cloak.Pending==null && at-hugeCloakSeen<=1200)return "active";
+                // The red reactivation timer hides the icon just after it goes
+                // dark. Only corroborate an observed switch-off at this slot.
+                if(mark==HugeHud.Marker.Countdown && at-hugeCloakSeen<=15000 &&
+                    (cloak.Pending=="inactive" || cloak.Stable=="inactive"))return "inactive";
+            }
+            BreakCloakTrack();
+            return "unknown";
+        }
         Point? hugeMwdPosition;
         long hugeMwdSeen;
         string hugeMwdReading="unknown";
@@ -116,18 +149,21 @@ namespace EveOS
             bool huge=h.Huge!=null;
             if((Last!=null && Last.Huge!=null)!=huge || (huge && at-previous>FreshMs)){
                 mwd.Reset();hugeMwdPosition=null;watchActive=0;
+                BreakCloakTrack();
             }
             if(previous>=0 && at-previous>FreshMs){
                 Gaps++;cloak.Interrupt(at);mwd.Interrupt(at);cap.Reset();armor.Reset();
                 if(watchActive>0)watchActive=2;
             }
             previous=at;Last=h;Samples++;
-            cloak.Read(h.Cloak,(a,b)=>{
+            string masking=huge?HugeCloakSample(h.Huge,at):h.Cloak;
+            cloak.Read(masking,(a,b)=>{
                 if(a==null)return;
                 bool lost=b=="inactive" && ExpectCloak && cloak.GapMs==0;
                 Event(lost?"CLOAK_LOST":b=="active"?"CLOAK_ON":"CLOAK_OFF",a,b,
                     ExpectCloak && cloak.GapMs==0?(bool?)(b=="active"):null,lost,cloak.GapMs);
             },at,h.Matched && h.Cloak=="unknown");
+            hugeCloakReading=huge && cloak.Stable==masking && cloak.Pending==null?masking:"unknown";
             bool obscured=false;
             string propulsion=huge?HugeMwdSample(h.Huge,at,out obscured):h.Mwd;
             if(huge && propulsion=="unknown" && !obscured)hugeMwdPosition=null;
@@ -155,7 +191,7 @@ namespace EveOS
             var events=journal.Where(e=>(long)e["id"]>delivered).ToArray();
             var data=new Map{{"profile",p.Name},{"ageMs",Last==null?(long?)null:age},{"fresh",fresh},
                 {"confidence",h.Confidence},{"shieldPct",h.Shield},{"armorPct",h.Armor},{"hullPct",h.Hull},
-                {"capacitorPct",h.Cap},{"cloak",cloak.Stable=="active" && cloak.Pending=="inactive"?"unknown":h.Cloak},
+                {"capacitorPct",h.Cap},{"cloak",fresh?CloakReading:"unknown"},
                 {"mwd",fresh?MwdReading:"unknown"},
                 {"alerts",events.Where(e=>(bool)e["alert"]).Select(e=>e["event"]).ToArray()}};
             string why=pause??(!fresh?"stale":h.Reason);
@@ -164,6 +200,7 @@ namespace EveOS
             }
             if(why!=null)data["reason"]=why;
             if(h.Huge!=null)data["hugeHud"]=h.Huge.Report();
+            if(cloakGaps>0)data["cloakGaps"]=cloakGaps;
             if(h.Visible)data["hudScalePct"]=(int)Math.Round(h.Scale*100);
             if(h.Propulsion!=null)data["mwdOffsetX"]=h.Propulsion.X;
             if(events.Length!=0)data["events"]=events;

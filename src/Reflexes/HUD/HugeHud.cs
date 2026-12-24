@@ -71,11 +71,20 @@ namespace EveOS {
         }
         // A countdown masks the very icon we would otherwise use to locate it.
         // Keep only per-position evidence. ShipEvents owns continuity and identity.
-        internal enum Marker { Unknown, Idle, Cycle, Countdown }
+        internal enum Marker { Unknown, Idle, Cycle, Countdown, CloakGlow }
         readonly Dictionary<Point,Marker> markers=new Dictionary<Point,Marker>();
         internal Marker MarkerAt(Point position){
             Marker mark;
             return markers.TryGetValue(position,out mark)?mark:Marker.Unknown;
+        }
+        // Single-frame evidence requires the actual icon. Only ShipEvents may
+        // associate a briefly obscured position with an earlier observation.
+        internal string IconState(Slot slot){
+            if(!CompleteBank || !slot.Center.HasValue)return "unknown";
+            var mark=MarkerAt(slot.Center.Value);
+            if(mark==Marker.Idle)return "inactive";
+            if(mark==Marker.Cycle || (slot==CloakSlot && mark==Marker.CloakGlow))return "active";
+            return "unknown";
         }
         static Marker Measure(int[] pixels,int stride,int center){
             int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0;
@@ -105,6 +114,9 @@ namespace EveOS {
             if(red>=220 && mask>=200 && ink>=5)return Marker.Countdown;
             if(red>20 || hover>=6 || mask>=60)return Marker.Unknown;
             if(top>=12 && dark<110 && (rim>=16 || lit>=90))return Marker.Cycle;
+            // The steady phase of a cloak has a dark outer rim and no white
+            // cycle arc. A small cyan mark alone is insufficient.
+            if(top>=12 && dark<80 && edge>=320 && rim<=5)return Marker.CloakGlow;
             if(top<=2 && dark>=260 && edge>=320 && rim<=5)return Marker.Idle;
             return Marker.Unknown;
         }

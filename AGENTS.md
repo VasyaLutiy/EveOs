@@ -22,7 +22,7 @@
 
 **[Состояние MWD #18](https://github.com/VasyaLutiy/EveOs/issues/18)** — работает в `ship_telemetry` после нескольких свежих кадров монитора. На 240 кадрах повтора получена одна последовательность ON → DEACTIVATING → OFF, на 360 контрольных кадрах переходов нет. Для проверки без записей используй `.\cmd_runners\tests\test-telemetry.cmd --huge-mwd` и `--huge-slots`. После изменения кода пересобери v4. Ввод на Huge остаётся заблокирован для клавиш модулей и активного Combat Reflex.
 
-Проверка клоки — [#19](https://github.com/VasyaLutiy/EveOs/issues/19). Для [#20](https://github.com/VasyaLutiy/EveOs/issues/20) нужны независимые численные эталоны приборов. Белую долю дуги и светлые точки сохраняй отдельно от HP и энергии.
+**[Состояние клоки #19](https://github.com/VasyaLutiy/EveOs/issues/19)** — проверены штатное отключение, потеря и разрыв наблюдения на Demo (`--huge-cloak`). Повтор 240 кадров дал один `CLOAK_OFF` и три перехода MWD, контрольные 360 кадров без переходов. Приоритет P0 — [#22](https://github.com/VasyaLutiy/EveOs/issues/22), проверить разовые команды обоих модулей без обязательного монитора. Для [#20](https://github.com/VasyaLutiy/EveOs/issues/20) нужны независимые численные эталоны приборов.
 
 **[Epic #1 · Asynchronous Combat Reflex](https://github.com/VasyaLutiy/EveOs/issues/1)** · [Этап A2-08](https://github.com/VasyaLutiy/EveOs/milestone/1) · [Инженерный чек-лист](arcs/architecture-2/a2-08/PILOT-REFLEX-CHECKLIST.md)
 

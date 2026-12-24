@@ -267,26 +267,33 @@ namespace EveOS
                     "Huge partial cloak does not hide MWD");
             }
         }
-        static ShipHud HugeMwdFrame(string phase,int x=1008)
+        static void PaintModule(Graphics g,HudProfile.Icon icon,int x,int y,string phase)
+        {
+            if(phase=="active" || phase=="pulse" || phase=="steady"){
+                g.FillEllipse(phase=="steady"?Brushes.Gray:Brushes.SteelBlue,x-20,y-20,41,41);
+                if(phase!="steady")using(var pen=new Pen(Color.White,3))g.DrawArc(pen,x-23,y-23,46,46,0,150);
+                g.FillRectangle(Brushes.Cyan,x-3,y-24,6,4);
+            }
+            if(phase!="absent" && phase!="pulse")PaintIcon(g,icon,x,y);
+            if(phase=="hover")g.FillRectangle(Brushes.Cyan,x-24,y-3,4,6);
+            if(phase=="red")g.FillRectangle(Brushes.Red,x-3,y-19,6,6);
+            if(phase=="timer"){
+                g.FillEllipse(Brushes.Red,x-20,y-20,41,41);
+                g.FillRectangle(Brushes.Black,x-9,y-11,19,23);
+                g.FillRectangle(Brushes.White,x-1,y-7,2,14);
+            }
+        }
+        static void PaintHuge(Graphics g,string mwd,string cloak,int mx=1008,int cx=1035)
+        {
+            g.Clear(Color.Black);
+            using(var pen=new Pen(Color.White,5))g.DrawEllipse(pen,845-73,889-73,146,146);
+            PaintModule(g,p.Mwd,mx,889,mwd);
+            PaintModule(g,p.Cloak,cx,836,cloak);
+        }
+        static ShipHud HugeMwdFrame(string phase,int x=1008,string cloak="absent",int cx=1035)
         {
             using(var frame=new Bitmap(1920,1008)){
-                using(var g=Graphics.FromImage(frame)){
-                    g.Clear(Color.Black);
-                    using(var pen=new Pen(Color.White,5))g.DrawEllipse(pen,845-73,889-73,146,146);
-                    if(phase=="active" || phase=="pulse"){
-                        g.FillEllipse(Brushes.SteelBlue,x-20,869,41,41);
-                        using(var pen=new Pen(Color.White,3))g.DrawArc(pen,x-23,866,46,46,0,150);
-                        g.FillRectangle(Brushes.Cyan,x-3,865,6,4);
-                    }
-                    if(phase!="absent" && phase!="pulse")PaintIcon(g,p.Mwd,x,889);
-                    if(phase=="hover")g.FillRectangle(Brushes.Cyan,x-24,886,4,6);
-                    if(phase=="red")g.FillRectangle(Brushes.Red,x-3,870,6,6);
-                    if(phase=="timer"){
-                        g.FillEllipse(Brushes.Red,x-20,869,41,41);
-                        g.FillRectangle(Brushes.Black,x-9,878,19,23);
-                        g.FillRectangle(Brushes.White,x-1,882,2,14);
-                    }
-                }
+                using(var g=Graphics.FromImage(frame))PaintHuge(g,phase,cloak,x,cx);
                 return ShipHud.Read(frame,p,960,907,120);
             }
         }
@@ -331,9 +338,54 @@ namespace EveOS
             Assert(events.MwdReading=="unknown" && events.Gaps==1 && events.Changes().Length==0,
                 "Huge MWD cannot bridge a stale gap");
         }
+        static void HugeCloak(){
+            foreach(bool expected in new[]{false,true}){
+                var events=new ShipEvents();
+                Action<string,long> add=(phase,t)=>events.Add(HugeMwdFrame("idle",1008,phase),t,p);
+                add("pulse",0);add("pulse",200);
+                Assert(events.CloakReading=="unknown","Huge glow without cloak cannot establish state");
+                add("idle",400);add("idle",600);
+                Assert(events.CloakReading=="inactive","Huge cloak idle baseline");
+                var first=HugeMwdFrame("idle",1008,"steady");
+                events.Add(first,800,p);events.Add(first,900,p);
+                Assert(events.CloakReading=="unknown","Huge repeated frame cannot confirm cloak");
+                add("steady",1000);
+                Assert(events.CloakReading=="active" && events.Changes().Single().Str("event")=="CLOAK_ON",
+                    "Huge steady cloak on");
+                events.Expect(expected,false);
+                add("pulse",1200);add("active",1400);
+                Assert(events.Snapshot(p,1400,null,false).Str("cloak")=="active" &&
+                    events.Snapshot(p,2201,null,false).Str("cloak")=="unknown","Huge cloak expires");
+                add("idle",1600);add("timer",1800);
+                Assert(events.CloakReading=="unknown","Huge cloak off confirmation pending");
+                add("timer",2200);
+                var change=events.Changes().Single();
+                Assert(events.CloakReading=="inactive" && change.Str("event")==(expected?"CLOAK_LOST":"CLOAK_OFF") &&
+                    Equals(change["alert"],expected),"Huge cloak correct transition expectCloak="+expected);
+                add("timer",2400);add("idle",2600);
+                Assert(events.Changes().Length==0 && events.Snapshot(p,2600,null,true).Items("history",8).Length==2,
+                    "Huge cloak no repeated loss");
+            }
+            foreach(var gap in new[]{"absent","hover","stale","moved","hud"}){
+                var events=new ShipEvents();
+                events.Expect(true,false);
+                Action<string,long> add=(phase,t)=>events.Add(HugeMwdFrame("idle",1008,phase),t,p);
+                add("active",0);add("active",200);
+                if(gap=="hud")events.Add(new ShipHud(),400,p);
+                else if(gap=="moved")events.Add(HugeMwdFrame("idle",1008,"idle",1089),400,p);
+                else if(gap!="stale")add(gap,400);
+                add("idle",1100);
+                Assert(events.CloakReading=="unknown","Huge cloak track interrupted "+gap);
+                add("idle",1300);
+                var data=events.Snapshot(p,1300,null,true);
+                Assert(data.Str("cloak")=="inactive" && (int)data["cloakGaps"]>0 && ((Map[])data["history"]).Length==0,
+                    "Huge cloak new baseline without false loss "+gap);
+            }
+        }
         static void HugeTelemetry(){
             HugeSlots();
             HugeMwd();
+            HugeCloak();
             using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
                 var h=ShipHud.Read(frame,p,960,907,120);
                 Assert(IsPassive(h) && h.Huge.ShieldArc==100 && h.Huge.Lit==64 &&
@@ -438,7 +490,7 @@ namespace EveOS
                         throw new Exception("Huge replay "+id);
                     events.Add(full,long.Parse(fields[1]),p);
                     regional.Add(crop,long.Parse(fields[1]),p);
-                    if(events.MwdReading!=regional.MwdReading ||
+                    if(events.MwdReading!=regional.MwdReading || events.CloakReading!=regional.CloakReading ||
                         !events.Changes().Select(e=>e.Str("event")).SequenceEqual(regional.Changes().Select(e=>e.Str("event"))))
                         throw new Exception("Huge region transition mismatch "+id);
                     foreach(var change in events.Changes()){
@@ -450,7 +502,7 @@ namespace EveOS
             times.Sort();
             Assert(mwd>0 && cloak>0,"Huge fixed layout matches: MWD "+mwd+"/"+times.Count+
                 ", cloak "+cloak+"/"+times.Count+", no incorrect slot");
-            string[] expected=expectCycle?new[]{"MWD_ON","MWD_DEACTIVATING","MWD_OFF"}:new string[0];
+            string[] expected=expectCycle?new[]{"CLOAK_OFF","MWD_ON","MWD_DEACTIVATING","MWD_OFF"}:new string[0];
             Assert(times.Count>0 && transitions.SequenceEqual(expected),
                 "Huge full/region "+times.Count+" frames with expected transitions, p50="+times[times.Count/2].ToString("F2")+
                 " ms p95="+times[(int)Math.Ceiling(times.Count*.95)-1].ToString("F2")+" ms");
@@ -941,6 +993,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
+                if(args.Length==1 && args[0]=="--huge-cloak"){HugeCloak();return 0;}
                 if(args.Length==3 && (args[0]=="--huge-replay" || args[0]=="--huge-replay-mwd")){
                     HugeReplay(args[1],args[2],args[0]=="--huge-replay-mwd");return 0;
                 }

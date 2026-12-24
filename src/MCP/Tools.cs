@@ -87,7 +87,7 @@ namespace EveOS
                 tools.Add(new {
                     name="ship_telemetry",
                     description="Read-only Astero 317 HUD estimates. First take a normal screenshot. sample once, or start 5-10 FPS for shipTelemetry and new events on Mouse replies. watch changes expectations: expectCloak for unexpected loss, expectMwdOff after a cycle should end. status returns recent history, stop ends sampling. inspect requires indicator and returns a small crop. No input or usable frameId. Unknown/stale readings require visual checks."
-                        +" On Huge, hugeHud.modules.mwd and .cloak identify visible icons and positions only. For MWD activity use shipTelemetry.mwd after multiple fresh monitor samples. A single sample cannot confirm it. Unknown is not off. No bindings, cloak state, HP, energy or combat readiness are verified."
+                        +" On Huge, hugeHud.modules identifies visible icons and positions only. For module activity use shipTelemetry.mwd and .cloak after multiple fresh monitor samples. Unknown is not off. cloakGaps counts interruptions. Cloak activity does not prove invisibility. No bindings, HP, energy or combat readiness are verified."
 #if COMBAT_REFLEX
                         +" For operator-requested inertia calibration only, start with recordMotion=true and fps=5 to log local speed, Selected Item range, selected Overview radial and MWD to CSV. Check shipTelemetry.motion with status, then stop and report id and sample counts."
 #endif
