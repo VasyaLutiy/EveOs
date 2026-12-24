@@ -86,7 +86,7 @@ namespace EveOS
             if (Allows(mode,"ship_telemetry",pressEnabled,bindings!=null && bindings.Combat!=null,focus))
                 tools.Add(new {
                     name="ship_telemetry",
-                    description="Read-only Astero 317 HUD estimates. First take a normal screenshot. sample once, or start 5-10 FPS for shipTelemetry and new events on Mouse replies. watch changes expectations: expectCloak for unexpected loss, expectMwdOff after a cycle should end. status returns recent history, stop ends sampling. inspect requires indicator and returns a small crop. No input or usable frameId. Unknown/stale readings require visual checks."
+                    description="Read-only Astero 317 HUD estimates. First take a normal screenshot. Always supply action. Use action=sample once, or action=start at 5-10 FPS for shipTelemetry and new events on Mouse replies. watch changes expectations: expectCloak for unexpected loss, expectMwdOff after a cycle should end. status returns recent history, stop ends sampling. inspect requires indicator and returns a small crop. No input or usable frameId. Unknown/stale readings require visual checks."
                         +" During Huge MWD verification, status can return moduleCheck progress without sending input. Only the original press_key returns its outcome."
                         +" On Huge, hugeHud.modules identifies visible icons and positions only. For module activity use shipTelemetry.mwd and .cloak after multiple fresh monitor samples. Unknown is not off. cloakGaps counts interruptions. Cloak activity does not prove invisibility. No bindings, HP, energy or combat readiness are verified."
 #if COMBAT_REFLEX
@@ -130,6 +130,8 @@ namespace EveOS
             tools.Add(new {
                 name="get_window",
                 description="Mode: "+mode+". Get client origin on desktop, width, height, DPI, active/minimized state and capture profiles with required region names in order. No screenshot or focus change." +
+                    (mode=="mouse" && pressEnabled && bindings.Combat!=null && bindings.PressKeys.ManualFlight!=null ?
+                        " Check manualFlight for steering, stop and propulsion mappings. Mappings do not grant permission." : "")+
                     (mode=="demo" ? " In demo only, optionally send both demoA and demoB as strings to check the two five-digit numbers visible in the latest screenshot. Returns verified, never the answer." : ""),
                 inputSchema=mode=="demo" ? Shape(new {demoA=str,demoB=str}) : Shape(new {})
             });

@@ -133,6 +133,7 @@ namespace EveOS
             return true;
         }
 #endif
+        internal static readonly string[] SteeringKeys={"Left","Right","Up","Down"};
         public string[] Names { get { return bindings.Keys.ToArray(); } }
         public string[] ClickModifiers { get { return clickModifiers.Keys.ToArray(); } }
 
@@ -148,7 +149,7 @@ namespace EveOS
                 foreach(string key in new[]{"Shift+F","Shift+R","F"})
                     bindings.Add(key,CombatProfile.Codes(key));
             if(arrows)
-                foreach(string key in new[]{"Left","Right","Up","Down"})
+                foreach(string key in SteeringKeys)
                     bindings.Add(key,new[]{Step.Code(key)});
             foreach (string combo in combos)
             {

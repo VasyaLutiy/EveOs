@@ -1533,8 +1533,83 @@ namespace EveOS
                 if(Directory.Exists(dir))Directory.Delete(dir);
             }
         }
+        static void ManualFlight()
+        {
+            foreach(var mission in new[]{"standard","motion","navigation","shadow-03"}){
+                var keys=PilotChannel.ProfileKeys(PilotProfile.Load(mission));
+                int captures=0,inputs=0;
+                var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+                demo.TestDraw=(g,n)=>{captures++;PaintHuge(g,"idle","idle");};
+                demo.AfterEffect=(kind,code)=>inputs++;
+                var session=new Session("mouse",demo,true,keys,true);
+                service=new Server("mouse",session);
+                var window=Call("get_window",new Map());
+                var info=window.Get("manualFlight");
+                bool steer=mission!="shadow-03";
+                Assert((info!=null)==steer && keys.PressKeys.Description().Contains("Arrows steer")==steer &&
+                    Json.Encode(info)==Json.Encode(keys.PressKeys.ManualFlight) && captures==0,mission+" steering matches key catalog");
+                if(steer){
+                    var manual=info.AsMap();
+                    Assert(manual.Items("steeringKeys",4).Cast<string>().OrderBy(k=>k).SequenceEqual(new[]{"Down","Left","Right","Up"}) &&
+                        manual.ContainsKey("startFromRestKey") && manual["startFromRestKey"]==null &&
+                        Equals(manual["mwdMapped"],mission=="standard") &&
+                        Equals(manual["stopKey"],mission=="motion"?null:"Ctrl+Space"),mission+" stop, propulsion and manual start are distinct");
+                }
+                var full=Call("screenshot",new Map(),false,2);
+                Assert(full.ContainsKey("ownSpeedDisplay")==steer && inputs==0 && captures==1,mission+" reuse source image without input");
+                if(mission=="standard"){
+                    var hint=full["ownSpeedDisplay"].AsMap();
+                    var region=hint["region"].AsMap();
+                    Assert(Equals(hint["imageIndex"],0) && !hint.ContainsKey("speed") &&
+                        (int)region["x"]<=712 && (int)region["y"]<=936 &&
+                        (int)region["x"]+(int)region["width"]>=753 &&
+                        (int)region["y"]+(int)region["height"]>=978,"Huge speed display covers digits and units without inferring motion");
+                    var cut=new Map(region);
+                    cut["name"]="partial";
+                    cut["width"]=(int)region["width"]-1;
+                    var partial=Call("screenshot",new Map{{"regions",new[]{cut}}},false,2);
+                    Assert(partial["ownSpeedDisplay"].AsMap()["imageIndex"]==null && captures==2,
+                        "partial crop locates display but gives no image index");
+                    var wide=new Map{{"name","wide"},{"x",600},{"y",800},{"width",500},{"height",208}};
+                    var selected=Call("screenshot",new Map{{"regions",new[]{cut,wide,region}}},false,4);
+                    Assert(Equals(selected["ownSpeedDisplay"].AsMap()["imageIndex"],2) && captures==3,
+                        "prefer smallest complete crop and preserve image order");
+                    var trace=new CallTrace(null,1,Stopwatch.GetTimestamp());
+                    trace.Start("ship_telemetry",new Map());
+                    var bad=Json.Parse(Json.Encode(service.SimulatedMouseCall("ship_telemetry",new Map(),trace))).AsMap();
+                    var failure=Json.Parse((string)bad.Items("content",1)[0].AsMap()["text"]).AsMap();
+                    Assert(Equals(bad["isError"],true) && failure.Str("reason")=="invalid_action" &&
+                        trace.Reason=="invalid_action" && CallTrace.SafeReason("private-action")==null && inputs==0,
+                        "missing action has same bounded reason in telemetry and diagnostics");
+                    foreach(string speed in new[]{"0.0","307"}){
+                        demo.TestDraw=(g,n)=>{
+                            PaintHuge(g,"idle","idle");
+                            g.DrawString(speed,SystemFonts.DefaultFont,Brushes.White,715,937);
+                        };
+                        var seen=Call("screenshot",new Map(),false,2);
+                        var key=new Map{{"sessionId",session.Id},{"sourceFrameId",seen["frameId"]},
+                            {"operationId","manual-"+seen["frameId"]},{"key","Right"},{"holdMs",50},{"waitAfterMs",0}};
+                        int prior=inputs;
+                        var effect=Call("press_key",key,false,2);
+                        Assert(seen.ContainsKey("ownSpeedDisplay") && inputs-prior==2 &&
+                            Equals(effect["releaseSucceeded"],true) && Equals(effect["inputCompleted"],true) &&
+                            Equals(effect["visualConfirmed"],false) && effect.Str("visualStatus")=="not_checked",
+                            "Right releases once without claiming a turn at displayed speed "+speed);
+                    }
+                    demo.TestDpi=96;
+                    Assert(!Call("screenshot",new Map(),false,2).ContainsKey("ownSpeedDisplay"),"unsupported DPI removes the speed hint");
+                    demo.TestDpi=120;
+                    demo.TestDraw=(g,n)=>g.Clear(Color.Black);
+                    Assert(!Call("screenshot",new Map(),false,2).ContainsKey("ownSpeedDisplay"),"lost HUD cannot reuse a speed display");
+                    session.ShowPressKeys=false;
+                    Assert(Call("get_window",new Map()).Get("manualFlight")==null,"no steering advertised when press_key is hidden");
+                }
+                service.Retire();
+            }
+        }
         static void KeyContract()
         {
+            ManualFlight();
             foreach(string mission in new[]{"standard","motion","navigation","shadow-03"}){
                 var keys=PilotChannel.ProfileKeys(PilotProfile.Load(mission));
                 KeySchema(mission,keys);

@@ -353,7 +353,7 @@ namespace EveOS
                 try{
                     var keys=PilotChannel.ProfileKeys(PilotProfile.Load(args.Length==2?args[1]:null));
                     bool showKeys=RolePolicy.Current.Pilot("press_key");
-                    Console.WriteLine(Json.Encode(new {pilotProfile=keys.PilotInfo,allowedKeys=showKeys?keys.Names:new string[0],
+                    Console.WriteLine(Json.Encode(new {pilotProfile=keys.PilotInfo,manualFlight=showKeys?keys.PressKeys.ManualFlight:null,allowedKeys=showKeys?keys.Names:new string[0],
                         allowedClickModifiers=keys.ClickModifiers,keyboard=keys.Keyboard.Describe(showKeys),commands=keys.Combat.Commands}));
                     return 0;
                 }catch(Exception e){Console.Error.WriteLine("Pilot profile rejected: "+e.Message);return 2;}

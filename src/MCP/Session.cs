@@ -51,6 +51,24 @@ namespace EveOS
         public bool PressEnabled { get { return Bindings!=null; } }
         // Visibility of the press_key tool. Other tools may share KeyBindings.
         internal bool ShowPressKeys=true;
+#if DSCAN
+        // Prefer the smallest complete image already in this reply. A partial crop
+        // (or two disjoint crops) cannot provide a reading. Never capture again here.
+        static object SpeedDisplayHint(Rectangle display,List<RegionSpec> regions)
+        {
+            int? index=null;
+            long best=long.MaxValue;
+            for(int i=0;i<regions.Count;i++){
+                var box=regions[i].Bounds;
+                long area=(long)box.Width*box.Height;
+                if(area>=best || !box.Contains(display))continue;
+                index=i;
+                best=area;
+            }
+            return new {imageIndex=index,region=new {name="ownSpeed",x=display.X,y=display.Y,
+                width=display.Width,height=display.Height}};
+        }
+#endif
         public bool CombatEnabled { get { return PressEnabled && Bindings.Combat!=null; } }
         public readonly bool FocusEnabled;
         public bool MouseSimulation { get { return mode=="mouse" && device is Demo; } }
@@ -320,6 +338,7 @@ namespace EveOS
                             focusPaused=FocusPaused,recovery=LostControl?Recovery("stopped"):null,
 #endif
                             autoMoveAway=AutoMoveAway,
+                            manualFlight=ShowPressKeys?Bindings.PressKeys.ManualFlight:null,
                             allowedKeys=ShowPressKeys?Bindings.Names:new string[0],allowedClickModifiers=Bindings.ClickModifiers,combat=Bindings.Combat.Describe(),
 #if DSCAN
                             pilotProfile=Bindings.PilotInfo,keyboard=Bindings.Keyboard==null?null:Bindings.Keyboard.Describe(ShowPressKeys),keyboardError=Bindings.KeyboardError,
@@ -760,8 +779,12 @@ namespace EveOS
                     }
 #endif
 #if DSCAN
-                    if(cursor!=null && keyboardSource!=null && Bindings!=null && Bindings.Keyboard!=null)
+                    if(cursor!=null && keyboardSource!=null && Bindings!=null && Bindings.Keyboard!=null){
                         meta["keyboardFit"]=Bindings.Keyboard.Fit(keyboardSource,ShowPressKeys);
+                        // ShipHud.ReadArea already validated the client geometry and DPI.
+                        if(ShowPressKeys && Bindings.PressKeys.ManualFlight!=null && keyboardSource.Huge!=null)
+                            meta["ownSpeedDisplay"]=SpeedDisplayHint(keyboardSource.Huge.SpeedDisplay,regions);
+                    }
 #endif
                     if (cursor!=null) meta["cursor"]=cursor;
                     if (focus)

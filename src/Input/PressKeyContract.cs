@@ -46,6 +46,9 @@ namespace EveOS
         readonly string[] shortcuts=new string[0],moduleKeys=new string[0],ordinary;
         readonly string[] candidateKeys=new string[0],candidateModules=new string[0];
         internal readonly string[] Modules=new string[0];
+        // Derived once from this mission's final bindings. This describes the keyboard
+        // only. No current profile maps a direct throttle key for a manual start.
+        internal readonly object ManualFlight;
         internal bool NeedsUi { get {return shortcuts.Length+moduleKeys.Length>0;} }
         internal PressKeyContract(KeyBindings keys)
         {
@@ -59,6 +62,12 @@ namespace EveOS
             }
 #endif
             ordinary=keys.Names.Except(shortcuts).Except(moduleKeys).ToArray();
+            var steering=ordinary.Where(KeyBindings.SteeringKeys.Contains).ToArray();
+            if(steering.Length!=0)ManualFlight=new {
+                steeringKeys=steering, startFromRestKey=(string)null,
+                stopKey=shortcuts.FirstOrDefault(k=>k=="Ctrl+Space"),
+                mwdMapped=Modules.Contains("mwd")
+            };
         }
         internal Rule Select(Map args)
         {
@@ -76,14 +85,19 @@ namespace EveOS
             string help="One key from get_window.allowedKeys. Check binding, focus, cursor inside EVE and no text field or modal. "+
                 "Send "+String.Join(", ",Common)+". Use a fresh single-use screenshot (30 s) and a unique operationId. Never retry. "+
                 "Send only the fields of one variant. ";
-            if(ordinary.Length>0)help+=Ordinary.Help("remaining keys"+(ordinary.Contains("Left")?", including arrows":""))+
+            if(ManualFlight!=null)help+="Arrows steer. Check your ship's HUD speed before turning. "+
+                "Read ownSpeedDisplay on a fresh Huge screenshot (imageIndex, or request its region if null). "+
+                "At rest, establish motion by a permitted method first. No manual start key is mapped. "+
+                "If no start is permitted, report this before input. "+
+                "A sent key does not confirm a turn. Check motion against fixed references. ";
+            if(ordinary.Length>0)help+=Ordinary.Help("remaining keys"+(ManualFlight!=null?", including arrows":""))+
                 (NeedsUi?"Omit uiReady. ":"")+"Default hold "+KeyPress.DefaultHoldMs+" ms, wait "+KeyPress.DefaultWaitMs+" ms. "+
                 "Check holdCompleted, releaseSucceeded and image. Burst replaces waitAfterMs and needs one small crop (default 3000 ms at 10 fps). ";
             if(shortcuts.Length>0)help+=Shortcut.Help(String.Join(", ",shortcuts))+"Set uiReady=true. ";
             if(Modules.Length>0)help+=Module.Help(String.Join(", ",moduleKeys))+
                 "Supply module or its key, uiReady=true and desired active or inactive. For candidate bindings verify in client before bindingVerified=true. "+
                 "Check keyboardFit on Huge. The server rechecks slot and state before and after a single command. "+
-                "Huge MWD waits for stable readings through brief gaps, including shutdown. Stop on unconfirmed. Never toggle again to verify. ";
+                "Huge MWD waits for stable readings through brief gaps, including shutdown. Activation does not prove movement. Stop on unconfirmed. Never toggle again to verify. ";
             return help;
         }
         static object ByKey(string[] keys)
