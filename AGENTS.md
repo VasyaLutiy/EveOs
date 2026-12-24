@@ -28,6 +28,8 @@
 
 **Запуск** — `EveOS.Starter.exe` в корне. Все 39 скриптов перенесены в [cmd_runners](cmd_runners/README.md). Проверены 11 сборок и 6 тестовых скриптов. Новые сценарии регистрируй в [Catalog.cs](tools/Starter/Catalog.cs), затем пересобери GUI через [Build.ps1](tools/Starter/Build.ps1). При смене путей проверь обёртки EveElite и [чистую сборку](arcs/architecture-2/Test-CleanBuild.ps1).
 
+**[Доставка испытательной версии #56](cmd_runners/README.md#испытание-pr)**. Перед вылетом из новой сессии подготовь конкретный SHA через [Prepare-FlightTest.ps1](tools/Starter/Prepare-FlightTest.ps1) для папки оператора. В Starter выбери «Пилот → Испытание PR». Сверь номер, SHA и четыре пути MCP. 25 декабря на #55 проверены доставка, отказы при подмене файлов и несовпадении коммита. Сборка DirectPilot из основной папки и Resume не переключаются на PR. Полёт проверяется отдельно.
+
 **[Epic #16 · Ship Telemetry — Huge HUD](https://github.com/VasyaLutiy/EveOs/issues/16)** одобрен. В [#17](https://github.com/VasyaLutiy/EveOs/issues/17) DirectPilot v4 распознаёт позиции MWD и клоки в [`hugeHud.modules`](docs/TELEMETRY.md#иконки-модулей-на-huge). На 600 архивных кадрах подтверждены 577 позиций MWD и 555 клоки без подмен. В предполётной проверке v4 после PR #27 монитор подтвердил `mwd=inactive`.
 
 **[MWD #18](https://github.com/VasyaLutiy/EveOs/issues/18) и [клока #19](https://github.com/VasyaLutiy/EveOs/issues/19)** — в `ship_telemetry` нужны несколько свежих кадров. На Demo проверены штатное отключение, потеря маскировки и разрыв наблюдения. Повтор 240 кадров дал один `CLOAK_OFF` и три перехода MWD, контрольные 360 кадров без переходов. Для стенда запусти `.\cmd_runners\tests\test-telemetry.cmd` с `--huge-slots`, `--huge-mwd` или `--huge-cloak`.

@@ -126,7 +126,7 @@
               <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Последние ошибки"/></DockPanel>
             </Button>
             <Button x:Name="ToBuild" HorizontalContentAlignment="Stretch" FontSize="13" Padding="12,9" Background="#192331" Margin="0,0,0,6">
-              <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Сборка DirectPilot"/></DockPanel>
+              <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Локальная сборка DirectPilot"/></DockPanel>
             </Button>
             <Button x:Name="ToShadow" HorizontalContentAlignment="Stretch" FontSize="13" Padding="12,9" Background="#192331">
               <DockPanel><TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{StaticResource Mint}"/><TextBlock Text="Запись Shadow"/></DockPanel>
@@ -136,13 +136,55 @@
             <ListBox.ItemTemplate><DataTemplate>
               <StackPanel>
                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="15"/>
-                <TextBlock Foreground="#97AABF" FontSize="12" FontFamily="Consolas" Margin="0,5,0,1" TextTrimming="CharacterEllipsis"><Run Text="{Binding Name,Mode=OneWay}"/><Run Text=".cmd"/></TextBlock>
+                <TextBlock Text="{Binding Caption}" Foreground="#97AABF" FontSize="12" FontFamily="Consolas" Margin="0,5,0,1" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
             </DataTemplate></ListBox.ItemTemplate>
           </ListBox>
           <TextBlock x:Name="Empty" Text="Команд не найдено" Foreground="{StaticResource Quiet}" Visibility="Collapsed" Margin="4,15,0,0"/>
         </Grid>
         <Border Grid.Column="1" Background="#161F2C" CornerRadius="14" BorderThickness="1" BorderBrush="#2A3849">
+          <Grid>
+          <Grid x:Name="Flight" Visibility="Collapsed">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border CornerRadius="13,13,0,0" Padding="21,16" Background="#1A3040">
+              <DockPanel>
+                <Button x:Name="ReloadFlight" DockPanel.Dock="Right" Content="Обновить" Padding="12,7" Background="#294457" VerticalAlignment="Center" ToolTip="Прочитать номер и коммит подготовленного PR"/>
+                <StackPanel>
+                  <TextBlock Text="ПОЛЁТНОЕ ИСПЫТАНИЕ" Style="{StaticResource Small}" Foreground="{StaticResource Mint}"/>
+                  <TextBlock x:Name="TrialVersion" FontFamily="Consolas" FontSize="21" FontWeight="Bold" Margin="0,5,0,0"/>
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="20,13,16,12">
+              <StackPanel>
+                <TextBlock x:Name="DeliveryState" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock x:Name="FlightNote" Margin="0,6,0,14" TextWrapping="Wrap" FontSize="13" Foreground="#C0CCDB" LineHeight="19"/>
+                <Border Background="#101926" CornerRadius="8" Padding="12,6">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="92"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="34"/><RowDefinition Height="34"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+                    <TextBlock x:Name="Mark0" Grid.Row="0" VerticalAlignment="Center" FontSize="16" FontFamily="Segoe UI Symbol"/>
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="DirectPilot" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13"/>
+                    <TextBlock x:Name="File0" Grid.Column="2" Grid.Row="0" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#B1C5DC"/>
+                    <TextBlock x:Name="Mark1" Grid.Row="1" VerticalAlignment="Center" FontSize="16" FontFamily="Segoe UI Symbol"/>
+                    <TextBlock Grid.Column="1" Grid.Row="1" Text="Shadow" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13"/>
+                    <TextBlock x:Name="File1" Grid.Column="2" Grid.Row="1" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#B1C5DC"/>
+                    <TextBlock x:Name="Mark2" Grid.Row="2" VerticalAlignment="Center" FontSize="16" FontFamily="Segoe UI Symbol"/>
+                    <TextBlock Grid.Column="1" Grid.Row="2" Text="Skills" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13"/>
+                    <TextBlock x:Name="File2" Grid.Column="2" Grid.Row="2" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#B1C5DC"/>
+                    <TextBlock x:Name="Mark3" Grid.Row="3" VerticalAlignment="Center" FontSize="16" FontFamily="Segoe UI Symbol"/>
+                    <TextBlock Grid.Column="1" Grid.Row="3" Text="Navigator" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13"/>
+                    <TextBlock x:Name="File3" Grid.Column="2" Grid.Row="3" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#B1C5DC"/>
+                  </Grid>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Row="2" Margin="20,0,20,19">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Button x:Name="Deliver" Padding="6,12" Margin="0,0,9,0" Background="#294457"/>
+              <Button x:Name="LaunchFlight" Grid.Column="1" Padding="6,12" Background="{StaticResource Mint}" Foreground="#0A2C2E"/>
+            </Grid>
+          </Grid>
           <Grid x:Name="Detail">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Border CornerRadius="13,13,0,0" Padding="22,18,22,14">
@@ -201,6 +243,7 @@
               </Grid>
             </StackPanel>
           </Grid>
+          </Grid>
         </Border>
       </Grid>
       <Border Grid.Row="2" Margin="0,15,0,0" Background="#0B121B" CornerRadius="9" BorderBrush="#243143" BorderThickness="1">
@@ -210,7 +253,7 @@
               <Ellipse x:Name="Dot" Fill="{StaticResource Mint}" Width="7" Height="7" Margin="0,0,10,0"/>
               <TextBlock DockPanel.Dock="Right" x:Name="Chevron" FontFamily="Segoe MDL2 Assets" FontSize="11" Text="&#xE70E;" VerticalAlignment="Center"/>
               <TextBlock DockPanel.Dock="Right" Text="Вывод" Foreground="{StaticResource Quiet}" Margin="10,0" FontSize="12"/>
-              <TextBlock x:Name="Status" Text="Готово к запуску" Foreground="#BDCAD9" FontSize="13" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="Status" Text="Ожидание команды" Foreground="#BDCAD9" FontSize="13" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
           </Button>
           <TextBox x:Name="Output" FontSize="12" FontFamily="Consolas" Background="Transparent" Foreground="#CBDAEA" IsReadOnly="True"
