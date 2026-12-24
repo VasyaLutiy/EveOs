@@ -16,6 +16,8 @@
 
 ## Где остановились · 24 декабря 2026
 
+**[Epic #30 · Keyboard Control & Module Execution](https://github.com/VasyaLutiy/EveOs/issues/30)** — в [#32](https://github.com/VasyaLutiy/EveOs/issues/32) схема и проверка `press_key` используют [общие правила](src/Input/PressKeyContract.cs). Для стрелок опускай `uiReady`, для Ctrl+Space указывай `uiReady=true` без `holdMs` и `burst`. Для модулей нужны цель состояния и проверка привязки. На Demo пройдены 60 проверок (`--key-contract`). При отказе смотри `keyVariant`, `unexpectedField` и `missingField` в error.log. Реальное движение и остановку ещё должен подтвердить пилот. Закрытие Epic — после [полётной проверки #36](https://github.com/VasyaLutiy/EveOs/issues/36).
+
 **Запуск** — `EveOS.Starter.exe` в корне. Все 39 скриптов перенесены в [cmd_runners](cmd_runners/README.md). Проверены 11 сборок и 6 тестовых скриптов. Новые сценарии регистрируй в [Catalog.cs](tools/Starter/Catalog.cs), затем пересобери GUI через [Build.ps1](tools/Starter/Build.ps1). При смене путей проверь обёртки EveElite и [чистую сборку](arcs/architecture-2/Test-CleanBuild.ps1).
 
 **[Epic #16 · Ship Telemetry — Huge HUD](https://github.com/VasyaLutiy/EveOs/issues/16)** одобрен. В [#17](https://github.com/VasyaLutiy/EveOs/issues/17) DirectPilot v4 распознаёт позиции MWD и клоки в [`hugeHud.modules`](docs/TELEMETRY.md#иконки-модулей-на-huge). На 600 архивных кадрах подтверждены 577 позиций MWD и 555 клоки без подмен. В предполётной проверке v4 после PR #27 монитор подтвердил `mwd=inactive`.
