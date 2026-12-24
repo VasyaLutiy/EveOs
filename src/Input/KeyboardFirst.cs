@@ -167,7 +167,8 @@ namespace EveOS
             var request=new ModuleRequest(slot,source,args.Str("desired"));
             if(trace!=null)trace["previous"]=request.Before;
             args=new Map{{"sessionId",args["sessionId"]},{"sourceFrameId",args["sourceFrameId"]},
-                {"operationId",args["operationId"]},{"key",slot["key"]},{"waitAfterMs",450}};
+                {"operationId",args["operationId"]},{"key",slot["key"]},
+                {"waitAfterMs",request.Verification==null?450:MwdConfirmation.PollMs}};
             return request;
         }
     }
@@ -177,12 +178,20 @@ namespace EveOS
         readonly ShipHud source;
         readonly string module,key,desired,before,slotName;
         internal bool Huge {get{return source.Huge!=null;}}
+        internal readonly MwdConfirmation Verification;
+        internal string Name {get{return module;}}
+        internal string Slot {get{return slotName;}}
+        internal string Desired {get{return desired;}}
+        internal object Progress(long now){
+            return Verification!=null && Verification.Started?Verification.Report(now):null;
+        }
         internal ModuleRequest(Map slot,ShipHud first,string goal)
         {
             source=first;module=slot.Str("module");key=slot.Str("key");slotName=slot.Str("slot");desired=goal;
             if(goal!="active" && goal!="inactive")throw new ArgumentException("invalid_desired");
             before=State(first);
             if(before!="active" && before!="inactive")throw new InvalidOperationException("module_state_uncertain");
+            if(Huge && module=="mwd")Verification=new MwdConfirmation(source.Huge,before,desired);
         }
         internal string State(ShipHud h)
         {
@@ -198,6 +207,7 @@ namespace EveOS
         }
         internal bool NeedsPress(string observed,Func<string,string> monitor)
         {
+            if(Verification!=null && Verification.TimedOut)throw new InvalidOperationException("module_state_uncertain");
             if(observed!=before)throw new InvalidOperationException("module_observation_changed");
             var live=monitor==null?null:monitor(module);
             if(live!=null && live!=observed)throw new InvalidOperationException("module_state_uncertain");
@@ -217,14 +227,14 @@ namespace EveOS
             return observed==desired?"confirmed":observed=="deactivating" && desired=="inactive"?"pending":"unconfirmed";
         }
         internal object Reply(string session,string operation,int sourceId,string status,string observed,
-            int events,long age,long elapsed)
+            int events,long age,long elapsed,object verification=null)
         {
             return Session.Report(new {sessionId=session,operationId=operation,sourceFrameId=sourceId,
                 status=status,module=module,slot=slotName,key=key,desired=desired,previous=before,current=observed,
                 confirmed=status=="confirmed" || status=="already_satisfied",inputCompleted=events>0,
                 completedPresses=events==0?0:1,inputEvents=events,keyEvents=events,completedMoves=0,buttonEvents=0,
                 releaseSucceeded=true,visualConfirmed=status=="confirmed" || status=="already_satisfied",
-                visualStatus=status,ageMs=age,elapsedMs=elapsed,imageBytes=0},false);
+                visualStatus=status,ageMs=age,elapsedMs=elapsed,imageBytes=0,verification},false);
         }
         internal string Before {get{return before;}}
     }

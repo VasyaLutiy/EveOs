@@ -60,6 +60,37 @@ namespace EveOS
         ShipHud keyboardSource;
         internal Func<string,string> ModuleState;
         internal Func<ShipHud> ModuleSample;
+        internal Action<object> PublishModuleCheck;
+        string ReadMwd(ModuleRequest request,string op,int frame,int x,int y,CancellationToken token,
+            CallTrace trace,long releasedAt)
+        {
+            var check=request.Verification;
+            bool sent=releasedAt>=0;
+            long start=sent?releasedAt:clock.ElapsedMilliseconds;
+            check.Begin(start,sent,ModuleState!=null && ModuleState("mwd")!=null);
+            try {
+                for(;;){
+                    pointer.CheckAt(x,y,token);
+                    long now=clock.ElapsedMilliseconds;
+                    var sample=now-start>=check.Limit?null:ModuleSample();
+                    pointer.CheckAt(x,y,token);
+                    string live=ModuleState==null?null:ModuleState("mwd");
+                    now=clock.ElapsedMilliseconds;
+                    string result=check.Observe(sample,now,live);
+                    if(result!=null)return result;
+                    if(PublishModuleCheck!=null)PublishModuleCheck(new {sessionId=Id,operationId=op,sourceFrameId=frame,
+                        module="mwd",slot=request.Slot,desired=request.Desired,verification=check.Report(now)});
+                    int remaining=check.Limit-(int)(clock.ElapsedMilliseconds-start);
+                    if(remaining>0)pointer.WaitAt(x,y,Math.Min(MwdConfirmation.PollMs,remaining),token);
+                }
+            } catch {
+                check.Interrupt();
+                throw;
+            } finally {
+                check.Trace(trace==null?null:trace.Fields,clock.ElapsedMilliseconds);
+                if(PublishModuleCheck!=null)PublishModuleCheck(null);
+            }
+        }
         // A screenshot provides the address and the expected initial state.
         // Huge requires independent fresh observations on each side of one
         // gesture. These captures never create another usable input frame.
@@ -234,6 +265,7 @@ namespace EveOS
             KeyPress press=null;
 #if DSCAN
             ModuleRequest module=null;
+            long releasedAt=-1;
 #endif
             string speed=DefaultSpeed;
             MouseGesture gesture=null;
@@ -484,7 +516,8 @@ namespace EveOS
                     if(module!=null){
                         pointer.CheckAt(targetX,targetY,token);
                         if(ModuleSample==null)throw new InvalidOperationException("module_profile_unrecognized");
-                        string reading=ReadModule(module,targetX,targetY,token);
+                        string reading=module.Verification==null?ReadModule(module,targetX,targetY,token):
+                            ReadMwd(module,op,sourceFrame,targetX,targetY,token,trace,-1);
                         if(trace!=null)trace.Fields["moduleBeforeInput"]=reading;
                         bool needed=module.NeedsPress(reading,ModuleState);
                         pointer.CheckAt(targetX,targetY,token);
@@ -492,7 +525,8 @@ namespace EveOS
                         if(!needed){
                             visualStatus="confirmed";
                             if(trace!=null){trace.Status="verified";trace.Fields["moduleResult"]="already_satisfied";}
-                            return module.Reply(Id,op,sourceFrame,"already_satisfied",module.Before,0,0,clock.ElapsedMilliseconds-start);
+                            return module.Reply(Id,op,sourceFrame,"already_satisfied",module.Before,0,0,clock.ElapsedMilliseconds-start,
+                                module.Progress(clock.ElapsedMilliseconds));
                         }
                     }
 #endif
@@ -502,6 +536,9 @@ namespace EveOS
                         return series;
                     }
                     press.Run(device,pointer,targetX,targetY,token);
+#if DSCAN
+                    if(module!=null && module.Verification!=null)releasedAt=clock.ElapsedMilliseconds;
+#endif
                     inputCompleted=press.InputCompleted;
                     if (trace!=null) trace.Waiting();
                     waited=pointer.WaitAt(targetX,targetY,targetWait,token);
@@ -559,7 +596,8 @@ namespace EveOS
 #if DSCAN
                 if(module!=null){
                     pointer.CheckAt(targetX,targetY,token);
-                    string sample=ReadModule(module,targetX,targetY,token);
+                    string sample=module.Verification==null?ReadModule(module,targetX,targetY,token):
+                        ReadMwd(module,op,sourceFrame,targetX,targetY,token,trace,releasedAt);
                     long captured=clock.ElapsedMilliseconds;
                     string observed;
                     string outcome=module.Result(sample,ModuleState,out observed);
@@ -573,7 +611,8 @@ namespace EveOS
                         trace.Status=outcome=="confirmed"?"verified":"unconfirmed";
                     }
                     return module.Reply(Id,op,sourceFrame,outcome,observed,press.Events,
-                        clock.ElapsedMilliseconds-captured,clock.ElapsedMilliseconds-start);
+                        clock.ElapsedMilliseconds-captured,clock.ElapsedMilliseconds-start,
+                        module.Progress(clock.ElapsedMilliseconds));
                 }
 #endif
 #if COMBAT_REFLEX
@@ -883,6 +922,15 @@ namespace EveOS
                 if (keyTool)
                 {
                     int events=press==null?0:press.Events;
+#if DSCAN
+                    // Focus loss or revocation can happen between release and
+                    // the first new capture. Do not report a stable precheck as its outcome.
+                    if(releasedAt>=0 && !module.Verification.AfterRelease){
+                        module.Verification.Begin(releasedAt,true,false);
+                        module.Verification.Interrupt();
+                        module.Verification.Trace(trace==null?null:trace.Fields,clock.ElapsedMilliseconds);
+                    }
+#endif
                     string keyVariant=null,missingField=null,unexpectedField=null;
                     if(variant!=null){
                         keyVariant=variant.Name;
@@ -902,6 +950,11 @@ namespace EveOS
                     }
                     return Report(new {mode=mode,sessionId=Id,operationId=op,sourceFrameId=sourceFrame,
                         keyVariant,missingField,unexpectedField,
+#if DSCAN
+                        module=module==null?null:module.Name,
+                        slot=module==null?null:module.Slot,desired=module==null?null:module.Desired,
+                        verification=module==null?null:module.Progress(clock.ElapsedMilliseconds),
+#endif
                         status=press!=null && press.Attempted?"unconfirmed":"rejected",reason=why,pointerGuard,
                         inputCompleted,visualConfirmed=false,visualStatus,
                         holdMs=press==null?(int?)null:press.HoldMs,heldMs=press==null?null:press.HeldMs,

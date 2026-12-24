@@ -38,6 +38,8 @@ namespace EveOS
         static readonly string[] Fields={"utc","runId","callId","combatRun","backend","tool","stage","status",
             "reason","keyVariant","missingField","unexpectedField","detail","latestFrameId","latestSourceAgeMs","inputAttempts",
             "module","moduleSlot","moduleKey","desired","previous","moduleBeforeInput","moduleObserved","moduleResult",
+            "moduleCheckMs","moduleCheckSamples","moduleCheckGaps","moduleCheckLastGap","moduleCheckResult",
+            "moduleConfirmMs","moduleConfirmSamples","moduleConfirmGaps","moduleConfirmLastGap","moduleConfirmResult",
             "inputEvents","keyEvents","buttonEvents","releaseSucceeded","halted","delivery"};
         internal static void Append(string directory,Map source)
         {

@@ -34,6 +34,7 @@ namespace EveOS
                 session.ObserveFrame=ObserveHud;
                 session.ModuleState=name=>hudTimer==null?null:(string)HudSummary(false)[name];
                 session.ModuleSample=SampleModule;
+                session.PublishModuleCheck=PublishModuleCheck;
                 session.GuardFailed=why=>{
 #if MANAGED_FLIGHT && COMBAT_REFLEX
                     reaction=null;
@@ -162,6 +163,13 @@ namespace EveOS
             var trace=log==null?null:log.Begin(name,args,received);
             lock(gate)
             {
+#if DSCAN
+                // A concurrent status read never takes ownership of the active call.
+                if(!stopped && cancel!=null && !cancel.IsCancellationRequested){
+                    var progress=ModuleStatus(name,args,trace);
+                    if(progress!=null){Reply(id,progress,trace);return;}
+                }
+#endif
                 if(stopped || cancel!=null)
                 {
                     if (trace!=null) { trace.Status="rejected"; trace.Reason=stopped?"stopped":"busy"; trace.Halted=stopped; }

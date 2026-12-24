@@ -119,6 +119,10 @@ namespace EveOS
             long received=Stopwatch.GetTimestamp();
 #endif
             if(!authorized()) return Denied("order_revoked");
+            if(!stopped && !session.Halted && !session.LostControl){
+                var progress=ModuleStatus(name,args,null);
+                if(progress!=null)return authorized()?progress:Denied("order_revoked");
+            }
             if(!Monitor.TryEnter(deviceGate,Volatile.Read(ref hudBusy)!=0?150:0)) return Denied("busy");
             try {
                 if(!authorized() || stopped || session.Halted || session.LostControl) return Denied("order_revoked");
