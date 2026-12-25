@@ -32,11 +32,13 @@ namespace EveOS {
     // substitute arc and capacitor samples for the trusted classic HUD fields.
     static partial class HugePanelReader {
         internal static Map MotionSample(Bitmap ship,TargetSelector.Decision decision,int? selectedKm,
-            HugeHud hud,Func<int> getAge,int readerVersion=MotionReaderVersion,int? velocityDx=null){
+            HugeHud hud,Func<int> getAge,int readerVersion=MotionReaderVersion,int? velocityDx=null,
+            Bitmap panel=null,OverviewContact[] rows=null,MotionState state=null,long captured=0){
             string mode;
             int? km;
             string contact=HugeShadow.ContactIssue(decision);
             string motion=MotionCaption(ship,out mode,out km,readerVersion);
+            var evidence=readerVersion>=9 && state!=null?ReadEvidence(panel,ship,mode,selectedKm,rows):null;
             int age=getAge();
             string block=hud==null?"huge_unrecognized":age<0 || age>500?"stale":contact??motion;
             CombatReflex.Plan plan=null;
@@ -56,6 +58,14 @@ namespace EveOS {
                 report["choiceRef"]=decision.ChoiceRef;
                 report["selectedRef"]=decision.SelectedRef;
                 report["motionTargetRef"]=null;
+            }
+            if(evidence!=null){
+                state.Update(evidence,decision,hud==null?"huge_unrecognized":motion,hud==null?null:km,
+                    captured,captured,captured+age);
+                report["motionTargetRef"]=state.Target;
+                report["hudTargetConfirmed"]=state.Target.HasValue;
+                report["binding"]=state.Report(evidence,captured,captured,captured+age);
+                if(block==null && state.Reason!=null)report["block"]=state.Reason;
             }
             if(readerVersion>=2)report["expectedSetpointKm"]=ExpectedM(mode)/1000;
             if(readerVersion>=3)report["velocityColumnsDx"]=velocityDx;
@@ -195,8 +205,79 @@ namespace EveOS {
             }
             Console.WriteLine("PASS 11E-1: Approach, metres, incomplete fields, conditional E with correct setpoint.");
         }
+        static void CheckBinding(){
+            var state=new MotionState();
+            var selector=new TargetSelector();
+            // Two independent identities. Inject only the caption evidence
+            // here, then exercise the actual image reader below.
+            Func<int,bool,TargetSelector.Decision> pair=(at,second)=>{
+                var a=Npc(229,IncomingAggression.Locked,30000,!second);
+                var b=Npc(248,IncomingAggression.Aggressing,17000,second);
+                a.TypeMark=new byte[]{1,0};b.TypeMark=new byte[]{0,1};
+                return selector.Observe(new[]{a,b},at);
+            };
+            pair(0,false);
+            var orbit=pair(200,false);
+            var aRef=orbit.SelectedRef;
+            var proof=new Evidence{CaptionRow=229,ItemMatches=true,SelectedM=31000};
+            state.Update(proof,orbit,null,30,200,200,220);
+            Require(aRef.HasValue && state.Target==aRef,"Orbit A");
+            var changed=pair(400,true);
+            var bRef=changed.SelectedRef;
+            state.Update(proof,changed,null,30,400,400,420);
+            Require(bRef.HasValue && aRef!=bRef && state.Target==aRef &&
+                state.Reason=="different_selection","selection B does not transfer Orbit A");
+            var keep=pair(600,true);
+            proof.CaptionRow=248;proof.SelectedM=18000;
+            state.Update(proof,keep,"hud_wrong_range",25,600,600,620);
+            Require(state.Target==bRef && state.Reason=="hud_wrong_range","Keep B at 25");
+            state.Update(proof,keep,null,30,600,1100,1120);
+            Require(state.Target==null && state.Reason=="stale_panel","independent panel age");
+            state.Update(proof,keep,null,30,1100,600,1120);
+            Require(state.Target==null && state.Reason=="stale_hud","independent HUD age");
+            var lost=selector.Observe(null,1200);
+            state.Update(proof,lost,null,30,1200,1200,1220);
+            Require(state.Target==null && state.Reason=="target_unknown","lost row");
+            state.Update(proof,lost,null,30,3400,3400,3420);
+            Require(state.UnknownMs>=2000,"prolonged uncertainty");
+            var first=pair(3600,true);
+            state.Update(proof,first,null,30,3600,3600,3620);
+            Require(!state.Target.HasValue,"no reuse after loss");
+            var restored=pair(3800,true);
+            state.Update(proof,restored,null,30,3800,3800,3820);
+            Require(state.Target.HasValue && state.Target==restored.SelectedRef && state.Target!=bRef &&
+                state.UnknownMs==null && state.Reason==null,"fresh recovery");
+
+            using(var panel=new Bitmap(FileName("motion/Metres","panel")))
+            using(var ship=new Bitmap(FileName("motion/Keep25","hud"))){
+                int? selected,dx;
+                var rows=ShadowRows(panel,out selected,out dx,MotionReaderVersion);
+                var evidence=ReadEvidence(panel,ship,"E",selected,rows);
+                Require(evidence.SelectedM==9351 && rows[0].Distance==9184 && evidence.ItemMatches &&
+                    evidence.CaptionRow==229 && evidence.OwnSpeedMps==1551 &&
+                    rows[0].Velocity==194 && rows[0].Radial==-400,"independent sources");
+                using(var orbitHud=new Bitmap(FileName("motion/Orbit","hud"))){
+                    var read=ReadEvidence(panel,orbitHud,"W",selected,rows);
+                    Require(read.CaptionRow==229 && read.OwnSpeedMps==422,"Orbit caption");
+                }
+                var twin=Npc(248,IncomingAggression.Locked,18000);
+                twin.TypeMark=rows[0].TypeMark;
+                Require(ReadEvidence(panel,ship,"E",selected,new[]{rows[0],twin}).CaptionRow==null,"same type");
+                using(var copy=(Bitmap)ship.Clone()){
+                    using(var g=Graphics.FromImage(copy))g.FillRectangle(Brushes.Black,139,67,107,18);
+                    Require(ReadEvidence(panel,copy,"E",selected,rows).CaptionRow==null,"missing caption");
+                }
+                using(var g=Graphics.FromImage(ship))g.FillRectangle(Brushes.Black,290,66,23,20);
+                string mode;int? km;
+                var fault=MotionCaption(ship,out mode,out km);
+                state.Update(evidence,Pair(rows),fault,km,4000,4000,4010);
+                Require(mode=="E" && km==null && state.Target==null && state.Reason=="await_range","missing km");
+            }
+            Console.WriteLine("PASS #6 Orbit A, selected B, Keep B, independent ages, missing km, recovery.");
+        }
         internal static void CheckMotion(string archive){
             CheckColumns();
+            CheckBinding();
             CheckContacts();
             CheckApproach();
             using(var panel=new Bitmap(FileName("motion/Selected","panel")))

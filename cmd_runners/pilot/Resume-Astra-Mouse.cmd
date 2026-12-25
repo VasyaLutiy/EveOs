@@ -46,7 +46,7 @@ set "COMBAT_ARG="
 if not defined EVEOS_THREAD set "COMBAT_ARG=,'--combat','--focus','--panic-chord','--move-away','--combo=Alt+P','--combo=Ctrl+D','--arrows'"
 set "MISSION_ARG="
 set "MISSION_NAME="
-set "SHADOW_EXE=%PROJECT%\bin\EveOS.HugeShadow.v8.exe"
+set "SHADOW_EXE=%PROJECT%\bin\EveOS.HugeShadow.v9.exe"
 set "MOTION_CHECK="
 if not "%~4"=="" goto usage
 for %%A in ("%~1" "%~2" "%~3") do (
@@ -132,7 +132,7 @@ if defined MOTION_CHECK (
 if defined FRESH_PILOT if defined PILOT_SANDBOX if defined DEBUG_ARG if not defined REFLEX_ARG (
     if exist "%SHADOW_EXE%" (
         set SHADOW_CONFIG=-c "mcp_servers.eveos_shadow.command='%SHADOW_EXE%'" -c "mcp_servers.eveos_shadow.args=['--pilot-capture']" -c "mcp_servers.eveos_shadow.tool_timeout_sec=150"
-        echo EveOS Combat Shadow v8 - separate async observations on the same PID, no ship control.
+        echo EveOS Combat Shadow v9 - separate async observations on the same PID, no ship control.
     ) else (
         echo Combat Shadow unavailable. See COMBAT-SHADOW.md for the offline build.
         if defined CHECK_ONLY exit /b 1

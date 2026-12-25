@@ -42,7 +42,7 @@ namespace EveOS
 #if MOTION_11D
                 "MOTION-11E-1. Overview reader v"+HugePanelReader.MotionReaderVersion+". Passive Huge observation. Start with the actual foreground EVE pid after checking FULL. No preset maneuver, selection or name required. No input or focus change. Never act on proposals. "+
                 "Read latest.lastPanelDecision.contacts even when choice is absent. Rows can reorder. Never treat a row as an identity. "+
-                "In latest.motion Q means Approach. Distinguish bandMinKm (lower boundary), setpointKm (observed) and recommendedSetpointKm (conditional on same target). Do not infer a missing range. "+
+                "Compare choiceRef, selectedRef and motionTargetRef separately. Check panelAgeMs and hudAgeMs, then latest.motion.binding.block and prolonged. A missing target is unknown. In latest.motion Q means Approach. Distinguish bandMinKm (lower boundary), setpointKm (observed) and recommendedSetpointKm (conditional on same target). Do not infer a missing range. "+
                 "Compare two distinct running frames and report run and result.dir. One start per operator task. A new task may use a fresh requestId for the same pid after reading stopped (requested or duration). Never restart automatically. ":
 #else
                 "One passive Huge test. Start with actual foreground EVE pid after checking FULL. No input or focus change. Never act on proposals. ":

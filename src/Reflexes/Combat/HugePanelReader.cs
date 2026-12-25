@@ -338,7 +338,7 @@ namespace EveOS {
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=8;
+        internal const int MotionReaderVersion=9;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
@@ -569,7 +569,140 @@ namespace EveOS {
             catch(UnauthorizedAccessException){return false;}
         });
         internal static bool Ready {get{return ready.Value;}}
+        // Motion evidence is independent of the tactical ranking. Templates
+        // cover one calibrated caption only. Unrecognised names stay unknown.
+        sealed class BindingLabels {
+            internal Field orbitName,keepName,rowName,itemName,speedUnit;
+            internal Glyph itemMetre;
+            internal readonly List<KeyValuePair<char,Glyph>> speed=new List<KeyValuePair<char,Glyph>>();
+            internal BindingLabels(){
+                using(var b=new Bitmap(FileName("motion/Orbit","hud"))){
+                    var r=new Raster(b);
+                    orbitName=new Field(r,239,88,107,18);
+                    speedUnit=new Field(r,100,364,27,14);
+                }
+                using(var b=new Bitmap(FileName("motion/Keep25","hud")))
+                    keepName=new Field(new Raster(b),139,67,107,18);
+                using(var b=new Bitmap(FileName("motion/Metres","panel"))){
+                    var r=new Raster(b);
+                    rowName=new Field(r,101,221,73,16);
+                    itemName=new Field(r,220,30,90,15);
+                    itemMetre=Split(r,220,51,55,16,13,52).Last();
+                }
+                Learn("Orbit","422");Learn("Grid30","230");Learn("Keep25","1,551");
+                Learn("Keep30Shift","118");Learn("Menu","365");Learn("N320","93.6");
+            }
+            internal static List<Glyph> Digits(Raster b){
+                return Split(b,84,340,44,16,1,48).Where(g=>g.x>84).ToList();
+            }
+            void Learn(string id,string value){
+                using(var b=new Bitmap(FileName("motion/"+id,"hud"))){
+                    var run=Digits(new Raster(b));
+                    if(run.Count!=value.Length)return;
+                    for(int i=0;i<run.Count;i++)if(Char.IsDigit(value[i]) && run[i].h>=8)
+                        speed.Add(new KeyValuePair<char,Glyph>(value[i],run[i]));
+                }
+            }
+            internal int? Speed(Raster b){
+                if(!speedUnit.Near(b,100,364,1,1,.88))return null;
+                var run=Digits(b);
+                if(run.Count==0 || run.Count>5 || run.Count==4 || run.Last().x+run.Last().w!=125)return null;
+                int value=0;
+                for(int i=0;i<run.Count;i++){
+                    var g=run[i];
+                    if(i==1 && run.Count==5){
+                        if(g.h>5 || g.w>3 || g.y<350)return null;
+                        continue;
+                    }
+                    if(g.h<9 || g.h>12 || g.w>8)return null;
+                    var ranked=speed.GroupBy(k=>k.Key).Select(group=>new {digit=group.Key,
+                        score=group.Max(k=>k.Value.Similarity(g))}).OrderByDescending(x=>x.score).ToArray();
+                    if(ranked.Length<2)return null;
+                    char digit=ranked[0].digit;
+                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<.01){
+                        // There is no 7 in the HUD calibration set. Require a
+                        // separate strong glyph match before accepting it.
+                        if(ranked[0].score>=.92 || Digit(g,false)!='7')return null;
+                        digit='7';
+                    }
+                    value=value*10+digit-'0';
+                }
+                return value;
+            }
+        }
+        static readonly Lazy<BindingLabels> binding=new Lazy<BindingLabels>(()=>{
+            try{return new BindingLabels();}
+            catch(IOException){return null;}
+            catch(ArgumentException){return null;}
+            catch(InvalidOperationException){return null;}
+        });
+        internal sealed class Evidence {
+            internal int? SelectedM,OwnSpeedMps,CaptionRow;
+            internal bool ItemMatches;
+        }
+        internal static Evidence ReadEvidence(Bitmap panel,Bitmap ship,string mode,int? selectedKm,OverviewContact[] rows){
+            var e=new Evidence{SelectedM=selectedKm*1000};
+            if(ship==null || ship.Size!=ShipArea.Size || panel==null || panel.Width!=544 || panel.Height!=610)return e;
+            var p=new Raster(panel);
+            var s=new Raster(ship);
+            var l=binding.Value;
+            if(l==null)return e;
+            e.OwnSpeedMps=l.Speed(s);
+            if(rows==null || rows.Length==0)return e;
+            if(!selectedKm.HasValue){
+                int votes=0;
+                int? agreed=null;
+                foreach(int threshold in new[]{52,60,65,70,75,80}){
+                    var run=Split(p,220,48,55,16,13,threshold);
+                    if(run.Count!=6 || run[1].h>4 || run[1].y<56 || run.Last().x<258 ||
+                        run.Last().w<8 || run.Last().w>9 || run.Last().Similarity(l.itemMetre)<.94)continue;
+                    int? metres=ReadInteger(Number(run.Take(5).ToList()));
+                    if(!metres.HasValue || metres<1000 || metres>=10000)continue;
+                    if(agreed.HasValue && agreed!=metres){votes=0;break;}
+                    agreed=metres;votes++;
+                }
+                if(votes>=3)e.SelectedM=agreed;
+            }
+            bool caption=mode=="W" && l.orbitName.Near(s,239,88,1,1,.96) ||
+                mode=="E" && l.keepName.Near(s,139,67,1,1,.96);
+            if(!caption)return e;
+            var hits=rows.Where(r=>l.rowName.Near(p,101,r.Row-8,1,1,.95)).ToArray();
+            if(hits.Length!=1 || hits[0].Icon==NpcIcon.Unknown ||
+                rows.Any(r=>r!=hits[0] && r.Icon==hits[0].Icon &&
+                    (r.TypeMark==null || r.TypeMark.Length==0 || OverviewSensor.SameType(r.TypeMark,hits[0].TypeMark))))return e;
+            e.CaptionRow=hits[0].Row;
+            e.ItemMatches=l.itemName.Near(p,220,30,1,1,.96);
+            return e;
+        }
+        internal sealed class MotionState {
+            long? unknownSince;
+            internal int? Target;
+            internal string Reason;
+            internal long? UnknownMs;
+            internal void Update(Evidence e,TargetSelector.Decision d,string issue,int? km,long panelAt,long hudAt,long now){
+                long panelAge=now-panelAt,hudAge=now-hudAt;
+                var candidate=d.Candidates.SingleOrDefault(a=>a.Contact.Row==e.CaptionRow);
+                Target=null;
+                Reason=panelAge<0 || panelAge>500?"stale_panel":hudAge<0 || hudAge>500?"stale_hud":
+                    !km.HasValue?issue??"await_range":candidate==null || candidate.Confidence!="confirmed" ||
+                    !candidate.Ref.HasValue?"target_unknown":null;
+                if(Reason==null){
+                    Target=candidate.Ref;
+                    Reason=Target!=d.SelectedRef?"different_selection":!e.ItemMatches || !e.SelectedM.HasValue?"item_unknown":
+                        !d.Stable || Target!=d.ChoiceRef?"contact_unconfirmed":issue;
+                }
+                if(Reason==null)unknownSince=null;
+                else if(!unknownSince.HasValue || now<unknownSince.Value)unknownSince=now;
+                UnknownMs=now-unknownSince;
+            }
+            internal object Report(Evidence e,long panelAt,long hudAt,long now){
+                return new {panelCapturedMs=panelAt,hudCapturedMs=hudAt,panelAgeMs=now-panelAt,hudAgeMs=now-hudAt,
+                    selectedM=e.SelectedM,ownSpeedMps=e.OwnSpeedMps,motionTargetRef=Target,block=Reason,
+                    unresolvedMs=UnknownMs,prolonged=UnknownMs>=2000,inputEnabled=false};
+            }
+        }
         internal sealed class Measurement {
+            internal Evidence Evidence=new Evidence();
             internal Header Layout;
             internal OverviewContact[] Contacts;
             internal int? SelectedKm,ColumnShift,RangeKm;
@@ -582,6 +715,7 @@ namespace EveOS {
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
+                result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }
         }
