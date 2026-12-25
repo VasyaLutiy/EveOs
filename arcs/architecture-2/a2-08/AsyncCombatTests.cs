@@ -231,6 +231,8 @@ namespace EveOS
             var tracker=new TargetSelector();
             var pixels=new TargetSelector();
             int count=0,stable=0,radials=0,confirmed=0,added=0;
+            bool group=false;
+            int selected=0,ranges=0,missing=0,ambiguous=0;
             foreach(var line in File.ReadLines(Path.Combine(dir,"samples.jsonl"))){
                 var sample=Json.Parse(line).AsMap();
                 if(sample.Get("panel")==null)continue;
@@ -243,6 +245,41 @@ namespace EveOS
                     using(var g=Graphics.FromImage(frame)){
                         g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
                         g.DrawImage(ship,new Rectangle(620,602,640,406),0,0,640,406,GraphicsUnit.Pixel);
+                    }
+                    if(count==0)group=Equals(sample["panel"].AsMap()["shadow"].AsMap()["rows"],3);
+                    if(group){
+                        int slot=(int)sample["slot"];
+                        Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason,"input guard "+suffix);
+                        measured=vision.HugeSample.Contacts;
+                        var choice=pixels.Observe(measured,(int)sample["atMs"],(int)sample["panel"].AsMap()["ageMs"]);
+                        count++;
+                        if(vision.HugeLayout==null){
+                            Verify(slot==120 && !choice.Stable && choice.Choice==null,"layout gap");
+                            missing++;
+                            continue;
+                        }
+                        Verify(measured.Length==3 && choice.Contacts.Length==3,"group geometry "+suffix);
+                        var ids=choice.Candidates.Where(x=>x.Ref.HasValue).Select(x=>x.Ref).ToArray();
+                        Verify(ids.Length==ids.Distinct().Count(),"duplicate contact "+suffix);
+                        var marked=measured.SingleOrDefault(x=>x.Selected);
+                        if(marked!=null){
+                            selected++;
+                            if(marked.Distance.HasValue)ranges++;
+                        }
+                        if(choice.Stable){
+                            Verify(choice.ChoiceRef.HasValue,"missing track "+suffix);
+                            confirmed++;
+                        }
+                        if(choice.Reason=="ambiguous"){
+                            Verify(!choice.Stable && choice.Choice==null,"ambiguous choice "+suffix);
+                            ambiguous++;
+                        }
+                        if(slot==42)Verify(marked.Distance==17000 && choice.Choice.Contact.Distance==13000 &&
+                            choice.SelectedRef.HasValue && choice.SelectedRef!=choice.ChoiceRef,"highlight differs from recommendation");
+                        if(slot==165)Verify(marked.Distance==8174 && measured.Min(x=>x.Distance)==7752 &&
+                            choice.SelectedRef==null && choice.Choice==null,"close peers");
+                        if(slot==290)Verify(marked.Distance==12000,"late highlight");
+                        continue;
                     }
                     Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
                         vision.HugeLayout!=null && vision.HugeLayout.Row==229 &&
@@ -280,6 +317,12 @@ namespace EveOS
                 Verify(d.Stable==(bool)shadow["decision"].AsMap()["stable"],"timing "+suffix);
                 count++;
                 if(d.Stable)stable++;
+            }
+            if(group){
+                string totals=String.Join("/",count,missing,selected,ranges,confirmed,ambiguous);
+                Verify(totals=="120/1/108/100/58/14","group frames/gaps/selected/ranges/stable/ambiguous "+totals);
+                Console.WriteLine("PASS "+Host+" #54 group "+totals);
+                return;
             }
             Verify(count==120 && stable==108 && radials==118 && confirmed==110 && added==1 ||
                 count==67 && stable==59 && radials==67 && confirmed==62 && added==35,

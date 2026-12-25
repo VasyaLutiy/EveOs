@@ -52,6 +52,11 @@ namespace EveOS {
                 {"setpointKm",km},{"selectedKm",selectedKm},{"ageMs",age},
                 {"forecastM",plan==null?(int?)null:plan.ForecastM},
                 {"bandIfSameTarget",plan==null?null:plan.Key==mode?"maintain":plan.Key}};
+            if(readerVersion>=8){
+                report["choiceRef"]=decision.ChoiceRef;
+                report["selectedRef"]=decision.SelectedRef;
+                report["motionTargetRef"]=null;
+            }
             if(readerVersion>=2)report["expectedSetpointKm"]=ExpectedM(mode)/1000;
             if(readerVersion>=3)report["velocityColumnsDx"]=velocityDx;
             if(readerVersion>=5){

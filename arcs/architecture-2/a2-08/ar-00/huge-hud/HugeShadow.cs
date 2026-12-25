@@ -240,7 +240,7 @@ namespace EveOS {
 #endif
         static readonly Rectangle Panel=new Rectangle(1376,0,544,610);
         readonly TargetSelector selector;
-        HugeShadow(TargetSelectionPolicy policy=null,bool legacy=false){selector=new TargetSelector(policy,legacy);}
+        HugeShadow(TargetSelectionPolicy policy=null,bool legacy=false,bool tracks=true){selector=new TargetSelector(policy,legacy,tracks);}
         int readings,changes,proposals,missing,invalid,missingRadial,maxOverviewGap,lastPanel=-1;
         string previous;
         int lastProposal=-1000;
@@ -281,6 +281,7 @@ namespace EveOS {
             string key=block==null?d.BandSignal:null;
             string signature=Json.Encode(new {block,key,d.Reason,d.Stable,d.DistanceOnly,
                 row=c0==null?(int?)null:c0.Row,incoming=c0==null?null:d.Choice.State.ToString()});
+            if(d.Contacts!=null)signature+="/"+d.ChoiceRef+"/"+d.SelectedRef;
             bool changed=signature!=previous;
             if(changed)changes++;
             previous=signature;
@@ -295,11 +296,11 @@ namespace EveOS {
                 blocks[block]=n+1;
             }
             // The LLM needs the observations even when the selector abstains.
-            // These are rows on this panel, never persistent ship identities.
+            // References are only valid within this recording.
             var observed=(contacts??new OverviewContact[0]).Where(c=>c.Icon!=NpcIcon.Unknown)
                 .Select(c=>new {row=c.Row,incoming=c.Bracket.ToString(),selected=c.Selected,
                     distanceM=c.Distance,radialMps=c.Radial,velocityMps=c.Velocity}).ToArray();
-            lastPanelDecision=new {atMs=at,block,proposed=propose?key:null,decision=d.Summary(),contacts=observed};
+            lastPanelDecision=new {atMs=at,block,proposed=propose?key:null,decision=d.Summary(),contacts=d.Contacts??observed};
             return new {selectedKm,ageMs=age,changed,block,proposed=propose?key:null,
                 cooldown=key!=null && !propose,shadow=d.Report(contacts)};
         }
@@ -498,7 +499,7 @@ namespace EveOS {
                 return 1;
             }
 #endif
-            var replay=new HugeShadow(RecordedPolicy(summary),readerVersion<6);
+            var replay=new HugeShadow(RecordedPolicy(summary),readerVersion<6,readerVersion>=8);
             foreach(string line in File.ReadLines(Path.Combine(dir,"samples.jsonl"))){
                 var record=Json.Parse(line).AsMap();
                 bool hud=record.Get("hud")!=null;

@@ -430,11 +430,11 @@ namespace EveOS
             if(huge==null)huge=new HugePanelReader.Measurement();
             int age=checked((int)(run.Now-stamp));
             var decision=contactTracker.Observe(rows,(int)stamp,age);
-            var sample=new {trackingOnly=true,inputEnabled=false,hudTargetConfirmed=false,
+            var sample=new {trackingOnly=true,inputEnabled=false,hudTargetConfirmed=false,motionTargetRef=(int?)null,
                 overview=decision.Report(rows),selectedKm=huge.SelectedKm,velocityColumnsDx=huge.ColumnShift,
                 mode=huge.Mode,setpointKm=huge.RangeKm,motionIssue=huge.Issue,shieldPct=hud.Shield,
                 huge=hud.Huge==null?null:hud.Huge.Report(),ageMs=age};
-            run.Publish(Frame,stamp,sample,decision.Reason+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield);
+            run.Publish(Frame,stamp,sample,decision.Reason+"/"+decision.ChoiceRef+"/"+decision.SelectedRef+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield);
             return decision;
         }
         // A diagnostic delegation has no CombatExecutor. Reuse the same

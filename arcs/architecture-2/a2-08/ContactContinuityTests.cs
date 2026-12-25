@@ -61,7 +61,9 @@ namespace EveOS {
                 tracker.Observe(OverviewSensor.Read(frame),800);
                 Require(!tracker.Observe(OverviewSensor.Read(frame),1000).Stable,"missing Type");
                 tracker.Reset();
-                tracker.Observe(first,0);
+                var original=tracker.Observe(first,0);
+                Require(original.ChoiceRef.HasValue && original.Candidates[0].Ref!=original.Candidates[1].Ref,
+                    "separate tracks for equal Type");
                 using(var g=Graphics.FromImage(frame))g.DrawImage(source,840,6,source.Width,source.Height);
                 var fresh=OverviewSensor.Read(frame);
                 var closer=fresh[0];
@@ -69,12 +71,24 @@ namespace EveOS {
                 closer.Row=249;
                 farther.Row=230;
                 var moved=tracker.Observe(new[]{farther,closer},200);
-                Require(moved.Stable && moved.Choice.Contact==closer,"reordered contacts");
+                Require(moved.Stable && moved.ChoiceRef==original.ChoiceRef && moved.Choice.Contact==closer,"reordered contacts");
                 var duplicate=Npc(230,closer.Distance);
                 duplicate.Velocity=closer.Velocity;
                 duplicate.Radial=closer.Radial;
                 duplicate.TypeMark=closer.TypeMark;
-                Require(!tracker.Observe(new[]{duplicate,closer},400).Stable,"indistinguishable peers");
+                var collision=tracker.Observe(new[]{duplicate,closer},400);
+                Require(!collision.Stable && collision.Choice==null && collision.SelectedRef==null,"indistinguishable peers");
+                Require(tracker.Observe(new[]{closer},600).ChoiceRef==null,"missing peer");
+                var freshTrack=tracker.Observe(new[]{closer},800);
+                Require(!freshTrack.Stable && freshTrack.ChoiceRef.HasValue && freshTrack.ChoiceRef!=original.ChoiceRef,
+                    "never transfer an ambiguous track");
+                using(var g=Graphics.FromImage(frame)){
+                    g.Clear(Color.Black);
+                    g.DrawPolygon(Pens.White,new[]{new Point(1398,225),new Point(1394,229),new Point(1402,229)});
+                }
+                Require(OverviewSensor.PlayerTriangle(frame,229),"player outline");
+                using(var g=Graphics.FromImage(frame))g.FillRectangle(Brushes.White,1394,225,9,5);
+                Require(!OverviewSensor.PlayerTriangle(frame,229),"solid mark is not a player");
             }
         }
     }
