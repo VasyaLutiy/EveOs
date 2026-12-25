@@ -32,16 +32,17 @@ namespace EveOS {
                 Label(frame,1475,"");
                 Verify(!Observe(selector,frame,0).Stable,"first sighting");
                 var blank=Observe(selector,frame,200);
-                Verify(blank.Stable && blank.Choice.Contact.Distance==30000,"blank name");
+                Verify(blank.Stable && blank.ChoiceRef.HasValue && blank.ChoiceRef==blank.SelectedRef && blank.Choice.Contact.Distance==30000,"blank name");
                 Label(frame,1475,"Unlisted");
-                Verify(Observe(selector,frame,400).Stable,"name OCR change");
+                var named=Observe(selector,frame,400);
+                Verify(named.Stable && named.ChoiceRef==blank.ChoiceRef,"name OCR change");
                 using(var copy=new Bitmap(frame))
                 using(var g=Graphics.FromImage(frame)){
                     for(int i=0;i<2;i++)
                         g.DrawImage(copy,new Rectangle(1376,221+i*19,544,19),1376,240-i*19,544,19,GraphicsUnit.Pixel);
                 }
                 var moved=Observe(selector,frame,600);
-                Verify(moved.Stable && moved.Choice.Contact.Row==249 && moved.Choice.Contact.Distance==30000,
+                Verify(moved.Stable && moved.ChoiceRef==blank.ChoiceRef && moved.Choice.Contact.Row==249 && moved.Choice.Contact.Distance==30000,
                     "follow the nearer aggressor through reorder");
                 // Copy the nearer row, but leave only ONE selected so the double-selection
                 // guard cannot hide failures in matching two similar tracks.
@@ -52,10 +53,11 @@ namespace EveOS {
                 peers[0].Selected=false;
                 Verify(peers[1].Selected && peers[0].Distance==peers[1].Distance,"duplicate setup");
                 var both=selector.Observe(peers,800);
-                Verify(!both.Stable && both.Candidates.Length==2,"indistinguishable pair");
+                Verify(!both.Stable && both.Choice==null && !both.SelectedRef.HasValue && both.Candidates.Length==2,"indistinguishable pair");
                 Console.WriteLine("panel t=800 one selection, equal peers reason={0} stable={1}",both.Reason,both.Stable);
                 Verify(!selector.Observe(new OverviewContact[0],1000).Stable,"lost contact");
-                Verify(!selector.Observe(new[]{peers[1]},1200).Stable,"reacquire requires new evidence");
+                var again=selector.Observe(new[]{peers[1]},1200);
+                Verify(!again.Stable && again.ChoiceRef.HasValue && again.ChoiceRef!=blank.ChoiceRef,"reacquire requires new evidence");
                 // A substitution at the same range must not silently inherit continuity.
                 using(var g=Graphics.FromImage(frame))g.DrawImage(pair,840,6,pair.Width,pair.Height);
                 selector.Reset();

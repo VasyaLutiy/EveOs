@@ -311,14 +311,17 @@ namespace EveOS {
                 for(int y=a.Row;y+9<panel.Height;y+=19){
                     var icon=ShadowShape(frame,y);
                     bool selected=CombatVision.Highlight(frame,y);
-                    if(icon==NpcIcon.Unknown && !selected && !Red(b,0,y))continue;
-                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,
+                    bool player=readerVersion>=8 && icon==NpcIcon.Unknown && OverviewSensor.PlayerTriangle(frame,y);
+                    if(icon==NpcIcon.Unknown && !selected && !player && !Red(b,0,y))continue;
+                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,
                         Bracket=OverviewSensor.ReadBracket(frame,y)};
-                    if(icon!=NpcIcon.Unknown){
+                    if(icon!=NpcIcon.Unknown || player){
                         if(readerVersion>=6)c.TypeMark=OverviewSensor.ReadType(frame,y);
                         int? km=ReadInteger(Distance(b,0,y));
                         if(km>0 && km<=500)c.Distance=km*1000;
                         else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
+                        if(readerVersion>=8 && selected && !c.Distance.HasValue)
+                            c.Distance=HighlightDistance(b,y);
                         c.Velocity=ReadInteger(Velocity(b,velocityDx.Value,y,false));
                         c.Radial=ReadInteger(Velocity(b,velocityDx.Value,y,true));
                         if(readerVersion>=7){
@@ -335,7 +338,7 @@ namespace EveOS {
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=7;
+        internal const int MotionReaderVersion=8;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
@@ -446,6 +449,39 @@ namespace EveOS {
             }
             return Metres(cell,7);
         }
+        // Highlighted rows have a brighter background. In the native font
+        // x=73 also contains the leading edge of k. Sample the empty gutter
+        // before the unit and require agreement at several contrast levels.
+        static int? HighlightDistance(Raster b,int row){
+            var glyphs=Split(b,31,row-7,64,15);
+            if(glyphs.Count<2)return null;
+            var suffix=glyphs.Last();
+            bool metres=suffix.x==80 && suffix.w==8 && suffix.h==7 && suffix.y==row-3;
+            if(metres){
+                if(glyphs.Count!=6 || Math.Abs(glyphs[0].x-44)>1 || glyphs[1].x!=51 ||
+                    glyphs[1].w>2 || glyphs[1].h>4 || glyphs[1].y<row+1)return null;
+                var unit=new Raster(18,15);
+                for(int y=0;y<15;y++)for(int x=0;x<18;x++)
+                    unit.p[y*18+x]=((b.G(76+x,row-7+y)+b.G(77+x,row-7+y)+1)/2)<<8;
+                var mark=Split(unit,0,0,18,15);
+                if(mark.Count!=1 || mark[0].Similarity(labels.Value.metre)<.94)return null;
+            }else if(glyphs.Count!=3 || suffix.x!=74 || suffix.w!=14 ||
+                !Km(suffix,panelKm) || glyphs[1].x+glyphs[1].w>68)return null;
+            int? value=null;
+            int votes=0;
+            foreach(int threshold in new[]{45,50,55,60,65,70,75}){
+                var digits=Split(b,31,row-7,metres?46:42,15,0,threshold);
+                if(digits.Count!=(metres?5:2))continue;
+                int? n=ReadInteger(Number(digits,finalZero:metres?labels.Value.overviewZero:null));
+                if(!n.HasValue)continue;
+                if(value.HasValue && n!=value)return null;
+                value=n;votes++;
+            }
+            if(votes<3)return null;
+            if(metres)return value>=1000 && value<10000?value:null;
+            return value>=10 && value<100?value*1000:null;
+        }
+
         internal static void PrepareMotion(){
             // Load the caption references before starting the capture clock.
             using(var frame=new Bitmap(FileName("motion/N220","hud"))){

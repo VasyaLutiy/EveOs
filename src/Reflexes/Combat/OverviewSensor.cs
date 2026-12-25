@@ -16,7 +16,7 @@ namespace EveOS {
         internal NpcIcon Icon;
         internal IncomingAggression Bracket;
         internal int? Distance,Velocity,Radial;
-        internal bool Selected;
+        internal bool Selected,PlayerOutline;
         internal byte[] TypeMark;
     }
 
@@ -102,6 +102,27 @@ namespace EveOS {
                 bottom-top<=5 && widest>=6 && widest-first>=2?NpcIcon.SmallTriangle:NpcIcon.Unknown;
         }
 
+        // Conservative outline evidence for the small white player triangle.
+        // The icon remains Unknown to the NPC selector. Never classify by Name.
+        internal static bool PlayerTriangle(Bitmap b,int y){
+            for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++){
+                int x=IconX+dx,top=y-4+dy;
+                int background=b.GetPixel(x,top+3).G;
+                Func<int,int,bool> white=(i,j)=>{
+                    var p=b.GetPixel(x+i,top+j);
+                    return p.G>=background+42 && Math.Abs(p.R-p.G)<24 && Math.Abs(p.G-p.B)<24;
+                };
+                if(!white(0,0) || !white(-2,2) || !white(2,2) || !white(-3,3) ||
+                    !white(3,3) || white(0,2) || white(0,-2))continue;
+                for(int h=4;h<=5;h++){
+                    int ink=0;
+                    for(int i=-4;i<=4;i++)if(white(i,h))ink++;
+                    if(ink>=7)return true;
+                }
+            }
+            return false;
+        }
+
         // Four L-shaped corners are outside the silhouette. Count colour
         // evidence on BOTH arms; ignore the white overlay of our own lock.
         internal static IncomingAggression ReadBracket(Bitmap b,int row){
@@ -162,8 +183,9 @@ namespace EveOS {
                 var icon=Shape(b,y);
                 var c=new OverviewContact{Row=y,Icon=icon,Bracket=ReadBracket(b,y),
                     Selected=CombatVision.Highlight(b,y)};
-                if(icon!=NpcIcon.Unknown){
-                    c.TypeMark=ReadType(b,y);
+                c.PlayerOutline=icon==NpcIcon.Unknown && PlayerTriangle(b,y);
+                c.TypeMark=ReadType(b,y);
+                if(icon!=NpcIcon.Unknown || c.PlayerOutline){
                     c.Distance=CombatNumbers.OverviewDistance(b,y,compact);
                     c.Velocity=CombatNumbers.OverviewSpeed(b,y,compact,false);
                     c.Radial=CombatNumbers.OverviewSpeed(b,y,compact,true);
