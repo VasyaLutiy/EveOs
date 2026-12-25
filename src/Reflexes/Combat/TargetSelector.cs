@@ -85,13 +85,9 @@ namespace EveOS {
                 return new Decision{Reason=rows==null?"layout":"invalid_capture"};
             }
             int ms=captured-last;
-#if HUGE_SHADOW && CAPTURE_ONLY
-            // A 2 Hz panel sampled on 5 Hz frames alternates 400 and 600 ms.
-            // Only the capture-only lab tolerates this spacing. Age is still capped above.
+            // A 2 Hz panel on a 5 Hz stream alternates 400 and 600 ms.
+            // This bound controls correspondence only. FreshMs still limits age.
             if(ms>700)Reset();
-#else
-            if(ms>FreshMs)Reset();
-#endif
             last=captured;
             var eligible=rows.Where(c=>c.Icon!=NpcIcon.Unknown && c.Bracket!=IncomingAggression.Unknown &&
                 c.Distance>0 && c.Distance<=500000 && !(c.Radial < -10000 || c.Radial>10000) &&

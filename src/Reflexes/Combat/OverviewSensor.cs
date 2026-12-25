@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
 
 namespace EveOS {
     // The ship glyph and the incoming targeting bracket are independent.
@@ -123,6 +126,110 @@ namespace EveOS {
                 rows.Add(c);
             }
             return rows.ToArray();
+        }
+    }
+
+    // Geometry is evidence only. It never identifies the recipient of a command.
+    internal static class HugeOverview {
+        internal sealed class Raster {
+            internal int w,h;
+            internal int[] p;
+            internal Raster(int width,int height,int[] pixels){w=width;h=height;p=pixels;}
+            internal Raster(Bitmap b):this(b.Width,b.Height,Pixels(b)){}
+            internal static int[] Pixels(Bitmap b){
+                int w=b.Width,h=b.Height;
+                var p=new int[w*h];
+                var pixels=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
+                try{
+                    for(int j=0;j<h;j++)System.Runtime.InteropServices.Marshal.Copy(
+                        IntPtr.Add(pixels.Scan0,pixels.Stride*j),p,j*w,w);
+                }finally{b.UnlockBits(pixels);}
+                return p;
+            }
+            internal int G(int x,int y){return (p[y*w+x]>>8)&255;}
+
+        }
+        internal sealed class Header {
+            internal string Name;
+            internal int Row,Left;
+            internal double Score;
+            internal Raster Template;
+            readonly List<Point> strokes=new List<Point>();
+            internal Header(string root,string sample,int y,int x){
+                Name=sample;Row=y;Left=x;
+                using(var b=new Bitmap(Path.Combine(root,"samples",sample+"-panel.png")))Template=new Raster(b);
+                if(Template.w<x+520 || Template.h<y || y<25)throw new InvalidDataException("Huge header size");
+                for(int i=34;i<520;i+=8){
+                    int at=-25;
+                    for(int j=-24;j<=-14;j++)
+                        if(Template.G(x+i,y+j)>Template.G(x+i,y+at))at=j;
+                    if(Template.G(x+i,y+at)>65)strokes.Add(new Point(i,at));
+                }
+            }
+            // Match headings, never use the object row, speed or name as the calibration anchor.
+            internal double Match(Raster image,int x,int y){
+                int hits=0;
+                foreach(var p in strokes)if(image.G(x+p.X,y+p.Y)>52)hits++;
+                if(hits*2<strokes.Count)return 0;
+                return MatchArea(image,x,y,34,520);
+            }
+            internal double MatchArea(Raster image,int x,int y,int from,int to){
+                double sum=0,aa=0,bb=0;
+                for(int j=-25;j<=-14;j++)for(int i=from;i<to;i+=2){
+                    double a=Math.Max(0,Template.G(Left+i,Row+j)-20);
+                    double b=Math.Max(0,image.G(x+i,y+j)-20);
+                    sum+=a*b;aa+=a*a;bb+=b*b;
+                }
+                return sum/Math.Sqrt(Math.Max(aa*bb,1));
+            }
+            internal Header Find(Raster frame){
+                var best=(Header)MemberwiseClone();
+                for(int x=frame.w-551;x<=frame.w-534;x++)for(int y=34;y<=frame.h-9;y++){
+                    if(x+20<0 || x+523>=frame.w)continue;
+                    // A large, flat area is never a heading.
+                    if(frame.G(x+40,y-19)<35 && frame.G(x+101,y-19)<35 &&
+                       frame.G(x+193,y-19)<35 && frame.G(x+377,y-19)<35)continue;
+                    double s=Match(frame,x,y);
+                    if(s>best.Score){best.Score=s;best.Row=y;best.Left=x;}
+                }
+                return best;
+            }
+        }
+        internal static Header[] Load(string root){
+            return new[]{new Header(root,"U6",77,0),new Header(root,"U2",218,0),
+                new Header(root,"G",229,0),new Header(root,"P00",229,0)};
+        }
+        internal static Header Locate(Header[] refs,Raster p){
+            var hit=refs.Select(h=>h.Find(p)).OrderByDescending(h=>h.Score).First();
+            return hit.Score>=.85?hit:null;
+        }
+        // A narrower Name column moves the trailing headings, not the panel.
+        // Keep the icon, distance and Selected Item anchored at their original X.
+        // Never shift a numeric cell on the strength of the whole heading alone.
+        internal static bool AlignedColumns(Header[] refs,Raster b,Header hit){
+            int dx=hit.Left,y=hit.Row;
+            if(Math.Abs(dx)>4)return false;
+            var h=refs.Single(r=>r.Name==hit.Name);
+            // Exclude the sort arrow to the right of Distance.
+            return h.MatchArea(b,0,y,34,80)>=.90 && h.MatchArea(b,0,y,98,146)>=.90 &&
+                h.MatchArea(b,dx,y,184,298)>=.90 && h.MatchArea(b,dx,y,320,368)>=.90 &&
+                h.MatchArea(b,dx,y,372,422)>=.90 && h.MatchArea(b,dx,y,426,520)>=.90;
+        }
+        static readonly Lazy<Header[]> calibration=new Lazy<Header[]>(()=> {
+            try{return Load("arcs/architecture-2/a2-08/ar-00/huge-hud");}
+            catch(InvalidDataException){return null;}
+            catch(IOException){return null;}
+            catch(ArgumentException){return null;}
+            catch(UnauthorizedAccessException){return null;}
+        });
+        internal static Header Read(Bitmap frame){
+            var refs=calibration.Value;
+            if(refs==null)return null;
+            using(var panel=frame.Clone(new Rectangle(1376,0,544,610),PixelFormat.Format32bppRgb)){
+                var raster=new Raster(panel);
+                var hit=Locate(refs,raster);
+                return hit!=null && hit.Row>=178 && AlignedColumns(refs,raster,hit)?hit:null;
+            }
         }
     }
 }

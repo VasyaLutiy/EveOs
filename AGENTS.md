@@ -18,6 +18,8 @@
 
 ## Где остановились · 25 декабря 2026
 
+**[Combat Reflex на Huge #58](https://github.com/VasyaLutiy/EveOs/issues/58) · [разметка #59](https://github.com/VasyaLutiy/EveOs/issues/59)**. На повторе #54 DirectPilot и Flight нашли строку 229 и смещение колонок на 120/120 парах. Отдельный повтор чисел дал 108 устойчивых решений в каждом профиле. Ввод на Huge закрыт. Дальше подключить общий OCR контактов и показания HUD, затем отделить запуск наблюдения от допуска манёвра.
+
 **[Ручной полёт Малой без MWD](docs/MANUAL-FLIGHT.md)** принят в новом чате DirectPilot на Astero-317 в рамках [#35](https://github.com/VasyaLutiy/EveOs/issues/35). [#49](https://github.com/VasyaLutiy/EveOs/pull/49) и [#50](https://github.com/VasyaLutiy/EveOs/pull/50) вошли в `dev` на `7ffc3bf`. На Huge в `standard` пилот пропустила старт на ходу, выполнила 11 коррекций четырьмя стрелками и один Ctrl+Space. Частичный облёт за 240,36 с, конечная скорость 0,0 м/с. [#48](https://github.com/VasyaLutiy/EveOs/issues/48) — отдельно проверить реальную LLM на стенде после Resume, при запрете старта, неполной видимости, перехвате и возврате курса от рефлекса.
 
 **[Epic #30 · Keyboard Control & Module Execution](https://github.com/VasyaLutiy/EveOs/issues/30)**. В [#36](https://github.com/VasyaLutiy/EveOs/issues/36) сверены 30 кадров и 26 событий ввода. В `get_window.manualFlight` проверь `stopKey` и `steeringKeys`. Для стрелок опусти `uiReady`, для Ctrl+Space укажи `uiReady=true` без `holdMs` и `burst`. [Проверки #32](src/Input/PressKeyContract.cs) — `--key-contract`. При `visualStatus=not_checked` сверяй HUD, сетку и дистанции по кадрам. Приёмка модулей и проверка после Resume остаются открытыми.

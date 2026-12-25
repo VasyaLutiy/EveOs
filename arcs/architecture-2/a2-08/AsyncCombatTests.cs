@@ -221,7 +221,81 @@ namespace EveOS
             active.Delivered();
             Verify(!sent && active.Done && Meta(active.Read(0)).Str("reason")=="expired","source age and deadline");
         }
+        // #54 contains a single unselected contact. Only geometry is read
+        // from pixels here. Replay recorded numbers separately for timing.
+        static void Replay54(string dir){
+            var vision=new CombatVision("Blood Herald","demo",line=>{},true);
+            var tracker=new TargetSelector();
+            int count=0,stable=0;
+            foreach(var line in File.ReadLines(Path.Combine(dir,"samples.jsonl"))){
+                var sample=Json.Parse(line).AsMap();
+                if(sample.Get("panel")==null)continue;
+                string suffix=((int)sample["slot"]).ToString("D4")+".png";
+                var motion=sample["motion"].AsMap();
+                using(var frame=new Bitmap(1920,1008))
+                using(var panel=new Bitmap(Path.Combine(dir,"panel-"+suffix)))
+                using(var ship=new Bitmap(Path.Combine(dir,"ship-"+suffix))){
+                    using(var g=Graphics.FromImage(frame)){
+                        g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
+                        g.DrawImage(ship,new Rectangle(620,602,640,406),0,0,640,406,GraphicsUnit.Pixel);
+                    }
+                    Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
+                        vision.HugeLayout!=null && vision.HugeLayout.Row==229 &&
+                        Equals(vision.HugeLayout.Left,motion["velocityColumnsDx"]),"geometry "+suffix);
+                }
+                var saved=sample["panel"].AsMap();
+                var shadow=saved["shadow"].AsMap();
+                var rows=((object[])shadow["candidates"]).Concat((object[])shadow["skipped"])
+                    .Select(item=>item.AsMap()).Select(row=>new OverviewContact{Row=(int)row["row"],Selected=(bool)row["selected"],
+                    Icon=(NpcIcon)Enum.Parse(typeof(NpcIcon),row.Str("icon")),
+                    Bracket=(IncomingAggression)Enum.Parse(typeof(IncomingAggression),row.Str("observed")),
+                    Distance=(int?)row.Get("distanceM"),Velocity=(int?)row.Get("velocityMps"),Radial=(int?)row.Get("radialMps")}).ToArray();
+                var d=tracker.Observe(rows,(int)sample["atMs"],(int)saved["ageMs"]);
+                Verify(d.Stable==(bool)shadow["decision"].AsMap()["stable"],"timing "+suffix);
+                count++;
+                if(d.Stable)stable++;
+            }
+            Verify(count==120 && stable==108,"incomplete #54 replay");
+            Console.WriteLine("PASS "+Host+" #54 geometry="+count+" stable (numeric replay)="+stable);
+        }
+        static void HugeGeometry(){
+            const string root="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/";
+            var vision=new CombatVision("Blood Herald","demo",line=>{},true);
+            using(var frame=new Bitmap(1920,1008))
+            using(var panel=new Bitmap(root+"G-panel.png"))
+            using(var ship=new Bitmap(root+"G-hud.png"))
+            using(var g=Graphics.FromImage(frame)){
+                g.DrawImage(ship,620,602,640,406);
+                g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+                Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
+                    vision.HugeLayout!=null && vision.HugeLayout.Row==229 && vision.HugeLayout.Left==0,
+                    "Huge headings before input guard");
+                g.FillRectangle(Brushes.Black,1376,204,544,12);
+                Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
+                    vision.HugeLayout==null,"no stale layout");
+            }
+            using(var native=new Bitmap(2400,1261)){
+                using(var g=Graphics.FromImage(native))g.Clear(Color.White);
+                using(var fast=CombatRegions.ScaleCombat(native))
+                    Verify(fast.GetPixel(1550,204).G==255,"fast capture lost headings");
+            }
+            Console.WriteLine("PASS "+Host+" Huge row 229, missing headings, no command");
+        }
+        static void ContactTiming(){
+            var tracker=new TargetSelector();
+            var rows=new[]{new OverviewContact{Row=229,Distance=30000,Velocity=0,Radial=0,
+                Icon=NpcIcon.SmallTriangle,Bracket=IncomingAggression.Aggressing}};
+            tracker.Observe(rows,0);
+            Verify(tracker.Observe(rows,600).Stable,"600 ms correspondence");
+            Verify(tracker.Observe(rows,1300,500).Stable,"700 ms correspondence");
+            Verify(!tracker.Observe(rows,2001).Stable,"701 ms break");
+            Verify(tracker.Observe(rows,2401,501).Reason=="invalid_capture","stale age");
+            Verify(!tracker.Observe(rows,2801).Stable,"reset after stale age");
+            Console.WriteLine("PASS "+Host+" contact interval and age");
+        }
         static void Trials(bool longPause){
+            ContactTiming();
+            HugeGeometry();
             Protocol();
 #if DIRECT_PILOT
             using(var t=new AsyncCombatTests())t.server.TestTransport(t.frame);
@@ -314,7 +388,11 @@ namespace EveOS
         static int Main(string[] args){
             var temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"AsyncCombat-"+Guid.NewGuid().ToString("N")));
             foreach(var key in new[]{"TEMP","TMP","LOCALAPPDATA"})Environment.SetEnvironmentVariable(key,temp.FullName);
-            try{Trials(args.Contains("--long"));return 0;}
+            try{
+                if(args.Length==2 && args[0]=="--replay54")Replay54(args[1]);
+                else Trials(args.Contains("--long"));
+                return 0;
+            }
             catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
     }

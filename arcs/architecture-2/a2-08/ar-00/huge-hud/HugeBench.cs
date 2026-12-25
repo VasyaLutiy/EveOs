@@ -10,6 +10,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Tesseract;
+using Header=EveOS.HugeOverview.Header;
 
 namespace EveOS {
     static partial class HugeBench {
@@ -31,79 +32,15 @@ namespace EveOS {
             internal int w,h;
             internal int[] p;
             internal Raster(Bitmap b){
-                w=b.Width;h=b.Height;p=new int[w*h];
-                var pixels=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
-                try{
-                    for(int j=0;j<h;j++)System.Runtime.InteropServices.Marshal.Copy(
-                        IntPtr.Add(pixels.Scan0,pixels.Stride*j),p,j*w,w);
-                }finally{b.UnlockBits(pixels);}
+                w=b.Width;h=b.Height;p=HugeOverview.Raster.Pixels(b);
             }
             internal int G(int x,int y){return (p[y*w+x]>>8)&255;}
             internal int R(int x,int y){return (p[y*w+x]>>16)&255;}
-
-        }
-        sealed class Header {
-            internal string Name;
-            internal int Row,Left;
-            internal double Score;
-            internal Raster Template;
-            readonly List<Point> strokes=new List<Point>();
-            internal Header(string sample,int y,int x){
-                Name=sample;Row=y;Left=x;
-                using(var b=new Bitmap(FileName(sample,"panel")))Template=new Raster(b);
-                for(int i=34;i<520;i+=8){
-                    int at=-25;
-                    for(int j=-24;j<=-14;j++)
-                        if(Template.G(x+i,y+j)>Template.G(x+i,y+at))at=j;
-                    if(Template.G(x+i,y+at)>65)strokes.Add(new Point(i,at));
-                }
-            }
-            // Match headings, never use the object row, speed or name as the calibration anchor.
-            internal double Match(Raster image,int x,int y){
-                int hits=0;
-                foreach(var p in strokes)if(image.G(x+p.X,y+p.Y)>52)hits++;
-                if(hits*2<strokes.Count)return 0;
-                return MatchArea(image,x,y,34,520);
-            }
-            internal double MatchArea(Raster image,int x,int y,int from,int to){
-                double sum=0,aa=0,bb=0;
-                for(int j=-25;j<=-14;j++)for(int i=from;i<to;i+=2){
-                    double a=Math.Max(0,Template.G(Left+i,Row+j)-20);
-                    double b=Math.Max(0,image.G(x+i,y+j)-20);
-                    sum+=a*b;aa+=a*a;bb+=b*b;
-                }
-                return sum/Math.Sqrt(Math.Max(aa*bb,1));
-            }
-            internal Header Find(Raster frame){
-                var best=(Header)MemberwiseClone();
-                for(int x=frame.w-551;x<=frame.w-534;x++)for(int y=34;y<=frame.h-9;y++){
-                    if(x+20<0 || x+523>=frame.w)continue;
-                    // A large, flat area is never a heading.
-                    if(frame.G(x+40,y-19)<35 && frame.G(x+101,y-19)<35 &&
-                       frame.G(x+193,y-19)<35 && frame.G(x+377,y-19)<35)continue;
-                    double s=Match(frame,x,y);
-                    if(s>best.Score){best.Score=s;best.Row=y;best.Left=x;}
-                }
-                return best;
-            }
+            internal HugeOverview.Raster View(){return new HugeOverview.Raster(w,h,p);}
         }
         static Header[] refs;
-        static Header Locate(Raster p){
-            var hit=refs.Select(h=>h.Find(p)).OrderByDescending(h=>h.Score).First();
-            return hit.Score>=.85?hit:null;
-        }
-        // A narrower Name column moves the trailing headings, not the panel.
-        // Keep the icon, distance and Selected Item anchored at their original X.
-        // Never shift a numeric cell on the strength of the whole heading alone.
-        static bool AlignedColumns(Raster b,Header hit){
-            int dx=hit.Left,y=hit.Row;
-            if(Math.Abs(dx)>4)return false;
-            var h=refs.Single(r=>r.Name==hit.Name);
-            // Exclude the sort arrow to the right of Distance.
-            return h.MatchArea(b,0,y,34,80)>=.90 && h.MatchArea(b,0,y,98,146)>=.90 &&
-                h.MatchArea(b,dx,y,184,298)>=.90 && h.MatchArea(b,dx,y,320,368)>=.90 &&
-                h.MatchArea(b,dx,y,372,422)>=.90 && h.MatchArea(b,dx,y,426,520)>=.90;
-        }
+        static Header Locate(Raster p){return HugeOverview.Locate(refs,p.View());}
+        static bool AlignedColumns(Raster b,Header hit){return HugeOverview.AlignedColumns(refs,b.View(),hit);}
         static Point Ring(Raster b){return HudLocator.Find(b.p,b.w,b.h);}
         static TesseractEngine engine;
         static string OCR(Raster b,int x,int y,int w,int h,string chars,int floor=0,int zoom=4){
@@ -212,7 +149,7 @@ namespace EveOS {
         }
         static void Prepare(){
             Train();
-            refs=new[]{new Header("U6",77,0),new Header("U2",218,0),new Header("G",229,0),new Header("P00",229,0)};
+            refs=HugeOverview.Load(Root);
             panelKm=new[]{Unit("G","panel",73,222,0,52),Unit("U6","panel",73,70,0,52),
                           Unit("U2","panel",245,39,13,52)};
             hudKm=Unit("U2","hud",287,72,85,42);

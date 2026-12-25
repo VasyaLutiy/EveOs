@@ -35,14 +35,13 @@ namespace EveOS {
                 g.DrawImageUnscaled(part,area.Location);
         }
         // Keep the original GDI+ transform origin. Horizontal clipping changes
-        // glyphs. Only skip rows between Selected Item/lock and the three NPCs.
+        // glyphs. Preserve the Overview headings above the first NPC.
         static void CopyCombatPanel(Graphics g,Bitmap native){
             var area=Panels;
             using(var part=new Bitmap(area.Width,area.Height,PixelFormat.Format32bppRgb)){
                 using(var local=Graphics.FromImage(part))
                 using(var edges=new ImageAttributes()){
                     edges.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
-                    local.ExcludeClip(new Rectangle(0,138,1920,76));
                     local.ExcludeClip(new Rectangle(0,280,1920,20));
                     local.CompositingMode=System.Drawing.Drawing2D.CompositingMode.SourceCopy;
                     local.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.Bilinear;
