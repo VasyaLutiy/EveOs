@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
 
 namespace EveOS {
     // The ship glyph and the incoming targeting bracket are independent.
@@ -14,10 +17,54 @@ namespace EveOS {
         internal IncomingAggression Bracket;
         internal int? Distance,Velocity,Radial;
         internal bool Selected;
+        internal byte[] TypeMark;
     }
 
     internal static class OverviewSensor {
         const int IconX=1398;
+        // The intersection of the calibrated Type columns excludes Name and Size.
+        // Compare glyph silhouettes, never OCR text or a whitelist. A matching
+        // visible prefix is only supporting evidence, not a unique ship ID.
+        internal static byte[] ReadType(Bitmap b,int row){
+            const int width=58,height=13;
+            var ink=new byte[width*height];
+            int peak=0;
+            for(int i=0;i<height;i++){
+                int bg=255;
+                int start=i*width;
+                for(int j=0;j<width;j++){
+                    byte g=b.GetPixel(1565+j,row-6+i).G;
+                    ink[start+j]=g;
+                    bg=Math.Min(bg,(int)g);
+                }
+                // Remove row highlight and the local panel background.
+                for(int j=start;j<start+width;j++){
+                    ink[j]-=(byte)bg;
+                    peak=Math.Max(peak,(int)ink[j]);
+                }
+            }
+            if(peak<60)return new byte[0];
+            int count=0;
+            for(int i=0;i<ink.Length;i++){
+                ink[i]=(byte)(ink[i]*2>=peak?1:0);
+                count+=ink[i];
+            }
+            return count>=20?ink:new byte[0];
+        }
+        internal static bool SameType(byte[] a,byte[] b){
+            // Null pairs are pre-extracted numeric observations without pixels.
+            // A measured but unreadable Type is an empty mark and cannot match.
+            if(a==null || b==null)return a==b;
+            if(a.Length==0 || a.Length!=b.Length)return false;
+            int total=0,changed=0;
+            for(int i=0;i<a.Length;i++){
+                total+=a[i]+b[i];
+                changed+=a[i]^b[i];
+            }
+            // The same glyphs on the two differently highlighted fixture rows
+            // score 0.846 Dice after antialiasing. Leave a small margin.
+            return changed*100<=total*18;
+        }
         static bool Red(Color c){
             return c.R>=45 && c.R-c.G>=34 && c.R-c.B>=34;
         }
@@ -116,6 +163,7 @@ namespace EveOS {
                 var c=new OverviewContact{Row=y,Icon=icon,Bracket=ReadBracket(b,y),
                     Selected=CombatVision.Highlight(b,y)};
                 if(icon!=NpcIcon.Unknown){
+                    c.TypeMark=ReadType(b,y);
                     c.Distance=CombatNumbers.OverviewDistance(b,y,compact);
                     c.Velocity=CombatNumbers.OverviewSpeed(b,y,compact,false);
                     c.Radial=CombatNumbers.OverviewSpeed(b,y,compact,true);
@@ -123,6 +171,94 @@ namespace EveOS {
                 rows.Add(c);
             }
             return rows.ToArray();
+        }
+    }
+
+    // Geometry is evidence only. It never identifies the recipient of a command.
+    internal static class HugeOverview {
+        internal sealed class Raster {
+            internal int w,h;
+            internal int[] p;
+            internal Raster(int width,int height,int[] pixels){w=width;h=height;p=pixels;}
+            internal Raster(Bitmap b):this(b.Width,b.Height,Pixels(b)){}
+            internal static int[] Pixels(Bitmap b){
+                int w=b.Width,h=b.Height;
+                var p=new int[w*h];
+                var pixels=b.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
+                try{
+                    for(int j=0;j<h;j++)System.Runtime.InteropServices.Marshal.Copy(
+                        IntPtr.Add(pixels.Scan0,pixels.Stride*j),p,j*w,w);
+                }finally{b.UnlockBits(pixels);}
+                return p;
+            }
+            internal int G(int x,int y){return (p[y*w+x]>>8)&255;}
+
+        }
+        internal sealed class Header {
+            internal string Name;
+            internal int Row,Left;
+            internal double Score;
+            internal Raster Template;
+            readonly List<Point> strokes=new List<Point>();
+            internal Header(string root,string sample,int y,int x){
+                Name=sample;Row=y;Left=x;
+                using(var b=new Bitmap(Path.Combine(root,"samples",sample+"-panel.png")))Template=new Raster(b);
+                if(Template.w<x+520 || Template.h<y || y<25)throw new InvalidDataException("Huge header size");
+                for(int i=34;i<520;i+=8){
+                    int at=-25;
+                    for(int j=-24;j<=-14;j++)
+                        if(Template.G(x+i,y+j)>Template.G(x+i,y+at))at=j;
+                    if(Template.G(x+i,y+at)>65)strokes.Add(new Point(i,at));
+                }
+            }
+            // Match headings, never use the object row, speed or name as the calibration anchor.
+            internal double Match(Raster image,int x,int y){
+                int hits=0;
+                foreach(var p in strokes)if(image.G(x+p.X,y+p.Y)>52)hits++;
+                if(hits*2<strokes.Count)return 0;
+                return MatchArea(image,x,y,34,520);
+            }
+            internal double MatchArea(Raster image,int x,int y,int from,int to){
+                double sum=0,aa=0,bb=0;
+                for(int j=-25;j<=-14;j++)for(int i=from;i<to;i+=2){
+                    double a=Math.Max(0,Template.G(Left+i,Row+j)-20);
+                    double b=Math.Max(0,image.G(x+i,y+j)-20);
+                    sum+=a*b;aa+=a*a;bb+=b*b;
+                }
+                return sum/Math.Sqrt(Math.Max(aa*bb,1));
+            }
+            internal Header Find(Raster frame){
+                var best=(Header)MemberwiseClone();
+                for(int x=frame.w-551;x<=frame.w-534;x++)for(int y=34;y<=frame.h-9;y++){
+                    if(x+20<0 || x+523>=frame.w)continue;
+                    // A large, flat area is never a heading.
+                    if(frame.G(x+40,y-19)<35 && frame.G(x+101,y-19)<35 &&
+                       frame.G(x+193,y-19)<35 && frame.G(x+377,y-19)<35)continue;
+                    double s=Match(frame,x,y);
+                    if(s>best.Score){best.Score=s;best.Row=y;best.Left=x;}
+                }
+                return best;
+            }
+        }
+        internal static Header[] Load(string root){
+            return new[]{new Header(root,"U6",77,0),new Header(root,"U2",218,0),
+                new Header(root,"G",229,0),new Header(root,"P00",229,0)};
+        }
+        internal static Header Locate(Header[] refs,Raster p){
+            var hit=refs.Select(h=>h.Find(p)).OrderByDescending(h=>h.Score).First();
+            return hit.Score>=.85?hit:null;
+        }
+        // A narrower Name column moves the trailing headings, not the panel.
+        // Keep the icon, distance and Selected Item anchored at their original X.
+        // Never shift a numeric cell on the strength of the whole heading alone.
+        internal static bool AlignedColumns(Header[] refs,Raster b,Header hit){
+            int dx=hit.Left,y=hit.Row;
+            if(Math.Abs(dx)>4)return false;
+            var h=refs.Single(r=>r.Name==hit.Name);
+            // Exclude the sort arrow to the right of Distance.
+            return h.MatchArea(b,0,y,34,80)>=.90 && h.MatchArea(b,0,y,98,146)>=.90 &&
+                h.MatchArea(b,dx,y,184,298)>=.90 && h.MatchArea(b,dx,y,320,368)>=.90 &&
+                h.MatchArea(b,dx,y,372,422)>=.90 && h.MatchArea(b,dx,y,426,520)>=.90;
         }
     }
 }

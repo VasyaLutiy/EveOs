@@ -85,7 +85,11 @@ namespace EveOS
                     }
                 });
             }
-            if(directJobs.Busy)return Denied("combat_busy");
+            if(directJobs.Busy){
+                if(stopped || session.Halted || session.LostControl || token.IsCancellationRequested ||
+                   !RolePolicy.Current.Pilot(name) || !RolePolicy.Keys().AllowsPilotTool(name))return Denied("combat_busy");
+                return directJobs.Current.Alongside(name,args);
+            }
             lock(deviceGate)return DirectCall(name,args,token,trace,received);
         }
         const string ControlRecovery=Session.ControlRecovery;

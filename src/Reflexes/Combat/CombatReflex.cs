@@ -120,6 +120,14 @@ namespace EveOS
             return true;
         }
         internal string ForecastGap {get;private set;}
+        // Discard the old correspondence without extending Until or forgetting
+        // an issued command. Never re-arm while feedback is outstanding.
+        internal bool Reacquire(long at){
+            if(!Running || pending!=null || at<clock || at>=order.Until)return false;
+            RequireFreshSamples();
+            lastCapture=-1;firstDiscardAt=at;armedAt=at;inputReturned=-1;
+            return true;
+        }
         internal void RequireFreshSamples(){
             samples=0;
             forecast=null;

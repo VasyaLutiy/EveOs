@@ -30,173 +30,7 @@ namespace EveOS {
 
     // This calibration does not issue a grant, create a CombatExecutor, or
     // substitute arc and capacitor samples for the trusted classic HUD fields.
-    static partial class HugeBench {
-        internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=5;
-        static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
-            CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
-
-        // Zero-mean correlation on the motion heading and numeric suffix only.
-        sealed class Field {
-            readonly double[] reference;
-            readonly int width,height;
-            internal Field(Raster source,int x,int y,int w,int h){
-                width=w;height=h;
-                reference=new double[w*h];
-                for(int i=0;i<reference.Length;i++)reference[i]=source.G(x+i%w,y+i/w);
-                double mean=reference.Average();
-                double norm=Math.Sqrt(reference.Sum(v=>(v-mean)*(v-mean)));
-                if(norm<100)throw new InvalidDataException("blank_motion_template");
-                for(int i=0;i<reference.Length;i++)reference[i]=(reference[i]-mean)/norm;
-            }
-            internal double Score(Raster image,int x,int y){
-                if(x<0 || y<0 || x+width>image.w || y+height>image.h)return 0;
-                double dot=0,sum=0,squares=0;
-                for(int j=0,i=0;j<height;j++){
-                    int at=(j+y)*image.w+x;
-                    for(int k=0;k<width;k++,i++){
-                        int v=(image.p[at+k]>>8)&255;
-                        dot+=reference[i]*v;sum+=v;squares+=v*v;
-                    }
-                }
-                double norm=squares-sum*sum/reference.Length;
-                return norm<10000?0:dot/Math.Sqrt(norm);
-            }
-            internal bool Near(Raster b,int x,int y,int dx,int dy,double threshold){
-                for(int j=y-dy;j<=y+dy;j++)for(int i=x-dx;i<=x+dx;i++)
-                    if(Score(b,i,j)>=threshold)return true;
-                return false;
-            }
-        }
-        sealed class Labels {
-            internal readonly Field keep,orbit,nativeKeep,nativeOrbit,dash,three,zero,two,five,unit,kBody,mBody,approach;
-            internal readonly Glyph metre,overviewZero;
-            internal Labels(){
-                using(var q=new Bitmap(FileName("motion/Approach","hud")))
-                    approach=new Field(new Raster(q),159,58,134,28);
-                metre=Unit("motion/Approach","panel",77,222,0,60);
-                // Independent 30 km reference from 11D-2B. Keep the radial bank
-                // unchanged for speed cells and all historical readers.
-                using(var panel=new Bitmap(FileName("motion/Keep30Shift","panel"))){
-                    var km=Split(new Raster(panel),31,222,42,15);
-                    Require(Number(km)=="30","Overview zero reference");
-                    overviewZero=km.Last();
-                }
-                using(var e=new Bitmap(FileName("U2","hud")))
-                using(var w=new Bitmap(FileName("U3","hud"))){
-                    var ship=new Raster(e);
-                    keep=new Field(ship,133,44,188,24);
-                    orbit=new Field(new Raster(w),188,65,80,24);
-                }
-                using(var e=new Bitmap(FileName("motion/N120","hud")))
-                using(var w=new Bitmap(FileName("motion/N220","hud"))){
-                    var native=new Raster(e);
-                    dash=new Field(native,259,68,10,15);
-                    three=new Field(native,274,68,9,15);
-                    zero=new Field(native,283,68,9,15);
-                    unit=new Field(native,299,68,20,15);
-                    // Range-ring labels can cross the ascender above the baseline text.
-                    kBody=new Field(native,299,72,8,10);
-                    mBody=new Field(native,307,72,11,10);
-                    nativeKeep=new Field(native,126,38,198,28);
-                    nativeOrbit=new Field(new Raster(w),182,58,86,26);
-                }
-                using(var e=new Bitmap(FileName("motion/Keep25","hud"))){
-                    var native=new Raster(e);
-                    two=new Field(native,265,68,9,15);
-                    five=new Field(native,274,68,9,15);
-                }
-            }
-        }
-        static readonly Lazy<Labels> labels=new Lazy<Labels>(()=>new Labels());
-        // Calibrated Overview format d,ddd m. A fragment of km or a missing
-        // thousands digit must never turn a distant object into a close threat.
-        static int? Metres(Raster b,int row){
-            var run=Split(b,31,row-7,64,15);
-            if(run.Count!=6 || Math.Abs(run[0].x-44)>1 || Math.Abs(run[1].x-51)>1 ||
-                run[1].w>3 || run[1].h>4 || run[1].y<row+1)return null;
-            var unit=run[5];
-            if(Math.Abs(unit.x-80)>1 || unit.w<8 || unit.w>10 || unit.h<6 || unit.h>8 ||
-                unit.Similarity(labels.Value.metre)<.94)return null;
-            int? m=ReadInteger(Cell(b,31,row,46,false,73,labels.Value.overviewZero));
-            return m>=1000 && m<10000?m:null;
-        }
-        internal static void PrepareMotion(){
-            // Load the caption references before starting the capture clock.
-            using(var frame=new Bitmap(FileName("motion/N220","hud"))){
-                string mode;int? km;
-                Require(MotionCaption(frame,out mode,out km)==null && mode=="W" && km==30,"motion_self_test");
-            }
-        }
-
-        // Scan the caption baseline for the separator, both digits and km.
-        // Only report measured suffixes. Version 1 archives knew 30 km alone.
-        static int? NativeRange(Raster b,int line,int readerVersion){
-            var l=labels.Value;
-            int? result=null;
-            for(int y=line-9;y<=line-5;y++){
-                for(int x=180;x<=470;x++){
-                    double dash=l.dash.Score(b,x-15,y);
-                    if(dash<.80)continue;
-                    double digitThreshold=.90;
-                    if(l.unit.Score(b,x+25,y)<.90){
-                        // Require both letters independently and stronger digit and
-                        // separator evidence. Never infer a unit from previous frames.
-                        if(readerVersion<4 || dash<.90 ||
-                            l.kBody.Score(b,x+25,y+4)<.95 || l.mBody.Score(b,x+33,y+4)<.95)continue;
-                        digitThreshold=.96;
-                    }
-                    bool thirty=l.three.Score(b,x,y)>=digitThreshold && l.zero.Score(b,x+9,y)>=digitThreshold;
-                    if(readerVersion==1){if(thirty)return 30;continue;}
-                    bool twentyFive=l.two.Score(b,x,y)>=digitThreshold && l.five.Score(b,x+9,y)>=digitThreshold;
-                    if(!thirty && !twentyFive)continue;
-                    if(thirty && twentyFive || result.HasValue)return null;
-                    result=thirty?30:25;
-                }
-            }
-            return result;
-        }
-        static int? ExpectedM(string mode){
-            return mode=="E"?Band.Keep:mode=="W"?Band.Orbit:(int?)null;
-        }
-        // An unknown caption never means idle and an unreadable range is not 30.
-        internal static string MotionCaption(Bitmap ship,out string mode,out int? km,int readerVersion=MotionReaderVersion){
-            mode=null;km=null;
-            if(ship.Size!=ShipArea.Size)return "ship_layout";
-            var b=new Raster(ship);
-            var c=Ring(b);
-            if(c.IsEmpty || Math.Abs(c.X-225)>3 || Math.Abs(c.Y-286)>3)return "hud_position";
-            var l=labels.Value;
-            int line=0;
-            bool native=false;
-            foreach(int shift in new[]{-230,-212}){
-                bool keep=l.keep.Near(b,c.X-93,c.Y+shift-11,3,3,.90);
-                bool orbit=l.orbit.Near(b,c.X-39,c.Y+shift-11,3,3,.90);
-                if(!keep && !orbit)continue;
-                if(mode!=null || keep && orbit){mode=null;return "ambiguous_mode";}
-                mode=keep?"E":"W";line=shift+24;
-            }
-            // Native 1920x1008 samples have different glyph widths and baselines
-            // from U2/U3. Match only their heading here, never inherit their target.
-            if(mode==null){
-                foreach(int top in new[]{38,58}){
-                    bool keep=l.nativeKeep.Near(b,126,top,1,2,.93);
-                    bool orbit=l.nativeOrbit.Near(b,182,top,1,2,.93);
-                    if(!keep && !orbit)continue;
-                    if(mode!=null || keep && orbit){mode=null;return "ambiguous_mode";}
-                    mode=keep?"E":"W";line=top+37-c.Y;native=true;
-                }
-            }
-            if(readerVersion>=5 && l.approach.Near(b,159,58,1,2,.93)){
-                if(mode!=null){mode=null;return "ambiguous_mode";}
-                mode="Q";
-                return null; // Approach has no range suffix.
-            }
-            if(mode==null)return "mode_unknown";
-            km=native?NativeRange(b,c.Y+line,readerVersion):ReadInteger(Setpoint(b,c,line));
-            if(!km.HasValue)return "await_range";
-            return km.Value*1000==ExpectedM(mode)?null:"hud_wrong_range";
-        }
+    static partial class HugePanelReader {
         internal static Map MotionSample(Bitmap ship,TargetSelector.Decision decision,int? selectedKm,
             HugeHud hud,Func<int> getAge,int readerVersion=MotionReaderVersion,int? velocityDx=null){
             string mode;
@@ -298,6 +132,25 @@ namespace EveOS {
             }
             Console.WriteLine("PASS 2B: aligned 0/-3 px, masked names, missing headings and whole-panel displacement.");
         }
+        static void CheckCompactMetres(Bitmap eight){
+            // Render the compact spacing using the existing 8,298 m fixture.
+            var b=new Raster(eight);
+            for(int y=222;y<237;y++){
+                int i=y*b.w;
+                b.p[i+50]=b.p[i+51];
+                Array.Copy(b.p,i+53,b.p,i+52,7);
+                for(int x=79;x<90;x++)b.p[i+x]=((b.G(x,y)+b.G(x+1,y)+1)/2)<<8;
+            }
+            Require(Split(b,31,222,64,15).Count==5 && Metres(b,229)==null &&
+                Metres6(b,229)==8298,"compact metres and historical v5 gap");
+            foreach(var gap in new[]{new Rectangle(43,222,6,15),new Rectangle(50,222,2,15),
+                new Rectangle(52,222,7,15),new Rectangle(80,222,8,15)}){
+                var masked=new Raster(b.w,b.h);
+                Array.Copy(b.p,masked.p,b.p.Length);
+                for(int y=gap.Top;y<gap.Bottom;y++)Array.Clear(masked.p,y*b.w+gap.Left,gap.Width);
+                Require(Metres6(masked,229)==null,"incomplete compact metres "+gap.Left);
+            }
+        }
         static void CheckApproach(){
             using(var q=new Bitmap(FileName("motion/Approach","hud")))
             using(var first=new Bitmap(FileName("motion/Approach","panel")))
@@ -309,6 +162,7 @@ namespace EveOS {
                 Require(ShadowRows(first,out km,out dx,MotionReaderVersion)[0].Distance==8416,"first Overview metres");
                 using(var zero=new Bitmap(FileName("motion/MetresZero","panel")))
                 using(var eight=new Bitmap(FileName("motion/MetresEight","panel"))){
+                    CheckCompactMetres(eight);
                     Require(ShadowRows(zero,out km,out dx,MotionReaderVersion)[0].Distance==9280 &&
                         ShadowRows(eight,out km,out dx,MotionReaderVersion)[0].Distance==8298,"metre units 0 vs 8");
                 }

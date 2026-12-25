@@ -464,15 +464,23 @@ namespace EveOS {
         if(name=="BloodHerald" && Match(b,left-88,94,HeraldLock.Value)>.93)return true;
         return Name(b,left-113,90,110,17,name,7,"lock");
     }
+    internal HugePanelReader.Measurement HugeSample {get;private set;}
+    internal HugeOverview.Header HugeLayout {get{return HugeSample==null?null:HugeSample.Layout;}}
     internal Map Read(Bitmap b){
+        HugeSample=null;
         HudRangeConflict=null;
         if(target==TargetSelector.Target)return Reject("shadow_only");
         if(b.Width!=1920 || b.Height!=1008)return Reject("layout");
         CombatFrameProfile.Mark("hud");
         var hud=CombatFrameProfile.HudFor(b)??ShipHud.Read(b,profile,960+profile.Offset,1008-profile.Bottom,120);
-        if(hud.Huge!=null)return Reject(ShipHud.HugeReason);
+        if(hud.Huge!=null){
+            HugeSample=HugePanelReader.ReadFull(b);
+            log(HugeLayout==null?"combat huge_layout=unknown":
+                "combat huge_row="+HugeLayout.Row+" velocity_dx="+HugeLayout.Left);
+            return Reject(ShipHud.HugeReason);
+        }
 #if ASYNC_COMBAT_TESTS
-        if(AsyncCombatTests.Synthetic!=null)return AsyncCombatTests.Synthetic(run,target);
+        if(AsyncCombatTests.Synthetic!=null)return AsyncCombatTests.Synthetic(run,target)??Reject("highlight");
 #endif
         string gap=!hud.Matched?"layout":!hud.Cap.HasValue?"capacitor":
             hud.Mwd=="unknown"?"mwd":null;

@@ -2,7 +2,7 @@ param([ValidateRange(1,300)][int]$Seconds=60,[switch]$Check,[switch]$Pilot,[swit
 $ErrorActionPreference='Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..\..\..\..')
 $server=New-Object System.Diagnostics.Process
-$exe=if($Motion){'bin\EveOS.HugeShadow.Motion11D.v5.1.exe'}else{'bin\EveOS.HugeShadow.Profile.exe'}
+$exe='bin\EveOS.HugeShadow.v7.exe'
 $server.StartInfo.FileName=Join-Path $pwd $exe
 if($Pilot -and !$Check){throw 'Pilot capture is available through the Astra MCP client only'}
 $server.StartInfo.Arguments=if($Pilot){'--pilot-capture'}else{'--capture'}
@@ -38,8 +38,8 @@ try {
             if($tools[1].name -ne 'combat_shadow_async' -or !$tools[1].annotations.readOnlyHint -or
                 $tools[1].inputSchema.properties.durationSec.maximum -ne 120 -or
                 $tools[1].inputSchema.properties.change){throw 'Unexpected async Shadow contract'}
-            if($Motion -and $tools[1].description -notlike 'MOTION-11E-1.*'){
-                throw 'Motion Shadow needs the 11E-1 build. Run huge-hud\run.ps1 -BuildMotion.'
+            if($tools[1].description -notlike 'MOTION-11E-1. Overview reader v7.*'){
+                throw 'Wrong Overview reader. Run huge-hud\run.ps1 -BuildShadow.'
             }
             if($schema.required -notcontains 'pid' -or $schema.properties.seconds.maximum -ne 120){
                 throw 'Pilot capture requires a PID and a 120 second limit'
