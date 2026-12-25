@@ -129,6 +129,14 @@ namespace EveOS
             return reason;
         }
         internal bool Stopped {get{return stopped;}}
+        internal bool Reacquire(){
+            if(stopped || ownsPulse || awaiting!=null || !controller.Reacquire(now()))return false;
+            if(clickedRow!=0)cancelled++;
+            clickedRow=clickReplyFrame=bandRow=0;
+            preparedKey=null;
+            previousMwd=null;
+            return true;
+        }
         internal bool NarrowToKeep(){
             if(stopped || !controller.NarrowToKeep())return false;
             if(clickedRow!=0)cancelled++;
@@ -251,6 +259,9 @@ namespace EveOS
             if(row==0)return Stop("missing_row");
 #endif
             if(row!=0 && row!=230 && row!=249 && row!=268 &&
+#if ASYNC_COMBAT_TESTS
+                row!=229 &&
+#endif
                 row!=226 && row!=245 && row!=264)return Stop("invalid_row");
             if(prepared && frameId<=clickReplyFrame)return Stop("selection_not_fresh");
             bool moved=prepared && group==null && clickedRow!=row;

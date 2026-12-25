@@ -85,7 +85,7 @@ namespace EveOS
 #endif
     sealed class AsyncCombatTests : IDisposable
     {
-        internal static Func<string,string,Map> Synthetic;
+        internal static volatile Func<string,string,Map> Synthetic;
         internal static Map Meta(object result){
             var raw=Json.Parse(Json.Encode(result)).AsMap();
             return Json.Parse((string)raw.Items("content",16)[0].AsMap()["text"]).AsMap();
@@ -112,14 +112,16 @@ namespace EveOS
         readonly MissionStage stage;
         const string Host="Flight";
         Map Call(Map args,string name="combat_reflex_async"){
-            return MissionStage.UnwrapMission(stage.Invoke("call"+(++calls),"eveos_"+name,args));
+            var reply=stage.Invoke("call"+(++calls),"eveos_"+name,args);
+            var block=Json.Parse(Json.Encode(reply)).AsMap().Items("contentItems",64)[0].AsMap();
+            return Json.Parse((string)block["text"]).AsMap();
         }
 #endif
         AsyncCombatTests(bool prepareW=false,bool huge=false){
             pauseClick=prepareW;
             if(prepareW)mode="E";
             panel.AfterEffect=(kind,code)=>{
-                if(kind=="key.down"){keys.Add(code);mode=((char)code).ToString();}
+                if(kind=="key.down"){keys.Add(code);if(code==69 || code==87)mode=((char)code).ToString();}
             };
             if(huge){
                 panel.TestBoard=new Bitmap(1920,1008);
@@ -151,9 +153,10 @@ namespace EveOS
             frame=stage.Frame;jobs=stage.Jobs;
 #endif
         }
-        Map Start(int seconds=5,bool deliver=true){
+        Map Start(int seconds=5,bool deliver=true,bool track=false){
             var args=new Map{{"op","start"},{"requestId","test"},{"frame",frame},{"durationSec",seconds},
                 {"target","Blood Collector"},{"objective","band"},{"allowed","WE"},{"mwd",false}};
+            if(track)args.Remove("target");
             Verify(Call(new Map(args){{"other",1}}).Str("status")=="rejected","unknown field");
             var bad=new Map(args);bad["frame"]=frame+1;
             Verify(Call(bad).Str("status")=="rejected","bad FULL");
@@ -221,17 +224,19 @@ namespace EveOS
             active.Delivered();
             Verify(!sent && active.Done && Meta(active.Read(0)).Str("reason")=="expired","source age and deadline");
         }
-        // #54 contains a single unselected contact. Only geometry is read
-        // from pixels here. Replay recorded numbers separately for timing.
+        // Compare fresh OCR against both #54 archives. The historical numeric
+        // stream remains a separate check of timing, without the new readings.
         static void Replay54(string dir){
             var vision=new CombatVision("Blood Herald","demo",line=>{},true);
             var tracker=new TargetSelector();
-            int count=0,stable=0;
+            var pixels=new TargetSelector();
+            int count=0,stable=0,radials=0,confirmed=0,added=0;
             foreach(var line in File.ReadLines(Path.Combine(dir,"samples.jsonl"))){
                 var sample=Json.Parse(line).AsMap();
                 if(sample.Get("panel")==null)continue;
                 string suffix=((int)sample["slot"]).ToString("D4")+".png";
                 var motion=sample["motion"].AsMap();
+                OverviewContact[] measured;
                 using(var frame=new Bitmap(1920,1008))
                 using(var panel=new Bitmap(Path.Combine(dir,"panel-"+suffix)))
                 using(var ship=new Bitmap(Path.Combine(dir,"ship-"+suffix))){
@@ -242,6 +247,11 @@ namespace EveOS
                     Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
                         vision.HugeLayout!=null && vision.HugeLayout.Row==229 &&
                         Equals(vision.HugeLayout.Left,motion["velocityColumnsDx"]),"geometry "+suffix);
+                    var reading=vision.HugeSample;
+                    measured=reading.Contacts;
+                    Verify(measured!=null && reading.ColumnShift==vision.HugeLayout.Left && Equals(reading.Mode,motion.Get("mode")) &&
+                        Equals(reading.RangeKm,motion.Get("setpointKm")) && Equals(reading.SelectedKm,motion.Get("selectedKm")),
+                        "HUD or layout "+suffix);
                 }
                 var saved=sample["panel"].AsMap();
                 var shadow=saved["shadow"].AsMap();
@@ -250,13 +260,31 @@ namespace EveOS
                     Icon=(NpcIcon)Enum.Parse(typeof(NpcIcon),row.Str("icon")),
                     Bracket=(IncomingAggression)Enum.Parse(typeof(IncomingAggression),row.Str("observed")),
                     Distance=(int?)row.Get("distanceM"),Velocity=(int?)row.Get("velocityMps"),Radial=(int?)row.Get("radialMps")}).ToArray();
+                Verify(measured.Length==rows.Length,"row count "+suffix);
+                foreach(var old in rows){
+                    var current=measured.Single(x=>x.Row==old.Row);
+                    Verify(current.Icon==old.Icon && current.Bracket==old.Bracket &&
+                        current.Selected==old.Selected && current.Distance==old.Distance &&
+                        (!old.Radial.HasValue || current.Radial==old.Radial) &&
+                        (!old.Velocity.HasValue || current.Velocity==old.Velocity),"OCR regression "+suffix);
+                    if(current.Radial.HasValue && current.Distance.HasValue){
+                        radials++;
+                        if(!old.Radial.HasValue){
+                            Verify(current.Radial<=-1000 && current.Radial>=-2000,"lost sign or separator "+suffix);
+                            added++;
+                        }
+                    }
+                }
+                if(pixels.Observe(measured,(int)sample["atMs"],(int)saved["ageMs"]).Stable)confirmed++;
                 var d=tracker.Observe(rows,(int)sample["atMs"],(int)saved["ageMs"]);
                 Verify(d.Stable==(bool)shadow["decision"].AsMap()["stable"],"timing "+suffix);
                 count++;
                 if(d.Stable)stable++;
             }
-            Verify(count==120 && stable==108,"incomplete #54 replay");
-            Console.WriteLine("PASS "+Host+" #54 geometry="+count+" stable (numeric replay)="+stable);
+            Verify(count==120 && stable==108 && radials==118 && confirmed==110 && added==1 ||
+                count==67 && stable==59 && radials==67 && confirmed==62 && added==35,
+                "incomplete #54 replay "+count+"/"+stable+"/"+radials+"/"+confirmed+"/"+added);
+            Console.WriteLine("PASS "+Host+" #54 geometry="+count+" stable (numeric replay)="+stable+" OCR stable="+confirmed+" radial="+radials);
         }
         static void HugeGeometry(){
             const string root="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/";
@@ -308,7 +336,6 @@ namespace EveOS
                 t.Start(longPause?55:6);
                 var first=t.Wait(s=>(int)s["samples"]>=2);
                 Verify(t.Call(new Map(),"focus_game").Str("reason")=="combat_busy","focus blocked");
-                Verify(t.Call(new Map(),"screenshot").Str("reason")=="combat_busy","capture blocked");
                 Verify(t.Call(new Map(),"click").Str("reason")=="combat_busy","input blocked");
                 Verify(t.Call(new Map{{"op","stop"},{"run","other"}}).Str("reason")=="wrong_run","wrong run");
                 foreach(int pause in longPause?new[]{5000,10000,31233}:new[]{1250}){
@@ -379,10 +406,120 @@ namespace EveOS
                 Console.WriteLine("PASS "+Host+" expiry, new source required");
             }
             using(var t=new AsyncCombatTests(false,true)){
-                t.Start();t.jobs.Current.Join();
-                var end=t.Read();
-                Verify(end.Str("reason")==ShipHud.HugeReason && t.owner.Effects==0,"Huge "+Json.Encode(end));
-                Console.WriteLine("PASS "+Host+" Huge blocked");
+                t.Start(4);
+                var sample=t.Wait(x=>(int)x["samples"]>=2);
+                Verify(Equals(sample.Get("trackingOnly"),true) && t.Change(sample).Str("reason")=="observation_only" &&
+                    Equals(sample["latest"].AsMap().Get("inputEnabled"),false) && t.owner.Effects==0,
+                    "Huge should observe without sending");
+                t.End();
+                Console.WriteLine("PASS "+Host+" Huge observed, maneuver blocked");
+            }
+            Tracking();
+        }
+        // A labelled Demo pair, not a live binding heuristic. The panel and
+        // both captions independently name Sansha's Savage. The two HUD crops
+        // are fixtures, not a chronological recording of a command.
+        static void BoundPair(){
+            const string root="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/";
+            const string npc="Sansha's Savage";
+            using(var owner=new InputAuthority(10000))
+            using(var board=new Bitmap(1920,1008))
+            using(var panel=new Bitmap(root+"Metres-panel.png"))
+            using(var orbit=new Bitmap(root+"Orbit-hud.png"))
+            using(var keep=new Bitmap(root+"Keep30Shift-hud.png")){
+                int ms=0;
+                var keys=new List<int>();
+                var demo=new Demo{Width=1920,Height=1008,TestDpi=120,TestBoard=board};
+                demo.AfterEffect=(kind,code)=>{if(kind=="key.down")keys.Add(code);};
+                var channel=owner.Grant("demo",1,"bound","test",demo);
+                var order=CombatReflex.Order.Astero("bound",npc,"WE",5000,"band");
+                var exec=new CombatExecutor(channel,order,()=>ms,()=>channel.Current,30000,false);
+                var selector=new TargetSelector();
+                string result="";
+                for(int i=0;i<12 && result!="confirmed";i++){
+                    ms+=100;
+                    using(var g=Graphics.FromImage(board)){
+                        g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
+                        g.DrawImage(keys.Count==0?orbit:keep,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
+                    }
+                    var shot=Meta(channel.Call("screenshot",new Map{{"format","png"}}));
+                    var measurement=HugePanelReader.ReadFull(board);
+                    string mode=measurement.Mode,issue=measurement.Issue;
+                    int? km=measurement.RangeKm;
+                    var rows=measurement.Contacts;
+                    var d=selector.Observe(rows,ms);
+                    if(!d.Stable)continue;
+                    var contact=d.Choice.Contact;
+                    Verify(rows.Length==1 && contact.Selected && contact.Row==229 &&
+                        contact.Distance==9184 && contact.Radial==-400 && issue==null && km==30 &&
+                        mode==(keys.Count==0?"W":"E"),"bound pair "+issue+" "+mode+" "+km);
+                    var observation=new Map{{"op","frame"},{"run","bound"},{"ship","317"},{"captured",ms},
+                        {"selection",1},{"revision",1},{"target",npc},{"validation","shadow_match"},
+                        {"distance",contact.Distance},{"radial",contact.Radial},{"mode",mode},
+                        {"modeTarget",npc},{"modeRange",km*1000},{"focusSafe",true},{"mouseBusy",false}};
+                    // Explicit Demo instrumentation for uncalibrated module and capacitor.
+                    result=exec.Observe((int)shot["frameId"],observation,"inactive",90,contact.Row);
+                    Verify(!exec.Stopped,"bound executor stopped "+result);
+                }
+                Verify(result=="confirmed" && keys.SequenceEqual(new[]{69}),"bound pair "+result);
+                exec.Stop("done");
+                Console.WriteLine("PASS "+Host+" labelled Huge OCR pair: one E, subsequent Keep 30");
+            }
+        }
+        static void Tracking(){
+            BoundPair();
+            using(var t=new AsyncCombatTests(true)){
+                t.Start(8);
+                Verify(t.clicked.Wait(3500),"no prepared click");
+                var source=Synthetic;
+                Synthetic=(id,target)=>null;
+                t.resume.Set();
+                var gap=t.Wait(x=>Equals(x["latest"].AsMap().Get("decision"),"reacquire"));
+                Thread.Sleep(750);
+                Verify(t.keys.Count==0 && t.Read().Str("state")=="running","stale action on OCR loss");
+                Synthetic=(id,target)=>{
+                    var renewed=source(id,target);
+                    renewed["frame"].AsMap()["radial"]=0;
+                    return renewed;
+                };
+                t.Wait(x=>(int)x["samples"]>(int)gap["samples"]+3 &&
+                    Equals(x["latest"].AsMap().Get("decision"),"maintain"));
+                t.End();
+                Verify(t.keys.Count==0,"old W replayed");
+                Console.WriteLine("PASS "+Host+" OCR gap after click, reacquired without old W");
+            }
+            using(var t=new AsyncCombatTests()){
+                t.Start(8);
+                var sample=t.Wait(x=>(int)x["samples"]>=3);
+                var image=t.Call(new Map(),"screenshot");
+                var response=t.Call(new Map{{"action","recall"},{"sessionId",image["sessionId"]},
+                    {"operationId","active-recall"},{"sourceFrameId",image["frameId"]}},"drone");
+                Verify(t.keys.Count(k=>k==82)==1,"active recall "+Json.Encode(response));
+                var next=t.Wait(x=>(int)x["samples"]>(int)sample["samples"]+3);
+                Verify(next["latest"].AsMap().ContainsKey("shieldPct"),"shield missing");
+                Verify(next.Items("events",64).Select(e=>e.AsMap()).Any(e=>e.Str("kind")=="pilot_call" &&
+                    Equals(e["data"].AsMap().Get("action"),"recall")),"missing recall event");
+                t.End();
+                Console.WriteLine("PASS "+Host+" active recall, continued samples maxGapMs="+next["maxGapMs"]);
+            }
+            using(var t=new AsyncCombatTests(false,true)){
+                Verify(Equals(t.Start(60,true,true).Get("trackingOnly"),true),"tracking receipt");
+                var empty=t.Wait(x=>(int)x["samples"]>=2);
+                Verify(t.Change(empty).Str("reason")=="observation_only","no implicit arm");
+                using(var g=Graphics.FromImage(t.panel.TestBoard))
+                using(var panel=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Keep30Shift-panel.png"))
+                    g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+                var seen=t.Wait(x=>Equals(x["latest"].AsMap()["overview"].AsMap()["decision"].AsMap()["stable"],true));
+                Verify(t.owner.Effects==0 && seen["latest"].AsMap().Get("huge")!=null,"anonymous Huge");
+                var invalid=t.Call(new Map{{"action","recall"}},"drone");
+                Verify(invalid.Str("reason")=="fresh_full_frame_required","stale drone");
+                var image=t.Call(new Map(),"screenshot");
+                var recall=t.Call(new Map{{"action","recall"},{"sessionId",image["sessionId"]},
+                    {"operationId","recall-58"},{"sourceFrameId",image["frameId"]}},"drone");
+                Verify(t.keys.Count(k=>k==82)==1,"drone "+Json.Encode(recall));
+                Verify(t.Read().Str("state")=="running","run lost");
+                t.End();
+                Console.WriteLine("PASS "+Host+" empty to stable, Huge HUD, screenshot and one drone recall");
             }
         }
         static int Main(string[] args){
@@ -390,6 +527,7 @@ namespace EveOS
             foreach(var key in new[]{"TEMP","TMP","LOCALAPPDATA"})Environment.SetEnvironmentVariable(key,temp.FullName);
             try{
                 if(args.Length==2 && args[0]=="--replay54")Replay54(args[1]);
+                else if(args.Contains("--tracking"))Tracking();
                 else Trials(args.Contains("--long"));
                 return 0;
             }

@@ -260,21 +260,5 @@ namespace EveOS {
                 h.MatchArea(b,dx,y,184,298)>=.90 && h.MatchArea(b,dx,y,320,368)>=.90 &&
                 h.MatchArea(b,dx,y,372,422)>=.90 && h.MatchArea(b,dx,y,426,520)>=.90;
         }
-        static readonly Lazy<Header[]> calibration=new Lazy<Header[]>(()=> {
-            try{return Load("arcs/architecture-2/a2-08/ar-00/huge-hud");}
-            catch(InvalidDataException){return null;}
-            catch(IOException){return null;}
-            catch(ArgumentException){return null;}
-            catch(UnauthorizedAccessException){return null;}
-        });
-        internal static Header Read(Bitmap frame){
-            var refs=calibration.Value;
-            if(refs==null)return null;
-            using(var panel=frame.Clone(new Rectangle(1376,0,544,610),PixelFormat.Format32bppRgb)){
-                var raster=new Raster(panel);
-                var hit=Locate(refs,raster);
-                return hit!=null && hit.Row>=178 && AlignedColumns(refs,raster,hit)?hit:null;
-            }
-        }
     }
 }

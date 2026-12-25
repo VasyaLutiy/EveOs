@@ -13,9 +13,8 @@ using Tesseract;
 using Header=EveOS.HugeOverview.Header;
 
 namespace EveOS {
-    static partial class HugeBench {
+    static partial class HugePanelReader {
         const string Cache="bin/motion-ocr/";
-        static string Root;
         static void Main(string[] args){
             System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.InvariantCulture;
             Root=args[0];
@@ -27,22 +26,6 @@ namespace EveOS {
             }
             catch(InvalidDataException error){Console.Error.WriteLine(error.Message);Environment.ExitCode=1;}
         }
-        static string FileName(string id,string part){return Path.Combine(Root,"samples",id+"-"+part+".png");}
-        sealed class Raster {
-            internal int w,h;
-            internal int[] p;
-            internal Raster(int width,int height){w=width;h=height;p=new int[w*h];}
-            internal Raster(Bitmap b){
-                w=b.Width;h=b.Height;p=HugeOverview.Raster.Pixels(b);
-            }
-            internal int G(int x,int y){return (p[y*w+x]>>8)&255;}
-            internal int R(int x,int y){return (p[y*w+x]>>16)&255;}
-            internal HugeOverview.Raster View(){return new HugeOverview.Raster(w,h,p);}
-        }
-        static Header[] refs;
-        static Header Locate(Raster p){return HugeOverview.Locate(refs,p.View());}
-        static bool AlignedColumns(Raster b,Header hit){return HugeOverview.AlignedColumns(refs,b.View(),hit);}
-        static Point Ring(Raster b){return HudLocator.Find(b.p,b.w,b.h);}
         static TesseractEngine engine;
         static string OCR(Raster b,int x,int y,int w,int h,string chars,int floor=0,int zoom=4){
             if(x<0 || x+w>b.w || y<0 || y+h>b.h)return "";
@@ -69,199 +52,6 @@ namespace EveOS {
                 using(var page=engine.Process(pix,PageSegMode.SingleLine))return page.GetText().Trim();
             }
         }
-        static bool Red(Raster b,int x,int y){
-            int hits=0;
-            for(int j=-4;j<=3;j++)for(int i=18;i<=26;i++){
-                if(b.R(x+i,y+j)>b.G(x+i,y+j)+45)hits++;
-            }
-            return hits>=5;
-        }
-        // Segment small right-aligned numeric cells. Absence of ink never means zero.
-        sealed class Glyph {
-            internal int x,y,w,h;
-            internal double[] data;
-            internal char label;
-            internal string source;
-            internal double Similarity(Glyph other){
-                double dot=0;
-                for(int i=0;i<data.Length;i++)dot+=data[i]*other.data[i];
-                return dot;
-            }
-        }
-        static List<Glyph> Split(Raster b,int x,int y,int w,int h,int floor=0,int threshold=60){
-            var pieces=new List<Glyph>();
-            if(x<0 || y<0 || x+w>b.w || y+h>b.h)return pieces;
-            int[,] contrast=new int[w,h];
-            int start=-1,lo=h,hi=-1;
-            for(int i=0;i<=w;i++){
-                bool stroke=false;
-                if(i<w)for(int j=0;j<h;j++){
-                    int bg=floor==0?b.G(x,y+j):floor;
-                    int d=b.G(x+i,y+j)-bg;
-                    contrast[i,j]=Math.Max(0,d-18);
-                    if(d<threshold)continue;
-                    stroke=true;lo=Math.Min(lo,j);hi=Math.Max(hi,j);
-                }
-                if(stroke){if(start==-1)start=i;continue;}
-                if(start<0)continue;
-                var g=new Glyph{x=x+start,y=y+lo,w=i-start,h=hi-lo+1,data=new double[8*12]};
-                double norm=0;
-                for(int a=0;a<8;a++)for(int c=0;c<12;c++){
-                    double u=start+(g.w-1)*a/7.0,v=lo+(g.h-1)*c/11.0;
-                    int l=(int)u,r=Math.Min(i-1,l+1),t=(int)v,bt=Math.Min(hi,t+1);
-                    double f=u-l,z=v-t;
-                    double d=(1-z)*((1-f)*contrast[l,t]+f*contrast[r,t])
-                            +z*((1-f)*contrast[l,bt]+f*contrast[r,bt]);
-                    g.data[a*12+c]=d; norm+=d*d;
-                }
-                norm=Math.Sqrt(norm);
-                for(int k=0;k<g.data.Length;k++)g.data[k]/=norm;
-                pieces.Add(g);
-                start=-1;lo=h;hi=-1;
-            }
-            return pieces;
-        }
-        static List<Glyph> bank=new List<Glyph>();
-        static void Train(){
-            bank.Clear();
-            foreach(string line in File.ReadLines(Path.Combine(Root,"../radial-ocr/rows.csv")).Skip(1)){
-                var fields=line.Split(',');
-                using(var im=new Bitmap(fields[1])){
-                    var b=new Raster(im);
-                    for(int i=0;i<3;i++){
-                        int left=1746-int.Parse(fields[2]),row=226+19*i-int.Parse(fields[3]);
-                        string gold=Math.Abs(int.Parse(fields[4+i])).ToString();
-                        var digits=Split(b,left,row-7,50,15).Where(g=>g.h>=6).ToArray();
-                        if(digits.Length!=gold.Length || digits.Any(g=>g.w<3 || g.w>7))continue;
-                        for(int k=0;k<digits.Length;k++){
-                            digits[k].label=gold[k];digits[k].source=fields[1];bank.Add(digits[k]);
-                        }
-                    }
-                }
-            }
-            Console.Error.WriteLine("archive bank {0} digits",bank.Count);
-        }
-        // Explicit unit profiles. Only the suffix is used, never the value beside it.
-        static Glyph[] panelKm;
-        static Glyph hudKm;
-        static Glyph Unit(string id,string part,int x,int y,int floor,int threshold){
-            using(var im=new Bitmap(FileName(id,part)))
-                return Split(new Raster(im),x,y,20,15,floor,threshold).Single();
-        }
-        static void Prepare(){
-            Train();
-            refs=HugeOverview.Load(Root);
-            panelKm=new[]{Unit("G","panel",73,222,0,52),Unit("U6","panel",73,70,0,52),
-                          Unit("U2","panel",245,39,13,52)};
-            hudKm=Unit("U2","hud",287,72,85,42);
-        }
-        static bool Km(Glyph g,params Glyph[] units){
-            return g.w>=12 && g.w<=17 && g.h>=8 && g.h<=12 && units.Any(u=>u.Similarity(g)>=.92);
-        }
-        static char Digit(Glyph g,bool candidate,Glyph extraZero=null){
-            if(g.w<3 || g.w>7 || g.h<7 || g.h>12)return '?';
-            var best=new double[10];
-            if(extraZero!=null)best[0]=g.Similarity(extraZero);
-            foreach(var t in bank){
-                int n=t.label-'0';
-                best[n]=Math.Max(best[n],t.Similarity(g));
-            }
-            int index=Array.IndexOf(best,best.Max());
-            double score=best[index];
-            best[index]=0;
-            return (candidate || score>=.94) && score-best.Max()>=.003 ? (char)('0'+index) : '?';
-        }
-        static string Number(List<Glyph> glyphs,bool signed=false,bool fractional=false,bool candidate=false,Glyph finalZero=null){
-            if(glyphs.Count==0)return "";
-            int mid=(glyphs.Max(g=>g.y+g.h)+glyphs.Min(g=>g.y))/2;
-            string value="";
-            foreach(var g in glyphs){
-                if(g.h<=2 && g.w>=3 && g.w<=7 && Math.Abs(g.y-mid)<=2 && signed && value=="")value+="-";
-                else if(g.w<=3 && g.h<=4 && g.y>=mid+1)value+=fractional && g.h<=2?".":",";
-                else value+=Digit(g,candidate,g==glyphs.Last()?finalZero:null);
-            }
-            if(!Regex.IsMatch(value,@"^-?(?:[0-9]{1,3}(?:,[0-9]{3})?|[0-9]{1,3}\.[0-9])$"))return "";
-            return value.Replace(",","");
-        }
-        // A blurred minus can touch the first digit. Only accept a split of
-        // that first component, preserving both its extent and every later cell.
-        static string JoinedMinus(Raster b,int x,int row,int width,List<Glyph> original){
-            if(original[0].w<=7)return "";
-            string agreed="";
-            int votes=0;
-            foreach(int threshold in new[]{40,50,70,80}){
-                var run=Split(b,x,row-7,width,15,0,threshold);
-                string check=Number(run,true);
-                if(check=="")continue;
-                if(!check.StartsWith("-") || (agreed!="" && check!=agreed) ||
-                    run.Count!=original.Count+1 || run[1].h<7)return "";
-                for(int i=0;i<original.Count;i++){
-                    var old=original[i];
-                    var left=run[i==0?0:i+1];
-                    var right=run[i+1];
-                    if(Math.Abs(left.x-old.x)>1 || Math.Abs(right.x+right.w-old.x-old.w)>1)return "";
-                }
-                agreed=check;
-                votes++;
-            }
-            return votes>=2?agreed:"";
-        }
-        // A dim edge can change a glyph's bounding box. A weak result needs
-        // two strong confirmations. Reject a conflict unless the original
-        // reading wins a majority of legible variants. Never replace a number
-        // with a different one, including a change of sign.
-        static string Cell(Raster b,int x,int row,int width,bool radial,int right=0,Glyph finalZero=null){
-            var original=Split(b,x,row-7,width,15);
-            if(original.Count==0)return "";
-            var last=original.Last();
-            if(right!=0 && Math.Abs(last.x+last.w-right)>2)return "";
-            string value=Number(original,radial,finalZero:finalZero);
-            string candidate=value!=""?value:Number(original,radial,false,true,finalZero);
-            if(candidate=="")return radial?JoinedMinus(b,x,row,width,original):"";
-            int agree=value==""?0:1,disagree=0;
-            foreach(int threshold in new[]{40,50,70,80}){
-                var run=Split(b,x,row-7,width,15,0,threshold);
-                string check=Number(run,radial,finalZero:finalZero);
-                if(check=="")continue;
-                if(check!=candidate){disagree++;continue;}
-                if(run.Count!=original.Count)continue;
-                bool aligned=true;
-                for(int i=0;i<run.Count;i++){
-                    int start=run[i].x-original[i].x;
-                    int end=start+run[i].w-original[i].w;
-                    if(Math.Abs(start)>1 || Math.Abs(end)>1)aligned=false;
-                }
-                if(aligned)agree++;
-            }
-            if(value=="" && (agree<2 || disagree>0))return "";
-            return agree>disagree?candidate:"";
-        }
-        // Diagnostic only. This never supplies a value to the selector.
-        internal static string RadialGap(Bitmap panel,int row,int dx=0){
-            var b=new Raster(panel);
-            var run=Split(b,370+dx,row-7,52,15);
-            if(run.Count==0)return "no_ink";
-            if(Math.Abs(run.Last().x+run.Last().w-418-dx)>2)return "alignment";
-            if(run.Any(g=>g.w>7))return "joined_glyphs";
-            if(Number(run,true,false,true)=="")return "unclassified_or_format";
-            return "no_consensus";
-        }
-        static string Distance(Raster b,int x,int row){
-            // Check the unit before interpreting any distance. JPEG ringing can add one dim edge.
-            foreach(int threshold in new[]{60,76}){
-                var suffix=Split(b,x+73,row-7,22,15,0,threshold);
-                if(suffix.Count==1 && Km(suffix[0],panelKm))return Cell(b,x+31,row,42,false);
-            }
-            return "";
-        }
-        static string Selected(Raster b,int x,int row){
-            var run=Split(b,x+220,row-178,55,16,13,52);
-            if(run.Count<2 || !Km(run.Last(),panelKm))return "";
-            return Number(run.Take(run.Count-1).ToList());
-        }
-        static string Velocity(Raster b,int x,int row,bool radial){
-            return radial?Cell(b,x+370,row,52,true,x+418):Cell(b,x+319,row,48,false,x+363);
-        }
         static string ShipSpeed(Raster b,Point c){
             // The black speed plate expands to the left when the rendered string gets longer.
             if(c.X<145)return "";
@@ -269,13 +59,6 @@ namespace EveOS {
             while(left>c.X-145 && b.G(left,c.Y+54)<32)left--;
             if(c.X-left<129 || c.X-left>=145)return "";
             return Number(Split(b,left+2,c.Y+55,c.X-99-left,14,10,49),false,true);
-        }
-        static string Setpoint(Raster b,Point c,int line){
-            var run=Split(b,c.X,c.Y+line-7,128,15,85,42);
-            if(run.Count<3 || !Km(run.Last(),hudKm))return "";
-            int dash=run.FindLastIndex(g=>g.h<=2 && g.w>=3 && g.w<=7 && Math.Abs(g.y-c.Y-line)<=2);
-            if(dash<0 || dash>=run.Count-2)return "";
-            return Number(run.Skip(dash+1).Take(run.Count-dash-2).ToList());
         }
         static string Mode(Raster b,Point c){
             // The caption moves vertically when a second status icon appears.
@@ -320,31 +103,6 @@ namespace EveOS {
             }
             return rows;
         }
-        static int? ReadInteger(string text){
-            int value;
-            return int.TryParse(text,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out value)
-                ?(int?)value:null;
-        }
-        // Lab only. Exclude faint antialiasing before applying the existing silhouette test.
-        // Read incoming brackets and selection on the untouched image.
-        static NpcIcon ShadowShape(Bitmap frame,int y){
-            var raw=OverviewSensor.Shape(frame,y);
-            if(raw!=NpcIcon.Unknown)return raw;
-            const int x=1398;
-            int peak=0;
-            for(int i=x-4;i<=x+4;i++)for(int j=y-3;j<=y+3;j++){
-                var c=frame.GetPixel(i,j);
-                peak=Math.Max(peak,c.R-Math.Max(c.G,c.B));
-            }
-            if(peak==0)return NpcIcon.Unknown;
-            using(var mask=new Bitmap(x+6,11)){
-                for(int i=x-4;i<=x+4;i++)for(int j=-5;j<=5;j++){
-                    var c=frame.GetPixel(i,y+j);
-                    if(2*(c.R-Math.Max(c.G,c.B))>=peak)mask.SetPixel(i,j+5,c);
-                }
-                return OverviewSensor.Shape(mask,5);
-            }
-        }
         static void CheckShadowShapes(){
             using(var b=new Bitmap(1920,1008)){
                 using(var g=Graphics.FromImage(b)){
@@ -367,46 +125,6 @@ namespace EveOS {
         internal static void PrepareShadow(string root){
             Root=root;
             Prepare();
-        }
-        internal static OverviewContact[] ShadowRows(Bitmap panel,out int? selectedKm){
-            int? dx;
-            return ShadowRows(panel,out selectedKm,out dx,0);
-        }
-        internal static OverviewContact[] ShadowRows(Bitmap panel,out int? selectedKm,out int? velocityDx,int readerVersion){
-            selectedKm=null;
-            velocityDx=null;
-            using(var frame=new Bitmap(1920,1008)){
-                Require(panel.Width==544 && panel.Height==610,"Expected Panel (1376,0,544,610)");
-                var b=new Raster(panel);
-                var a=Locate(b);
-                if(a==null || a.Row<178 || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0))return null;
-                velocityDx=a.Left;
-                selectedKm=ReadInteger(Selected(b,0,a.Row));
-                // The PNG may carry 120 dpi while the reconstruction uses 96 dpi.
-                using(var g=Graphics.FromImage(frame))
-                    g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),
-                        0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
-                var rows=new List<OverviewContact>();
-                for(int y=a.Row;y+9<panel.Height;y+=19){
-                    var icon=ShadowShape(frame,y);
-                    bool selected=CombatVision.Highlight(frame,y);
-                    if(icon==NpcIcon.Unknown && !selected && !Red(b,0,y))continue;
-                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,
-                        Bracket=OverviewSensor.ReadBracket(frame,y)};
-                    if(icon!=NpcIcon.Unknown){
-                        if(readerVersion>=6)c.TypeMark=OverviewSensor.ReadType(frame,y);
-                        int? km=ReadInteger(Distance(b,0,y));
-                        if(km>0 && km<=500)c.Distance=km*1000;
-#if MOTION_11D
-                        else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
-#endif
-                        c.Velocity=ReadInteger(Velocity(b,velocityDx.Value,y,false));
-                        c.Radial=ReadInteger(Velocity(b,velocityDx.Value,y,true));
-                    }
-                    rows.Add(c);
-                }
-                return rows.ToArray();
-            }
         }
         // Independent observation. Never infer continuous tracking from isolated screenshots.
         static TargetSelector.Decision ShadowPanel(string path){
@@ -436,9 +154,6 @@ namespace EveOS {
                     Console.WriteLine("Legacy y={0} d=[{1}] v=[{2}] r=[{3}]",y,CombatNumbers.OverviewDistance(frame,y,true),
                                       CombatNumbers.OverviewSpeed(frame,y,true,false),CombatNumbers.OverviewSpeed(frame,y,true,true));
             }
-        }
-        static void Require(bool ok,string check){
-            if(!ok)throw new InvalidDataException(check);
         }
         static void CheckArchive(){
             // Remove all digit templates from the image under test, including its other rows.

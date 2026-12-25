@@ -40,7 +40,7 @@ namespace EveOS
             }
             return new {name,description=(shadow?
 #if MOTION_11D
-                "MOTION-11E-1. Overview reader v"+HugeBench.MotionReaderVersion+". Passive Huge observation. Start with the actual foreground EVE pid after checking FULL. No preset maneuver, selection or name required. No input or focus change. Never act on proposals. "+
+                "MOTION-11E-1. Overview reader v"+HugePanelReader.MotionReaderVersion+". Passive Huge observation. Start with the actual foreground EVE pid after checking FULL. No preset maneuver, selection or name required. No input or focus change. Never act on proposals. "+
                 "Read latest.lastPanelDecision.contacts even when choice is absent. Rows can reorder. Never treat a row as an identity. "+
                 "In latest.motion Q means Approach. Distinguish bandMinKm (lower boundary), setpointKm (observed) and recommendedSetpointKm (conditional on same target). Do not infer a missing range. "+
                 "Compare two distinct running frames and report run and result.dir. One start per operator task. A new task may use a fresh requestId for the same pid after reading stopped (requested or duration). Never restart automatically. ":
@@ -49,12 +49,14 @@ namespace EveOS
 #endif
                 (trial?"One restricted trial. Single named Blood NPC only. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
-                "Astero 317 only. Huge HUD is observation only. Do not start on Huge. "+
-                "Start from a fresh full frame with one selected, verified NPC listed in the synchronous reflex catalog. No groups or players. "+
+                "Astero 317 only. Huge never grants movement. "+
+                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. ")+
+                "For maneuver on classic HUD specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
                 "Use objective band, allowed WE, mwd false. Verify both defaults 30 km. D-scan idle. "+
-                "Start needed monitors before delegation. Other pilot calls including drone and screenshot are blocked while running. "+
+                "During delegation use latest for shield and contacts. Screenshot, ship_telemetry status and drone status remain available. "+
+                (trial?"":"For separately authorized drone input use this run's FULL screenshot within 500 ms. Never retry uncertain input. ")+
                 "To narrow once to keep on the same NPC, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame from a recent exchange and change {objective:keep,allowed:E}. Verify applied revision and HUD separately. ")+
-                "op=start requires unique requestId and durationSec. Accepted is a receipt only. While running use only op=exchange with run and after=0 then through, or op=stop with run. Read until stopped. Stop ends delegation, not the ship's course. Never repeat interrupted input.",
+                "op=start requires unique requestId and durationSec. Accepted is a receipt only. Poll via op=exchange with run and after=0 then through, or op=stop with run. Read until stopped. Stop ends delegation, not the ship's course. Never repeat interrupted input.",
                 annotations=new {readOnlyHint=shadow,destructiveHint=!shadow},
                 inputSchema=new {type="object",additionalProperties=false,required=new[]{"op"},properties=fields}};
         }
@@ -114,8 +116,10 @@ namespace EveOS
         internal static Map AsyncBand(Map args,string scope,int frame,RolePolicy policy,out int duration){
             var order=new Map(args);
             order.Remove("op");order.Remove("requestId");
-            PilotProgram.Verify(order.Str("objective")=="band" && !PveManeuver.IsGroup(order.Str("target")) &&
-                order.Str("target")!=TargetSelector.Target && !GroupOrder(scope),"band_only");
+            if(!order.ContainsKey("target"))order["target"]=TargetSelector.Target;
+            PilotProgram.Verify(order.Str("objective")=="band" &&
+                (order.Str("target")==TargetSelector.Target || !PveManeuver.IsGroup(order.Str("target"))) &&
+                !GroupOrder(scope),"band_only");
             int requested=order.Num("durationSec",1,120);
             duration=ValidateCombat(order,scope,frame,policy);
             PilotProgram.Verify(duration==requested*1000,"combat_duration");
@@ -161,6 +165,68 @@ namespace EveOS
         readonly Stopwatch clock=Stopwatch.StartNew();
         readonly int limit;
         readonly bool shadow;
+        volatile bool tracking;
+        internal bool Tracking {get{return tracking;}}
+        internal void TrackOnly(){
+            lock(sync){
+                if(tracking)return;
+                tracking=true;
+                if(pending){pending=false;Event("change_cancelled",null);}
+                Event("tracking_only",new {reason=ShipHud.HugeReason});
+            }
+        }
+        internal void SideResult(string name,string action,long effects){
+            lock(sync)Event("pilot_call",new {name,action,effects});
+        }
+        sealed class SideCall {
+            internal string Name;
+            internal Map Args;
+            internal object Reply;
+        }
+        SideCall queued;
+        // A concurrent caller has no device lease. The owner executes the request
+        // between complete samples and never while a click/key is in progress.
+        internal object Alongside(string name,Map args){
+            string action=args.Get("action") as string;
+            if(name!="screenshot" && !(name=="drone" && (action=="status" || action=="drone_status" ||
+                action=="recall" || action=="launch" || action=="engage")) &&
+                !(name=="ship_telemetry" && action=="status"))return Server.AsyncDenied("combat_busy");
+            lock(sync){
+                if(shadow || thread==null || queued!=null || Done || Stopping || stop!=null)
+                    return Server.AsyncDenied("combat_busy");
+                var call=new SideCall{Name=name,Args=new Map(args)};
+                queued=call;
+                Monitor.PulseAll(sync);
+                while(call.Reply==null && !Done){
+                    Monitor.Wait(sync,100);
+                    if(queued==call && (Stopping || stop!=null)){queued=null;break;}
+                }
+                return call.Reply??Server.AsyncDenied("combat_revoked");
+            }
+        }
+        internal void Service(Func<string,Map,object> invoke,Func<int> hold){
+            for(;;){
+                SideCall call;
+                lock(sync){
+                    if(stop!=null || Stopping || Done)return;
+                    if(queued==null){
+                        int delay=Math.Min(hold(),Remaining);
+                        if(delay<=0)return;
+                        Monitor.Wait(sync,delay);
+                        continue;
+                    }
+                    call=queued;queued=null;
+                }
+                object reply=null;
+                try{reply=invoke(call.Name,call.Args);}
+                finally{
+                    lock(sync){
+                        call.Reply=reply??Server.AsyncDenied("combat_revoked");
+                        Monitor.PulseAll(sync);
+                    }
+                }
+            }
+        }
         readonly Map start;
         readonly Func<CombatRun,Map> execute;
         readonly Queue<object> events=new Queue<object>();
@@ -189,9 +255,10 @@ namespace EveOS
         internal string StopReason {get{lock(sync)return stop;}}
 
         internal CombatRun(Map args,int duration,bool passive,Func<CombatRun,Map> body){
+            tracking=!passive && (!args.ContainsKey("target") || Equals(args.Get("target"),TargetSelector.Target));
             start=new Map(args);limit=duration;shadow=passive;execute=body;
             Receipt=Session.Report(new {state="accepted",run=Id,requestId=args.Str("requestId"),
-                revision=1,targetEpoch=1,after=0,limitMs=limit,observationOnly=shadow},false);
+                revision=1,targetEpoch=1,after=0,limitMs=limit,observationOnly=shadow,trackingOnly=tracking},false);
         }
         internal bool Same(Map args){return start.Count==args.Count && start.All(x=>Equals(x.Value,args.Get(x.Key)));}
 #if MOTION_11D
@@ -240,6 +307,7 @@ namespace EveOS
             if(pending){pending=false;Event("change_cancelled",null);}
             Event("stopped",new {reason=stop});
             Done=true;
+            Monitor.PulseAll(sync);
             if(Diagnostics!=null){
                 // A simultaneous stop request must not hide a worker fault.
                 string outcome=reason=="cancelled" && stop=="requested"?stop:reason;
@@ -311,8 +379,8 @@ namespace EveOS
                         lost=Math.Max(0,oldest-after)});
                 }
                 snapshot=new {run=Id,state=Done?"stopped":stop!=null?"stopping":count==0?"starting":"running",
-                    reason=stop,observationOnly=shadow,target=start.Get("target"),revision,targetEpoch=1,
-                    objective=shadow?null:revision==1?"band":"keep",allowed=shadow?null:revision==1?"WE":"E",
+                    reason=stop,observationOnly=shadow,trackingOnly=tracking,target=start.Get("target"),revision,targetEpoch=1,
+                    objective=shadow?null:tracking?"track":revision==1?"band":"keep",allowed=shadow || tracking?null:revision==1?"WE":"E",
                     exchanges,distinctFramesRead=distinct,
                     changePending=pending,elapsedMs=Done?finished:Now,limitMs=limit,frameSeq=frame,
                     capturedMs=captured<0?(long?)null:captured,ageMs=captured<0?(long?)null:Now-captured,
@@ -322,7 +390,7 @@ namespace EveOS
             return Session.Report(snapshot,false);
         }
         internal object Change(Map args){
-            if(shadow)return Server.AsyncDenied("observation_only");
+            if(shadow || tracking)return Server.AsyncDenied("observation_only");
             args.Only("op run requestId after change ifRevision targetEpoch basedOnFrame");
             var next=args.Get("change").AsMap();
             next.Only("objective allowed");
@@ -332,6 +400,7 @@ namespace EveOS
             int expected=args.Num("ifRevision",1,int.MaxValue);
             int epoch=args.Num("targetEpoch",1,int.MaxValue);
             lock(sync){
+                if(tracking)return Server.AsyncDenied("observation_only");
                 if(id==changeId)return source==changeFrame && epoch==1 && expected==1?
                     changeReceipt:Server.AsyncDenied("request_conflict");
                 if(id==start.Str("requestId"))return Server.AsyncDenied("request_conflict");

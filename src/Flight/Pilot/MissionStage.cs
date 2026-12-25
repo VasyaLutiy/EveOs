@@ -64,7 +64,14 @@ namespace EveOS
                 args=link.Reports.Take(args,audit);
 #if COMBAT_REFLEX
                 if(tool=="eveos_combat_reflex_async")return AsyncCall(args);
-                if(Jobs.Busy)return RolePolicy.Reply(Json.Parse(Json.Encode(Server.AsyncDenied("combat_busy"))).AsMap());
+                if(Jobs.Busy){
+                    var alongside=Jobs.Current.Alongside(tool.Substring(6),args);
+                    var payload=Json.Parse(Json.Encode(alongside)).AsMap();
+                    int imageCount=payload.Items("content",64).Count(b=>Equals(b.AsMap().Get("type"),"image"));
+                    Interlocked.Increment(ref link.ToolCalls);
+                    Interlocked.Add(ref link.Images,imageCount);
+                    return RolePolicy.Reply(payload,imageCount>0?link.Reports:null);
+                }
                 ReleaseCombat();
                 if(tool=="eveos_combat_reflex")return RunCombat(args);
                 if(tool=="eveos_click")KeepTypeCursor(link.MissionOrder,args);

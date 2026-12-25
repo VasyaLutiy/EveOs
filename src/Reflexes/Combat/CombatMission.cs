@@ -301,6 +301,7 @@ namespace EveOS
                 PilotProgram.Verify(budget>0 && (!trial || duration<=budget),"mission_deadline");
                 duration=Math.Min(budget,duration);
             }
+            contactTracker=null;sideSource=-1;
             if(target==TargetSelector.Target)return ObserveTactical(duration);
             var run=backgroundCombat;
             if(run!=null){
@@ -328,6 +329,8 @@ namespace EveOS
                 while(!exec.Stopped && watch.ElapsedMilliseconds<duration){
                     if(run!=null){
                         if(run.Stopping || link.Stopping || !channel.Current){reason="revoked";break;}
+                        ServicePilot(run,exec);
+                        if(run.Stopping || !channel.Current){reason="revoked";break;}
                         run.Boundary(exec);
                     }
                     long start=watch.ElapsedMilliseconds;
@@ -340,7 +343,7 @@ namespace EveOS
 #endif
                         reason="focus_lost";break;
                     }
-                    string result=SampleCombat(null,true,vision.Read);
+                    string result=SampleCombat(null,true,vision.Read,vision);
                     samples++;
                     if(result=="unconfirmed"){reason=vision.Reason;break;}
                     if(combat==null || exec.Stopped){
@@ -371,11 +374,77 @@ namespace EveOS
                 decisionWaitMs=exec.WaitingMs,decisionWaitReason=exec.WaitReason,
                 lastGroupHudTarget=exec.GroupHudTarget,rangeStats=exec.RangeStats,monitors=Monitors.Summary()})}}};
         }
+        long sideSource=-1;
+        int sideFrame;
+        void ServicePilot(CombatRun run,CombatExecutor executor){
+            run.Service((name,args)=>{
+                if(link.Stopping || !channel.Current || run.Stopping || !ActiveWindow()){
+                    run.Stop("control_lost");
+                    return Server.AsyncDenied("control_lost");
+                }
+                string action=args.Get("action") as string;
+                bool gesture=name=="drone" && (action=="recall" || action=="launch" || action=="engage");
+                if(gesture && CombatOrder(link.MissionOrder))return Server.AsyncDenied("combat_scope");
+                if(gesture && (sideSource<0 || run.Now-sideSource>500 ||
+                    !Equals(args.Get("sourceFrameId"),sideFrame) || !Equals(args.Get("sessionId"),channel.SessionId)))
+                    return Server.AsyncDenied("fresh_full_frame_required");
+                if((gesture || name=="screenshot") && executor!=null && !executor.Reacquire())
+                    return Server.AsyncDenied("await_feedback");
+                long at=run.Now;
+                if(gesture){
+                    channel.CombatSource(checked((int)sideSource),()=>run.Now);
+                    sideSource=-1;
+                }
+                long before=channel.Effects;
+                object result;
+                try{result=channel.Call(name,args);}
+                finally{if(gesture)channel.CombatSource(0,null);}
+                if(name=="screenshot"){
+                    sideSource=-1;
+                    var raw=Json.Parse(Json.Encode(result)).AsMap();
+                    if(Equals(raw.Get("isError"),false) && !args.ContainsKey("regions") &&
+                        (!args.ContainsKey("profile") || Equals(args.Get("profile"),"FULL"))){
+                        var meta=Json.Parse((string)raw.Items("content",64)[0].AsMap()["text"]).AsMap();
+                        sideFrame=meta.Num("frameId",Frame+1,int.MaxValue);
+                        sideSource=at;
+                    }
+                }
+                if(gesture && executor!=null)executor.Reacquire();
+                run.SideResult(name,action,channel.Effects-before);
+                audit("combat concurrent="+name+" action="+action+" effects="+(channel.Effects-before));
+                return result;
+            },()=>sideSource<0?0:(int)Math.Max(0,500-(run.Now-sideSource)));
+            if(sideSource>=0 && executor!=null)executor.Reacquire();
+            sideSource=-1;
+        }
+
+        TargetSelector contactTracker;
+        TargetSelector.Decision PublishContacts(CombatRun run,CombatFrameProfile profile,long stamp,
+            HugePanelReader.Measurement huge=null){
+            if(contactTracker==null)contactTracker=new TargetSelector(PilotRuntime.Current.TargetSelection);
+            var hud=profile.Hud??ShipHud.Read(profile.Image,HudProfile.Load(),960,907,120);
+            if(huge==null && hud.Huge!=null)huge=HugePanelReader.ReadFull(profile.Image);
+            var rows=huge==null?OverviewSensor.Read(profile.Image):huge.Contacts;
+            if(huge==null)huge=new HugePanelReader.Measurement();
+            int age=checked((int)(run.Now-stamp));
+            var decision=contactTracker.Observe(rows,(int)stamp,age);
+            var sample=new {trackingOnly=true,inputEnabled=false,hudTargetConfirmed=false,
+                overview=decision.Report(rows),selectedKm=huge.SelectedKm,velocityColumnsDx=huge.ColumnShift,
+                mode=huge.Mode,setpointKm=huge.RangeKm,motionIssue=huge.Issue,shieldPct=hud.Shield,
+                huge=hud.Huge==null?null:hud.Huge.Report(),ageMs=age};
+            run.Publish(Frame,stamp,sample,decision.Reason+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield);
+            return decision;
+        }
         // A diagnostic delegation has no CombatExecutor. Reuse the same
         // capture/authority checks, but never build an input-enabled order.
         object ObserveTactical(int duration){
             var permit=CheckCombatReady(false);
             Monitors=DirectMonitors??channel.CombatMonitors();
+            var run=backgroundCombat;
+            if(run!=null){
+                duration=Math.Min(duration,run.Remaining);
+                if(!HugePanelReader.Ready)audit("combat huge calibration unavailable");
+            }
             var selector=new TargetSelector(PilotRuntime.Current.TargetSelection);
             audit("tactical shadow policy="+Json.Encode(selector.Policy.Report()));
             var watch=System.Diagnostics.Stopwatch.StartNew();
@@ -385,6 +454,11 @@ namespace EveOS
             TargetSelector.Decision last=null;
             try{
                 while(watch.ElapsedMilliseconds<duration){
+                    if(run!=null){
+                        if(run.Stopping){reason="revoked";break;}
+                        ServicePilot(run,null);
+                        if(run.Stopping){reason="revoked";break;}
+                    }
 #if DIRECT_PILOT
                     if(DirectPulse!=null)DirectPulse();
 #endif
@@ -396,24 +470,35 @@ namespace EveOS
                         reason="focus_lost";break;
                     }
                     int captured=checked((int)watch.ElapsedMilliseconds);
+                    long stamp=run==null?0:run.Now;
                     using(var profile=new CombatFrameProfile{FullOverview=true}){
                         Map block;
                         string issue=CaptureObservation(profile,true,true,out block);
                         if(issue!=null){reason=issue;break;}
-                        var rows=OverviewSensor.Read(profile.Image);
-                        if(link.Stopping || permit.Revoked || !channel.Current){reason="revoked";break;}
-                        if(watch.ElapsedMilliseconds>=duration)break;
-                        int age=checked((int)watch.ElapsedMilliseconds)-captured;
-                        if(age>500){reason="invalid_capture";break;}
-                        last=selector.Observe(rows,captured,age);
-                        samples++;
-                        if(last.Stable)stable++;
-                        audit("tactical shadow frame="+Frame+" captured="+captured+
-                            " result="+Json.Encode(last.Report(rows)));
-                        if(rows==null){reason="layout";break;}
+                        if(run!=null){
+                            if(run.Stopping || !channel.Current || link.Stopping){reason="revoked";break;}
+                            last=PublishContacts(run,profile,stamp);
+                            samples++;
+                            if(last.Stable)stable++;
+                        }else{
+                            var rows=OverviewSensor.Read(profile.Image);
+                            if(link.Stopping || permit.Revoked || !channel.Current){reason="revoked";break;}
+                            if(watch.ElapsedMilliseconds>=duration)break;
+                            int age=checked((int)watch.ElapsedMilliseconds)-captured;
+                            if(age>500){reason="invalid_capture";break;}
+                            last=selector.Observe(rows,captured,age);
+                            samples++;
+                            if(last.Stable)stable++;
+                            audit("tactical shadow frame="+Frame+" captured="+captured+
+                                " result="+Json.Encode(last.Report(rows)));
+                            if(rows==null){reason="layout";break;}
+                        }
                     }
                     int delay=(int)Math.Min(100-(watch.ElapsedMilliseconds-captured),duration-watch.ElapsedMilliseconds);
-                    if(delay>0)System.Threading.Thread.Sleep(delay);
+                    if(delay>0){
+                        if(run==null)System.Threading.Thread.Sleep(delay);
+                        else run.Token.WaitHandle.WaitOne(Math.Min(delay,run.Remaining));
+                    }
                 }
             }finally{
                 verified=false;awaitingFrame=true;fullCombatFrame=false;
@@ -464,13 +549,13 @@ namespace EveOS
         }
         Func<long> combatClock;
         bool confirmedObjective;
-        internal string SampleCombat(Func<Map,Map> analyze,bool live=false,Func<System.Drawing.Bitmap,Map> local=null)
+        internal string SampleCombat(Func<Map,Map> analyze,bool live=false,Func<System.Drawing.Bitmap,Map> local=null,CombatVision vision=null)
         {
             confirmedObjective=false;
             using(var profile=new CombatFrameProfile()){
                 string result="fault";
                 try{
-                    result=SampleProfiled(analyze,live,profile,local);
+                    result=SampleProfiled(analyze,live,profile,local,vision);
                     return result;
                 } finally {
                     audit("combat profile="+profile.Csv(profile.Source,result));
@@ -490,7 +575,7 @@ namespace EveOS
             CombatFrameProfile.Mark("jsonParse");
             var raw=Json.Parse(encoded).AsMap();
             var blocks=raw.Items("content",64);
-            if(!profile.FullOverview)profile.Received=combatClock();
+            if(!profile.FullOverview || backgroundCombat!=null && combat!=null)profile.Received=combatClock();
             CombatFrameProfile.Mark("metaParse");
             var meta=Json.Parse((string)blocks[0].AsMap()["text"]).AsMap();
             PilotProgram.Verify(Equals(raw.Get("isError"),false) &&
@@ -518,7 +603,7 @@ namespace EveOS
             else block=blocks[1].AsMap();
             return null;
         }
-        string SampleProfiled(Func<Map,Map> analyze,bool live,CombatFrameProfile profile,Func<System.Drawing.Bitmap,Map> local)
+        string SampleProfiled(Func<Map,Map> analyze,bool live,CombatFrameProfile profile,Func<System.Drawing.Bitmap,Map> local,CombatVision vision)
         {
             var active=combat;
             if(active==null)return "revoked";
@@ -526,11 +611,32 @@ namespace EveOS
                 int captured=checked((int)combatClock());
                 var run=backgroundCombat;
                 long capturedAt=run==null?0:run.Now;
+                if(run!=null)profile.FullOverview=true;
                 Map block;
                 string issue=CaptureObservation(profile,live,local!=null,out block);
                 if(issue!=null)return issue;
                 long received=profile.Received;
+                // Seeing Huge latches this run into observation even if HUD
+                // recognition later flickers. No implicit return to classic input.
+                if(run!=null && run.Tracking){
+                    PublishContacts(run,profile,capturedAt);
+                    return "tracking_only";
+                }
                 var data=local!=null?local(profile.Image):analyze(block);
+                if(data==null && run!=null && vision!=null && channel.Current && !run.Stopping){
+                    string gap=vision.Reason;
+                    if((gap==ShipHud.HugeReason || gap=="highlight" || gap=="overview_occluded" ||
+                        gap=="overview_name_or_type" || gap=="overview_name" || gap=="both_names" ||
+                        gap=="selected_layout" || gap=="selected_name" || gap=="ambiguous_target" ||
+                        gap=="hud_other_target") && active.Reacquire()){
+                        if(gap==ShipHud.HugeReason){
+                            run.TrackOnly();
+                            PublishContacts(run,profile,capturedAt,vision.HugeSample);
+                        }
+                        else run.Publish(Frame,capturedAt,new {decision="reacquire",reason=gap,inputEnabled=false},gap);
+                        return "reacquire";
+                    }
+                }
                 if(data==null){ReleaseCombat();return "unconfirmed";}
                 var observation=data["frame"].AsMap();
                 if(run!=null)observation["revision"]=run.Revision;

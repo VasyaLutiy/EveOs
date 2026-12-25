@@ -104,7 +104,7 @@ namespace EveOS {
                 var done=call(new Map{{"op","exchange"},{"run",second},{"after",0}});
                 var again=done["result"].AsMap();
                 var firstView=((object[])done["events"])[0].AsMap()["data"].AsMap();
-                if(!Equals(firstView["motionReaderVersion"],HugeBench.MotionReaderVersion) ||
+                if(!Equals(firstView["motionReaderVersion"],HugePanelReader.MotionReaderVersion) ||
                     !Equals(firstView["lastPanelDecision"].AsMap().Items("contacts",32)[0].AsMap()["distanceM"],30000))
                     throw new Exception("missing live reader or contact while awaiting confirmation");
                 if(done.Str("state")!="stopped" || done.Str("reason")!="duration" || again.Str("run")!=second ||
@@ -234,7 +234,7 @@ namespace EveOS {
     sealed class HugeShadow {
         const string Root="arcs/architecture-2/a2-08/ar-00/huge-hud";
 #if MOTION_11D
-        const int Reader=HugeBench.MotionReaderVersion;
+        const int Reader=HugePanelReader.MotionReaderVersion;
 #else
         const int Reader=0;
 #endif
@@ -306,13 +306,13 @@ namespace EveOS {
 
         static void Prepare(){
             Thread.CurrentThread.CurrentCulture=CultureInfo.InvariantCulture;
-            HugeBench.PrepareShadow(Root);
+            HugePanelReader.PrepareShadow(Root);
 #if MOTION_11D
-            HugeBench.PrepareMotion();
+            HugePanelReader.PrepareMotion();
 #endif
             int? selected,dx;
             using(var sample=new Bitmap(Path.Combine(Root,"direct","after.png"))){
-                var rows=HugeBench.ShadowRows(sample,out selected,out dx,Reader);
+                var rows=HugePanelReader.ShadowRows(sample,out selected,out dx,Reader);
                 if(rows==null || rows.Length!=2 || selected!=116)throw new InvalidDataException("panel_self_test");
                 new TargetSelector().Observe(rows,0);
             }
@@ -384,13 +384,13 @@ namespace EveOS {
                             if(Due(slot)){
                                 using(var crop=EveWindow.ScaleRegion(native,1920,1008,Panel,false)){
                                     int? selected,dx;
-                                    var contacts=HugeBench.ShadowRows(crop,out selected,out dx,Reader);
+                                    var contacts=HugePanelReader.ShadowRows(crop,out selected,out dx,Reader);
                                     check();
                                     panel=Evaluate(contacts,selected,hud!=null,at,(int)clock.ElapsedMilliseconds-at);
 #if MOTION_11D
                                     // Use the very same native frame for all three panels.
-                                    using(var ship=EveWindow.ScaleRegion(native,1920,1008,HugeBench.ShipArea,false)){
-                                        var sample=HugeBench.MotionSample(ship,lastSelection,selected,hud,()=>(int)clock.ElapsedMilliseconds-at,Reader,dx);
+                                    using(var ship=EveWindow.ScaleRegion(native,1920,1008,HugePanelReader.ShipArea,false)){
+                                        var sample=HugePanelReader.MotionSample(ship,lastSelection,selected,hud,()=>(int)clock.ElapsedMilliseconds-at,Reader,dx);
                                         check();
                                         ship.Save(Path.Combine(dir,"ship-"+slot.ToString("D4")+".png"),ImageFormat.Png);
                                         motionCounts.Add(sample);
@@ -439,7 +439,7 @@ namespace EveOS {
             }
             var summary=new {status="stopped",run=job==null?null:job.Id,reason,dir,observationOnly=true,inputEvents=0,elapsedMs=clock.ElapsedMilliseconds,
 #if MOTION_11D
-                motionReaderVersion=HugeBench.MotionReaderVersion,motionCheck=motionCounts.Report(),
+                motionReaderVersion=HugePanelReader.MotionReaderVersion,motionCheck=motionCounts.Report(),
 #endif
                 recordStartedMs=offset,
                 hudSamples=count,missingHud=missing,maxHudGapMs=maxGap,missedSlots=skipped,overviewSamples=readings,
@@ -511,7 +511,7 @@ namespace EveOS {
                 var saved=record["panel"].AsMap();
                 using(var crop=new Bitmap(Path.Combine(dir,"panel-"+slot.ToString("D4")+".png"))){
                     int? selected,dx;
-                    var rows=HugeBench.ShadowRows(crop,out selected,out dx,readerVersion);
+                    var rows=HugePanelReader.ShadowRows(crop,out selected,out dx,readerVersion);
                     var result=replay.Evaluate(rows,selected,hud,(int)record["atMs"],(int)saved["ageMs"]);
 #if MOTION_11D
                     if(analyzePanels){
@@ -520,8 +520,8 @@ namespace EveOS {
                     }else if(motionCheck!=null && record.Get("motion")!=null){
                         var expected=record["motion"].AsMap();
                         using(var ship=new Bitmap(Path.Combine(dir,"ship-"+slot.ToString("D4")+".png"))){
-                            var measurement=HugeHud.TryRead(ship,HugeBench.ShipArea,120);
-                            var actual=HugeBench.MotionSample(ship,replay.lastSelection,selected,measurement,()=>(int)expected["ageMs"],readerVersion,dx);
+                            var measurement=HugeHud.TryRead(ship,HugePanelReader.ShipArea,120);
+                            var actual=HugePanelReader.MotionSample(ship,replay.lastSelection,selected,measurement,()=>(int)expected["ageMs"],readerVersion,dx);
                             motionCounts.Add(actual);
                             if(Json.Encode(actual)!=Json.Encode(expected)){
                                 differs++;
@@ -537,7 +537,7 @@ namespace EveOS {
                         if(c.Icon==NpcIcon.Unknown || !c.Distance.HasValue || c.Bracket==IncomingAggression.Unknown)continue;
                         contacts++;
                         if(c.Radial.HasValue){radials++;continue;}
-                        string gap=HugeBench.RadialGap(crop,c.Row,dx.Value);
+                        string gap=HugePanelReader.RadialGap(crop,c.Row,dx.Value);
                         if(!gaps.ContainsKey(gap))gaps[gap]=0;
                         gaps[gap]++;
                     }
@@ -583,10 +583,10 @@ namespace EveOS {
                 using(var crop=new Bitmap(Path.Combine(dir,"panel-"+suffix)))
                 using(var ship=new Bitmap(Path.Combine(dir,"ship-"+suffix))){
                     int? selected,dx;
-                    var rows=HugeBench.ShadowRows(crop,out selected,out dx,Reader);
-                    var hud=HugeHud.TryRead(ship,HugeBench.ShipArea,120);
+                    var rows=HugePanelReader.ShadowRows(crop,out selected,out dx,Reader);
+                    var hud=HugeHud.TryRead(ship,HugePanelReader.ShipArea,120);
                     var panel=analysis.Evaluate(rows,selected,hud!=null,at,(int)record["panel"].AsMap()["ageMs"]);
-                    var sample=HugeBench.MotionSample(ship,analysis.lastSelection,selected,hud,
+                    var sample=HugePanelReader.MotionSample(ship,analysis.lastSelection,selected,hud,
                         ()=>(int)record["motion"].AsMap()["ageMs"],Reader,dx);
                     counts.Add(sample);
                     consecutive=sample.Get("block")==null?consecutive+1:0;
@@ -607,7 +607,7 @@ namespace EveOS {
         static void Tests(){
             Prepare();
 #if MOTION_11D
-            HugeBench.CheckMotion(null);
+            HugePanelReader.CheckMotion(null);
             ContactContinuityTests.Check();
 #endif
             string rights=Json.Encode(new {version=1,senior=new[]{"dispatch_pilot"},skills=new string[0],
@@ -673,7 +673,7 @@ namespace EveOS {
                 using(var ship=new Bitmap(Path.Combine(Root,"samples","motion","Keep30Shift-hud.png")))
                 using(var g=Graphics.FromImage(frame)){
                     g.DrawImage(panel,Panel,0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
-                    g.DrawImage(ship,HugeBench.ShipArea,0,0,ship.Width,ship.Height,GraphicsUnit.Pixel);
+                    g.DrawImage(ship,HugePanelReader.ShipArea,0,0,ship.Width,ship.Height,GraphicsUnit.Pixel);
                 }
 #endif
                 Server.TestShadowJob(dir,(run,seconds)=>{
@@ -714,11 +714,11 @@ namespace EveOS {
                     int status=Replay(check);
                     if(analyze)return status==0?AnalyzeMotion(check):status;
                     if(status!=0 || Directory.GetFiles(check,"ship-*.png").Length==0)return status;
-                    HugeBench.CheckMotion(check);
+                    HugePanelReader.CheckMotion(check);
                     return 0;
                 }
                 if(analyze)return 2;
-                Prepare();HugeBench.CheckMotion(check);return 0;
+                Prepare();HugePanelReader.CheckMotion(check);return 0;
             }
 #endif
             if(replay!=null)return Replay(replay,args[0]=="--verify-async",panels);
