@@ -23,7 +23,9 @@
 | Асинхронная дистанция | combat_reflex_async | eveos_combat_reflex_async |
 | Пассивное наблюдение на Huge | combat_shadow, combat_shadow_async у нового пилота с Shadow | Отдельный Shadow не подключён |
 
-При активном async остальные вызовы диспетчера пилота, включая дронов, возвращают `combat_busy`. Используй `exchange` и `stop` и сверяй историю событий. Подтверждение может смениться состоянием поддержания курса до следующего чтения.
+Для сопровождения без команды движения в обычном поручении пропусти target при старте с полным кадром, objective=band, allowed=WE и mwd=false. Проверь trackingOnly и latest.overview. После распознавания Huge этот запуск не выдаёт манёвров даже при пропуске HUD. В latest.huge поле shieldArcWhitePct измеряет видимую белую дугу, точные HP могут оставаться неизвестными. Для чистого наблюдения оставь combat_shadow_async.
+
+Во время combat_reflex_async доступны screenshot, ship_telemetry status/sample и drone status/drone_status. Для разрешённого launch, recall или engage нужен свежий FULL того же запуска с sessionId и sourceFrameId, новый operationId и штатные проверки дронов. Предел 500 мс от захвата. В ограниченной пробе ввод дронам закрыт. Остальные жесты возвращают combat_busy. При отказе не повторяй жест автоматически. Проверяй историю exchange и заверши stop.
 
 Оба каталога учитывают [permissions.json](../../pilot-control/permissions.json). Для манёвра требуются dispatch_pilot, get_window, screenshot, click, shortcut, press_key и reflexes.maneuver. Список reflexes также содержит group для трёх NPC и mwd для одного импульса при наличии E. Пустой или отсутствующий список отключает боевое делегирование. После изменения прав перезапусти соответствующего пилота. В профиле EveElite инструмент включён в список предварительно одобренных.
 
