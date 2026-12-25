@@ -251,6 +251,9 @@ namespace EveOS
                         int slot=(int)sample["slot"];
                         Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason,"input guard "+suffix);
                         measured=vision.HugeSample.Contacts;
+                        var proof=vision.HugeSample.Evidence;
+                        Verify(!proof.CaptionRow.HasValue,"do not bind same-name peers "+suffix);
+                        if(slot==165)Verify(proof.SelectedM==6987 && vision.HugeSample.RangeKm==25,"separate item and setpoint");
                         var choice=pixels.Observe(measured,(int)sample["atMs"],(int)sample["panel"].AsMap()["ageMs"]);
                         count++;
                         if(vision.HugeLayout==null){
@@ -551,9 +554,19 @@ namespace EveOS
                 Verify(t.Change(empty).Str("reason")=="observation_only","no implicit arm");
                 using(var g=Graphics.FromImage(t.panel.TestBoard))
                 using(var panel=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Keep30Shift-panel.png"))
+                using(var ship=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Keep30Shift-hud.png")){
+                    g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
                     g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+                }
                 var seen=t.Wait(x=>Equals(x["latest"].AsMap()["overview"].AsMap()["decision"].AsMap()["stable"],true));
                 Verify(t.owner.Effects==0 && seen["latest"].AsMap().Get("huge")!=null,"anonymous Huge");
+                var snapshot=seen["latest"].AsMap();
+                var motion=snapshot["motion"].AsMap();
+                Verify(Equals(snapshot["hudTargetConfirmed"],true) && Equals(snapshot["inputEnabled"],false) &&
+                    Equals(snapshot["velocityColumnsDx"],-3) && Equals(motion["ownSpeedMps"],118) &&
+                    Equals(motion["selectedM"],30000) && motion["motionTargetRef"]!=null &&
+                    Equals(motion["motionTargetRef"],snapshot["overview"].AsMap()["decision"].AsMap()["selectedRef"]),
+                    "shared target binding without input");
                 var invalid=t.Call(new Map{{"action","recall"}},"drone");
                 Verify(invalid.Str("reason")=="fresh_full_frame_required","stale drone");
                 var image=t.Call(new Map(),"screenshot");

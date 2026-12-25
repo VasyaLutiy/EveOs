@@ -250,6 +250,7 @@ namespace EveOS {
         object lastPanelDecision;
 #if MOTION_11D
         TargetSelector.Decision lastSelection;
+        readonly HugePanelReader.MotionState motionState=new HugePanelReader.MotionState();
 #endif
         // Overview supplies the selected contact's range and radial. The live
         // readout under Selected Item may lag and is logged independently.
@@ -391,7 +392,8 @@ namespace EveOS {
 #if MOTION_11D
                                     // Use the very same native frame for all three panels.
                                     using(var ship=EveWindow.ScaleRegion(native,1920,1008,HugePanelReader.ShipArea,false)){
-                                        var sample=HugePanelReader.MotionSample(ship,lastSelection,selected,hud,()=>(int)clock.ElapsedMilliseconds-at,Reader,dx);
+                                        var sample=HugePanelReader.MotionSample(ship,lastSelection,selected,hud,()=>(int)clock.ElapsedMilliseconds-at,Reader,dx,
+                                            crop,contacts,motionState,at);
                                         check();
                                         ship.Save(Path.Combine(dir,"ship-"+slot.ToString("D4")+".png"),ImageFormat.Png);
                                         motionCounts.Add(sample);
@@ -410,7 +412,9 @@ namespace EveOS {
                             processingMs=clock.ElapsedMilliseconds-at,hud=hud==null?null:hud.Report(),panel}));
                         check();
                         if(job!=null){
+                            long now=clock.ElapsedMilliseconds;
                             var sample=new {hud=hud==null?null:hud.Report(),overviewSamples=readings,
+                                hudCapturedMs=offset+at,hudAgeMs=now-at,panelAgeMs=lastPanel<0?(long?)null:now-lastPanel,
 #if MOTION_11D
                                 motionReaderVersion=Reader,motion=motionCounts.Last,paired=motionCounts.Paired,consistent=motionCounts.Consistent,
 #endif
@@ -418,7 +422,7 @@ namespace EveOS {
                                 proposedW,proposedE,missingHud=missing,inputEvents=0};
                             job.Publish(slot+1,offset+at,sample,previous+"/"+(hud==null?"missing":hud.Arcs[0])+
 #if MOTION_11D
-                                (motionCounts.Last==null?"":"/"+motionCounts.Last["mode"]+"/"+motionCounts.Last["setpointKm"]+"/"+motionCounts.Last["block"])+
+                                (motionCounts.Last==null?"":"/"+motionCounts.Last["mode"]+"/"+motionCounts.Last["setpointKm"]+"/"+motionCounts.Last["block"]+"/"+motionState.Target+"/"+motionState.Reason+"/"+(motionState.UnknownMs>=2000))+
 #endif
                                 "/"+proposals+"/"+panelRadialGap);
                         }
@@ -522,7 +526,8 @@ namespace EveOS {
                         var expected=record["motion"].AsMap();
                         using(var ship=new Bitmap(Path.Combine(dir,"ship-"+slot.ToString("D4")+".png"))){
                             var measurement=HugeHud.TryRead(ship,HugePanelReader.ShipArea,120);
-                            var actual=HugePanelReader.MotionSample(ship,replay.lastSelection,selected,measurement,()=>(int)expected["ageMs"],readerVersion,dx);
+                            var actual=HugePanelReader.MotionSample(ship,replay.lastSelection,selected,measurement,()=>(int)expected["ageMs"],readerVersion,dx,
+                                crop,rows,replay.motionState,(int)record["atMs"]);
                             motionCounts.Add(actual);
                             if(Json.Encode(actual)!=Json.Encode(expected)){
                                 differs++;
@@ -588,7 +593,7 @@ namespace EveOS {
                     var hud=HugeHud.TryRead(ship,HugePanelReader.ShipArea,120);
                     var panel=analysis.Evaluate(rows,selected,hud!=null,at,(int)record["panel"].AsMap()["ageMs"]);
                     var sample=HugePanelReader.MotionSample(ship,analysis.lastSelection,selected,hud,
-                        ()=>(int)record["motion"].AsMap()["ageMs"],Reader,dx);
+                        ()=>(int)record["motion"].AsMap()["ageMs"],Reader,dx,crop,rows,analysis.motionState,at);
                     counts.Add(sample);
                     consecutive=sample.Get("block")==null?consecutive+1:0;
                     longest=Math.Max(longest,consecutive);
@@ -690,7 +695,8 @@ namespace EveOS {
                 Verify(Equals(result["overviewSamples"],motion["paired"]) && (int)motion["consistent"]>0 &&
                     latest.Str("mode")=="E" && Equals(latest["setpointKm"],30) &&
                     Equals(latest["velocityColumnsDx"],-3) && latest.Str("bandIfSameTarget")=="maintain" &&
-                    Equals(latest["hudTargetConfirmed"],false) && Equals(motion["inputEnabled"],false),"paired preview");
+                    Equals(latest["hudTargetConfirmed"],true) && latest.Get("motionTargetRef")!=null &&
+                    Equals(latest["motionTargetRef"],latest["selectedRef"]) && Equals(motion["inputEnabled"],false),"paired preview "+Json.Encode(latest));
                 Verify(Replay(asyncDir,true)==0,"paired replay");
 #endif
             }
@@ -723,7 +729,10 @@ namespace EveOS {
             }
 #endif
             if(replay!=null)return Replay(replay,args[0]=="--verify-async",panels);
-            if(args[0]=="--test")Tests();
+            if(args[0]=="--test"){
+                try{Tests();}
+                catch(Exception error){Console.Error.WriteLine(error);return 1;}
+            }
             else if(args[0]=="--capture" || args[0]=="--pilot-capture")Server.ServeShadow(args[0]=="--pilot-capture");
             else return 2;
             return 0;
