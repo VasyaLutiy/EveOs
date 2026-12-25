@@ -6,8 +6,10 @@ namespace EveOS {
     internal sealed class TargetSelector {
         internal const string Target="Any hostile NPC";
         internal readonly TargetSelectionPolicy Policy;
-        internal TargetSelector(TargetSelectionPolicy policy=null){
+        readonly bool legacy;
+        internal TargetSelector(TargetSelectionPolicy policy=null,bool legacy=false){
             Policy=policy??TargetSelectionPolicy.Default;
+            this.legacy=legacy;
         }
         const int FreshMs=500;
         // Reuse the band policy without arming a controller. A prediction
@@ -55,7 +57,7 @@ namespace EveOS {
 
         // Short-lived correspondence only for filtering flicker and requiring
         // two consistent decisions. A row number is never an object ID.
-        static int Residual(Candidate old,Candidate now,int ms){
+        int Residual(Candidate old,Candidate now,int ms){
             var a=old.Contact;var b=now.Contact;
             if(a.Icon!=b.Icon ||
                 (a.Radial.HasValue && b.Radial.HasValue && Math.Abs(a.Radial.Value-b.Radial.Value)>1000) ||
@@ -63,7 +65,8 @@ namespace EveOS {
                 return int.MaxValue;
             int expected=a.Radial.HasValue?CombatReflex.Project(a.Distance.Value,a.Radial.Value,ms):a.Distance.Value;
             int delta=Math.Abs(expected-b.Distance.Value);
-            return delta<=2500?delta:int.MaxValue;
+            if(delta>2500 || (!legacy && !OverviewSensor.SameType(a.TypeMark,b.TypeMark)))return int.MaxValue;
+            return delta;
         }
         Candidate Match(Candidate current,Candidate[] frame,int ms){
             Candidate closest=null;
@@ -93,11 +96,6 @@ namespace EveOS {
                 c.Distance>0 && c.Distance<=500000 && !(c.Radial < -10000 || c.Radial>10000) &&
                 !(c.Velocity<0 || c.Velocity>10000)).Select(c=>new Candidate{Contact=c,State=c.Bracket}).ToArray();
             var result=new Decision{Candidates=eligible};
-            if(eligible.Length==0){
-                previous=new Candidate[0];previousBest=null;
-                result.Reason="no_candidate";
-                return result;
-            }
             // Carry a disappeared bracket for just one fresh frame. A positive
             // red -> yellow transition is immediate. Never carry mixed pixels.
             foreach(var c in eligible)if(c.State==IncomingAggression.NoneObserved){
@@ -115,9 +113,13 @@ namespace EveOS {
                     c.InBandRisk=Math.Min(c.Forecast,d)<=Policy.ThreatM;
                 }
             }
-            if(rows.Count(c=>c.Selected)>1){
+            // Losing an aggressor's range does not prove the other NPC is
+            // now the best target. Keep measured peers in the report only.
+            bool incomplete=!legacy && rows.Any(c=>c.Icon!=NpcIcon.Unknown &&
+                c.Bracket>=IncomingAggression.Locked && !(c.Distance>0 && c.Distance<=500000));
+            if(incomplete || eligible.Length==0 || rows.Count(c=>c.Selected)>1){
                 previous=new Candidate[0];previousBest=null;
-                result.Reason="ambiguous_selection";
+                result.Reason=incomplete?"incomplete_threat":eligible.Length==0?"no_candidate":"ambiguous_selection";
                 return result;
             }
             var best=eligible.OrderByDescending(c=>c.State).ThenByDescending(c=>c.InBandRisk)

@@ -17,10 +17,54 @@ namespace EveOS {
         internal IncomingAggression Bracket;
         internal int? Distance,Velocity,Radial;
         internal bool Selected;
+        internal byte[] TypeMark;
     }
 
     internal static class OverviewSensor {
         const int IconX=1398;
+        // The intersection of the calibrated Type columns excludes Name and Size.
+        // Compare glyph silhouettes, never OCR text or a whitelist. A matching
+        // visible prefix is only supporting evidence, not a unique ship ID.
+        internal static byte[] ReadType(Bitmap b,int row){
+            const int width=58,height=13;
+            var ink=new byte[width*height];
+            int peak=0;
+            for(int i=0;i<height;i++){
+                int bg=255;
+                int start=i*width;
+                for(int j=0;j<width;j++){
+                    byte g=b.GetPixel(1565+j,row-6+i).G;
+                    ink[start+j]=g;
+                    bg=Math.Min(bg,(int)g);
+                }
+                // Remove row highlight and the local panel background.
+                for(int j=start;j<start+width;j++){
+                    ink[j]-=(byte)bg;
+                    peak=Math.Max(peak,(int)ink[j]);
+                }
+            }
+            if(peak<60)return new byte[0];
+            int count=0;
+            for(int i=0;i<ink.Length;i++){
+                ink[i]=(byte)(ink[i]*2>=peak?1:0);
+                count+=ink[i];
+            }
+            return count>=20?ink:new byte[0];
+        }
+        internal static bool SameType(byte[] a,byte[] b){
+            // Null pairs are pre-extracted numeric observations without pixels.
+            // A measured but unreadable Type is an empty mark and cannot match.
+            if(a==null || b==null)return a==b;
+            if(a.Length==0 || a.Length!=b.Length)return false;
+            int total=0,changed=0;
+            for(int i=0;i<a.Length;i++){
+                total+=a[i]+b[i];
+                changed+=a[i]^b[i];
+            }
+            // The same glyphs on the two differently highlighted fixture rows
+            // score 0.846 Dice after antialiasing. Leave a small margin.
+            return changed*100<=total*18;
+        }
         static bool Red(Color c){
             return c.R>=45 && c.R-c.G>=34 && c.R-c.B>=34;
         }
@@ -119,6 +163,7 @@ namespace EveOS {
                 var c=new OverviewContact{Row=y,Icon=icon,Bracket=ReadBracket(b,y),
                     Selected=CombatVision.Highlight(b,y)};
                 if(icon!=NpcIcon.Unknown){
+                    c.TypeMark=ReadType(b,y);
                     c.Distance=CombatNumbers.OverviewDistance(b,y,compact);
                     c.Velocity=CombatNumbers.OverviewSpeed(b,y,compact,false);
                     c.Radial=CombatNumbers.OverviewSpeed(b,y,compact,true);
