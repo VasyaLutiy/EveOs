@@ -53,7 +53,7 @@ namespace EveOS
                 (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. ")+
                 "For maneuver on classic HUD specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
                 "Use objective band, allowed WE, mwd false. Verify both defaults 30 km. D-scan idle. "+
-                "During delegation use latest for shield and contacts. Screenshot, ship_telemetry status and drone status remain available. "+
+                "During delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
                 (trial?"":"For separately authorized drone input use this run's FULL screenshot within 500 ms. Never retry uncertain input. ")+
                 "To narrow once to keep on the same NPC, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame from a recent exchange and change {objective:keep,allowed:E}. Verify applied revision and HUD separately. ")+
                 "op=start requires unique requestId and durationSec. Accepted is a receipt only. Poll via op=exchange with run and after=0 then through, or op=stop with run. Read until stopped. Stop ends delegation, not the ship's course. Never repeat interrupted input.",
@@ -190,7 +190,7 @@ namespace EveOS
             string action=args.Get("action") as string;
             if(name!="screenshot" && !(name=="drone" && (action=="status" || action=="drone_status" ||
                 action=="recall" || action=="launch" || action=="engage")) &&
-                !(name=="ship_telemetry" && action=="status"))return Server.AsyncDenied("combat_busy");
+                !(name=="ship_telemetry" && (action=="status" || action=="sample")))return Server.AsyncDenied("combat_busy");
             lock(sync){
                 if(shadow || thread==null || queued!=null || Done || Stopping || stop!=null)
                     return Server.AsyncDenied("combat_busy");

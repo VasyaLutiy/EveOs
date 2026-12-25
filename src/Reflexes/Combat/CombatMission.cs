@@ -328,9 +328,11 @@ namespace EveOS
                     },pulse);
                 while(!exec.Stopped && watch.ElapsedMilliseconds<duration){
                     if(run!=null){
-                        if(run.Stopping || link.Stopping || !channel.Current){reason="revoked";break;}
+                        if(link.Stopping || !channel.Current){reason="revoked";break;}
+                        if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                         ServicePilot(run,exec);
-                        if(run.Stopping || !channel.Current){reason="revoked";break;}
+                        if(!channel.Current){reason="revoked";break;}
+                        if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                         run.Boundary(exec);
                     }
                     long start=watch.ElapsedMilliseconds;
@@ -455,9 +457,9 @@ namespace EveOS
             try{
                 while(watch.ElapsedMilliseconds<duration){
                     if(run!=null){
-                        if(run.Stopping){reason="revoked";break;}
+                        if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                         ServicePilot(run,null);
-                        if(run.Stopping){reason="revoked";break;}
+                        if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                     }
 #if DIRECT_PILOT
                     if(DirectPulse!=null)DirectPulse();
@@ -476,7 +478,8 @@ namespace EveOS
                         string issue=CaptureObservation(profile,true,true,out block);
                         if(issue!=null){reason=issue;break;}
                         if(run!=null){
-                            if(run.Stopping || !channel.Current || link.Stopping){reason="revoked";break;}
+                            if(!channel.Current || link.Stopping){reason="revoked";break;}
+                            if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                             last=PublishContacts(run,profile,stamp);
                             samples++;
                             if(last.Stable)stable++;
