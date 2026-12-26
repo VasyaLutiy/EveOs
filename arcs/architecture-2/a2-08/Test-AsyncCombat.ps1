@@ -1,7 +1,8 @@
 # Offline only. Reuse the exact production compiler inputs with a Demo device.
-param([switch]$Long,[switch]$Readiness,[string]$PanelLog,[string]$Replay54)
+param([switch]$Long,[switch]$Readiness,[string]$PanelLog,[string]$Replay54,[switch]$Step0)
 $ErrorActionPreference='Stop'
 if(($Long -and $Readiness) -or ($Replay54 -and ($Long -or $Readiness))){throw 'Run -Long, -Readiness and -Replay54 separately'}
+if($Step0 -and ($Long -or $Readiness -or $Replay54 -or $PanelLog)){throw 'Run -Step0 separately'}
 if($Replay54){$Replay54=(Resolve-Path -LiteralPath $Replay54).ProviderPath}
 if($PanelLog){
     if(!$Readiness){throw '-PanelLog requires -Readiness'}
@@ -24,6 +25,7 @@ try {
         if($LASTEXITCODE){throw "Compilation failed for $entry"}
         if($Replay54){& ".\$out" --replay54 $Replay54}
         elseif($Readiness -and $PanelLog){& ".\$out" $PanelLog}
+        elseif($Step0){& ".\$out" --step0}
         elseif($Long){& ".\$out" --long}
         else{& ".\$out"}
         if($LASTEXITCODE){throw "Async test failed for $entry"}

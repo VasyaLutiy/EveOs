@@ -50,7 +50,7 @@ namespace EveOS
                 (trial?"One restricted trial. Single named Blood NPC only. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
                 "Astero 317 only. Huge never grants movement. "+
-                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. ")+
+                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout) and result.effects. ")+
                 "For maneuver on classic HUD specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
                 "Use objective band, allowed WE, mwd false. Verify both defaults 30 km. D-scan idle. "+
                 "During delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
@@ -159,6 +159,35 @@ namespace EveOS
         }
     }
 
+    // Only targetless tracking. Store two durations per sample for at most
+    // 120 seconds, then sort once at completion, never during exchange.
+    sealed class TrackingTiming
+    {
+        readonly List<long> ages=new List<long>(),gaps=new List<long>();
+        int invalidCapture,layout;
+        internal void Add(long age,long? gap,string reason){
+            ages.Add(age);
+            if(gap.HasValue)gaps.Add(gap.Value);
+            if(reason=="invalid_capture")invalidCapture++;
+            if(reason=="layout")layout++;
+        }
+        // Nearest rank. No interval exists until the second capture.
+        static object Distribution(List<long> values){
+            values.Sort();
+            int n=values.Count;
+            return new {count=n,p50Ms=n==0?(long?)null:values[(n-1)/2],
+                p95Ms=n==0?(long?)null:values[(95*n-1)/100],maxMs=n==0?(long?)null:values[n-1],
+                over500=values.Count(x=>x>500),over700=values.Count(x=>x>700)};
+        }
+        internal object Report(){
+            // git archive substitutes the commit at packaging time. A plain
+            // checkout must not claim the current HEAD for an older binary.
+            string stamp="$Format:%H$";
+            return new {buildCommit=stamp.Length==40?stamp:null,age=Distribution(ages),
+                gap=Distribution(gaps),invalidCapture,layout};
+        }
+    }
+
     sealed class CombatRun
     {
         readonly object sync=new object();
@@ -239,6 +268,7 @@ namespace EveOS
         long captured=-1,maxGap,finished,deliveredAt=-1,stopAt=-1;
         Map result;
         object latest,changeReceipt;
+        readonly TrackingTiming timing;
         string changeId;
         int changeFrame;
         long changeUntil;
@@ -256,6 +286,7 @@ namespace EveOS
 
         internal CombatRun(Map args,int duration,bool passive,Func<CombatRun,Map> body){
             tracking=!passive && (!args.ContainsKey("target") || Equals(args.Get("target"),TargetSelector.Target));
+            if(tracking)timing=new TrackingTiming();
             start=new Map(args);limit=duration;shadow=passive;execute=body;
             Receipt=Session.Report(new {state="accepted",run=Id,requestId=args.Str("requestId"),
                 revision=1,targetEpoch=1,after=0,limitMs=limit,observationOnly=shadow,trackingOnly=tracking},false);
@@ -303,6 +334,7 @@ namespace EveOS
         }
         void Finish(string reason,Map final){
             result=final;finished=Now;
+            if(timing!=null && result!=null)result["timing"]=timing.Report();
             if(stop==null)stop=reason;
             if(pending){pending=false;Event("change_cancelled",null);}
             Event("stopped",new {reason=stop});
@@ -344,9 +376,10 @@ namespace EveOS
             if(events.Count==64)events.Dequeue();
             events.Enqueue(new {seq=++seq,ms=Now,frameSeq=frame,capturedMs=captured,revision,kind,data});
         }
-        internal void Publish(int id,long at,object observation,string transition){
+        internal void Publish(int id,long at,object observation,string transition,string reason=null){
             lock(sync){
                 if(Done)return;
+                if(timing!=null)timing.Add(Now-at,captured<0?(long?)null:at-captured,reason);
                 if(captured>=0)maxGap=Math.Max(maxGap,at-captured);
                 frame=id;captured=at;latest=observation;count++;
                 if(transition!=signature){signature=transition;Event("observation",observation);}
