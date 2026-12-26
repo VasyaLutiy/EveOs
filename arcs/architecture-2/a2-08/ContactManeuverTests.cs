@@ -164,7 +164,49 @@ namespace EveOS
                 name+": expected "+status+"/"+clicks+"/"+keys+" got "+b.Clicks+"/"+sent+" "+Json.Encode(b.Order.Report()));
             Console.WriteLine("PASS "+Host+" contact: "+name);
         }
+        // Live cards labelled by eye. The images stay local, see samples.
+        static string Cards(Bitmap part){
+            return String.Join(" ",HugePanelReader.ReadCardArea(part).Select(c=>c.Covered?"covered":
+                (c.Active==null?"?":c.Active.Value?"A":"")+(c.Distance.HasValue?c.Distance.ToString():"null")));
+        }
+        static void TargetCards(){
+            Verify(HugePanelReader.Ready,"calibration");
+            const string dir="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/";
+            // Rightmost card first. A marks the active card.
+            var gold=new Dictionary<string,string>{
+                {"one-far","A37000"},{"one-near","A4667"},{"twin-right","A14000 6483"},{"twin-left","13000 A6483"},
+                {"twin-close","7733 A7702"},{"twin-zero","A6101 6550"},{"twin-line","A8372 5011"},{"twin-late","9062 A5152"},
+                // Second recording: a grid line, five digit metres, a kill, a menu, a lock in progress.
+                {"grid-line","A4566"},{"metres-five","A10000"},{"before-death","4491 Anull"},{"after-death","A4491"},{"menu","Anull"},{"locking","A6913"},{"locked","A6913 9868"},
+                {"two-lines-one","A17000"},{"two-lines","5118 A4345"},{"two-lines-right","A5036 8256"},
+                // Tooltips over the first card, over both its lines, over the whole pair.
+                {"hidden-all","covered"},{"hidden-text","?null"},{"hidden-first","covered ?6237"}};
+            foreach(var g in gold)using(var image=new Bitmap(dir+g.Key+".png")){
+                string seen=Cards(image);
+                Verify(seen==g.Value,"card "+g.Key+" "+seen+" expected "+g.Value);
+            }
+            using(var image=new Bitmap(dir+"twin-right.png"))
+            using(var empty=new Bitmap(image.Width,image.Height,System.Drawing.Imaging.PixelFormat.Format24bppRgb)){
+                Verify(Cards(empty)=="","empty space has no cards");
+                using(var both=new Bitmap(image))using(var g=Graphics.FromImage(both)){
+                    g.DrawImage(image,new Rectangle(397,0,88,140),new Rectangle(485,0,88,140),GraphicsUnit.Pixel);
+                    Verify(Cards(both)=="?14000 ?14000","two active cards prove nothing "+Cards(both));
+                }
+                using(var gap=new Bitmap(image))using(var g=Graphics.FromImage(gap)){
+                    g.FillRectangle(Brushes.Black,485,0,90,140);
+                    Verify(Cards(gap)=="covered ?6483","a hole on the right is a hidden card "+Cards(gap));
+                }
+                using(var full=new Bitmap(1920,1008,System.Drawing.Imaging.PixelFormat.Format24bppRgb))using(var g=Graphics.FromImage(full)){
+                    g.DrawImage(image,HugePanelReader.CardArea.X,0,image.Width,image.Height);
+                    var cards=HugePanelReader.ReadCards(full);
+                    Verify(cards.Length==2 && cards[0].Portrait==new Point(1469,38) && cards[1].Portrait==new Point(1381,38),"portrait point");
+                }
+                Verify(HugePanelReader.ReadCards(image)==null,"other client size is unreadable");
+            }
+            Console.WriteLine("PASS "+Host+" contact: target cards, "+gold.Count+" live samples, active card, distance, hidden cards");
+        }
         static void ContactManeuvers(){
+            TargetCards();
             ContactScene.Npc a,z;
             using(var b=new ContactBench("Approach",a=ContactScene.Far())){
                 b.Assign(a);
