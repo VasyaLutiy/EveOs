@@ -18,12 +18,13 @@ namespace EveOS
         internal sealed class Foe {
             internal double At,Closing;
             internal int? Speed=1500;
-            internal bool NoRadial,NoSpeed,NoDistance,Selected;
+            internal bool NoRadial,NoSpeed,NoDistance,Selected,Still;
             internal int Slot=-1;
         }
         internal readonly List<Foe> Foes=new List<Foe>();
         internal readonly ChaseRule Rule;
-        internal readonly List<ChaseRule.Proposal> Made=new List<ChaseRule.Proposal>();
+        // That somebody is there is said apart from what to do about a chase.
+        internal readonly List<ChaseRule.Proposal> Made=new List<ChaseRule.Proposal>(),Present=new List<ChaseRule.Proposal>();
         internal ChaseRule.Proposal Seen;
         internal long Now=1000;
         internal string Mode="Q";
@@ -44,11 +45,11 @@ namespace EveOS
             Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
                 Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
-                    Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed?null:f.Speed,
-                    Radial=f.NoRadial?(int?)null:-(int)f.Closing}).ToArray(),
+                    Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed||f.Still?null:f.Speed,Immobile=f.Still?true:f.NoSpeed&&f.NoRadial?(bool?)null:false,
+                    Radial=f.NoRadial||f.Still?(int?)null:-(int)f.Closing}).ToArray(),
                 Cards=NoCards?null:Foes.Where(f=>f.Slot>=0).OrderBy(f=>f.Slot).Select(f=>new TargetCard{Slot=f.Slot,
                     Distance=Print(f.At),Active=f.Slot==0}).ToArray()});
-            if(Seen.Act!=Act.None)Made.Add(Seen);
+            if(Seen.Act!=Act.None)(Seen.Reason=="threat_present"?Present:Made).Add(Seen);
             return Seen;
         }
         internal void Run(int ms){for(int t=0;t<ms;t+=300)Step();}
@@ -115,6 +116,60 @@ namespace EveOS
                 same("covered numbers",table(panel,HugePanelReader.MotionReaderVersion),"H 12000 250 617; H ? ? ?; H ? ? ?; H 13000 249 193; H 15000 132 347");
             }
             ChasePass("a red icon of any shape is an enemy with its numbers, structures cannot move, other colours and covered numbers are told apart");
+        }
+
+        // That somebody is there, whoever moves and whatever could be read.
+        static void Threats(){
+            ChaseBench b=new ChaseBench{Own=5000};
+            for(int i=0;i<5;i++)b.Add(1091+i,0,0,-1).NoRadial=true;
+            b.Step();
+            Verify(b.Present.Count==0 && b.Seen.Threats.Seen==5,"one picture announces nothing");
+            b.Run(3000);
+            Verify(b.Present.Count==1 && b.Present[0].At-1300<=ChaseRule.RefreshMs && b.Present[0].Act==Act.TellPilot && b.Present[0].Threats.NearestM==1091000 && b.Made.Count==0,
+                "seen from the warp "+Json.Encode(b.Present.Select(x=>x.Report())));
+            ChasePass("enemies on the list are reported once, on the second picture, before anybody comes");
+
+            // Enemies with every number covered are no empty list, and neither
+            // is a list that could not be read.
+            b=new ChaseBench();
+            var foe=b.Add(20,0,200,-1);foe.NoDistance=foe.NoSpeed=foe.NoRadial=true;
+            b.Run(1200);
+            Verify(b.Present.Count==1 && b.Seen.Reason=="distance_unread" && b.Seen.Threats.Seen==1 && b.Seen.Threats.DistanceUnread==1 && !b.Seen.Threats.NearestM.HasValue,
+                "numbers unread "+Json.Encode(b.Seen.Report()));
+            b.Foes.Clear();b.Step();
+            Verify(b.Seen.Reason=="no_rows_visible" && b.Seen.Threats.Seen==0,"empty list "+b.Seen.Reason);
+            var none=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000}).Observe(new ChaseRule.Observation{At=5});
+            Verify(none.Reason=="overview_unread" && none.Threats==null,"unread list "+none.Reason);
+            // The list flickers, then the enemies are gone and others come.
+            b.Foes.Add(foe);b.Run(1200);
+            Verify(b.Present.Count==1,"a short gap is not an end");
+            b.Foes.Clear();b.Run(6000);b.Foes.Add(foe);b.Run(1200);
+            Verify(b.Present.Count==2,"a new threat is news");
+            ChasePass("unread list, empty list and enemies without numbers are three different answers");
+
+            // Structures are a threat and never a chaser, near or unread.
+            b=new ChaseBench();
+            var tower=b.Add(20,420,null,-1);tower.Still=true;
+            b.Run(9000);
+            Verify(b.Present.Count==1 && b.Present[0].Threats.Structures==1 && b.Made.Count==0 && b.Seen.Reason=="structures_only","tower "+b.Seen.Reason);
+            tower.NoDistance=true;
+            b.Add(45,1400,1600,0);b.First(12000);
+            Chase(b,Act.Keep,"no_keep_order",0,"a chaser behind an unread tower");
+            Verify(b.Made[0].Threats.Seen==2 && b.Made[0].EnemyMps==1600,"the ship, not the tower");
+            // A ship and a tower at one distance keep their identities.
+            b=new ChaseBench();
+            tower=b.Add(27,0,null,-1);tower.Still=true;
+            var ship=b.Add(33,1400,1600,-1);b.First(1500);int first=b.Made[0].Enemy.Value;
+            b.Run(6000);
+            Verify(b.Seen.Enemy==first,"passing a tower "+Json.Encode(b.Seen.Report()));
+            // Whoever is already in a proposal is not announced again.
+            b=new ChaseBench();
+            b.Add(28,1400,1600,0);b.Run(3000);
+            Verify(b.Made.Count==1 && b.Present.Count==0,"Keep already says it");
+            b=new ChaseBench(new ChaseRule.Intent{CruiseMps=423,Until=500});
+            b.Add(28,0,200,0);b.Run(3000);
+            Verify(b.Present.Count==0,"expired");
+            ChasePass("a structure is a threat, blocks nothing and is never the one who comes");
         }
 
         static void ChaseRules(){
@@ -288,14 +343,16 @@ namespace EveOS
             ChasePass("a ship that stands still follows no order, one unread frame does not restart the confirmation");
 
             // A tab lists only what its filter lets through.
-            var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact(),new OverviewContact{Selected=true}};
-            Verify(ChaseRule.Enemies(null)==null && ChaseRule.Enemies(rows).Single()==rows[0],"stations and wrecks are not enemies");
+            var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact{Hostile=true},new OverviewContact(),new OverviewContact{Selected=true}};
+            Verify(ChaseRule.Enemies(null)==null && ChaseRule.Enemies(rows).SequenceEqual(rows.Take(2)),"stations and wrecks are not enemies");
             b=new ChaseBench();
             near=b.Add(28,1400,1600,0);b.Run(1500);b.Rule.TakeRecords();b.Made.Clear();
             b.Foes.Clear();b.Run(3000);
             Verify(b.Made.Count==0 && b.Seen.Reason=="no_rows_visible" && b.Rule.TakeRecords().All(x=>x.Kind!=ChaseRule.Kind.Threat),
                 "an empty table is not safety "+b.Seen.Reason);
             ChasePass("rows without an enemy icon are left out, an empty table is unknown and never safe");
+
+            Threats();
 
             // Somebody slow and near, a dash from behind.
             b=new ChaseBench{Mode=null,Caption=HugePanelReader.CaptionState.None,Own=0};
@@ -323,7 +380,8 @@ namespace EveOS
 
             // One press per cycle, whatever the icon shows meanwhile.
             b=new ChaseBench();
-            near=b.Add(31,1000,1600,0);
+            near=b.Add(60,0,1600,0);b.Run(900);
+            near.At=31000;near.Closing=1000;
             b.Step();b.Keep(near);
             Verify(b.Step().Reason=="order_settling","a caption of one frame is a hint "+b.Seen.Reason);
             Verify(b.First(6000).Act==Act.Mwd,"first press");

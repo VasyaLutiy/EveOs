@@ -10,6 +10,10 @@ namespace EveOS
     // Enemies. A tab shows only what its filter lists, so an empty table never
     // means that nobody is there.
     //
+    // Two questions, answered apart. Is there a threat: any enemy, also a
+    // structure and one whose numbers are unread. Is somebody catching up: only
+    // ships with numbers, since structures cannot move.
+    //
     // Names repeat, so identity is run-local:
     // - An enemy is its distance carried forward by radial speed. The selection
     //   highlight decides between two that pass within 500 m. Otherwise the
@@ -65,10 +69,26 @@ namespace EveOS
         internal enum Act { None, Keep, Mwd, TellPilot }
         internal enum Propulsion { Unknown, Mwd, Afterburner }
 
-        // Stations, gates, structures and wrecks have other icons. Null rows
-        // stay null, an enemy whose icon is covered is missing here.
+        // Stations, gates and wrecks are not red. Null rows stay null, an enemy
+        // whose icon is covered is missing here.
         internal static OverviewContact[] Enemies(OverviewContact[] rows){
-            return rows==null?null:rows.Where(r=>r.Icon!=NpcIcon.Unknown).ToArray();
+            return rows==null?null:rows.Where(r=>r.Hostile || r.Icon!=NpcIcon.Unknown).ToArray();
+        }
+        // What is on the list, whoever moves. Null when the list was not read,
+        // Seen = 0 when it was read and shows no enemy.
+        internal sealed class Presence {
+            internal int Seen,Structures,DistanceUnread,Targeting,Aggressing;
+            internal int? NearestM;
+            internal static Presence Of(OverviewContact[] rows){
+                return rows==null?null:new Presence{Seen=rows.Length,Structures=rows.Count(r=>r.Immobile==true),
+                    DistanceUnread=rows.Count(r=>!r.Distance.HasValue),NearestM=rows.Min(r=>r.Distance),
+                    Targeting=rows.Count(r=>r.Bracket==IncomingAggression.Locked),
+                    Aggressing=rows.Count(r=>r.Bracket==IncomingAggression.Aggressing)};
+            }
+            internal object Report(){
+                return new {seen=Seen,structures=Structures,distanceUnread=DistanceUnread,nearestM=NearestM,
+                    targeting=Targeting,aggressing=Aggressing};
+            }
         }
 
         internal sealed class Intent {
@@ -118,11 +138,13 @@ namespace EveOS
             // No reading gives a bearing. Only our own share of the closing
             // speed can prove that the ship flies towards another enemy.
             internal string Direction="unknown";
+            internal Presence Threats;
             internal object Report(){
                 return new {act=Act.ToString(),reason=Reason,atMs=At,enemyRef=Enemy,cardRef=CardRef,slot=Slot,
                     distanceM=DistanceM,closingMps=ClosingMps,closingFrom=ClosingFrom,forecastM=ForecastM,
                     enemyMps=EnemyMps,enemyFrom=EnemyFrom,ownMps=OwnMps,
-                    mwd=Mwd,mwdReadyAtMs=MwdReadyAt,mwdAutoRepeat=MwdAutoRepeat,rangeM=RangeM,orderOn=OrderOn,direction=Direction};
+                    mwd=Mwd,mwdReadyAtMs=MwdReadyAt,mwdAutoRepeat=MwdAutoRepeat,rangeM=RangeM,orderOn=OrderOn,direction=Direction,
+                    threats=Threats==null?null:Threats.Report()};
             }
         }
         // What the rule thought, for a later summary to the pilot. A Decision is
@@ -142,6 +164,8 @@ namespace EveOS
             internal int? Speed,Closing;
             internal string From;
             internal long? TowardSince,ApartSince;
+            // A structure. Its speed columns may be covered on a later frame.
+            internal bool Still;
             // What was already proposed about this dash.
             internal readonly HashSet<string> Said=new HashSet<string>();
             internal readonly List<KeyValuePair<long,int>> Past=new List<KeyValuePair<long,int>>();
@@ -170,6 +194,11 @@ namespace EveOS
         // The enemy that chases the ship under its Keep, seen on two pictures.
         int? chaser;
         string chasePicture;
+
+        // Enemies on the list, from the first frame until it stayed without any.
+        long? presentAt,emptyAt;
+        string presentPicture;
+        bool saidPresent;
 
         string wanted,picture;
         long wantedAt,wantedSeen;
@@ -251,7 +280,8 @@ namespace EveOS
                 else if(!saidBurning && seen.Length>0 && !p.IsThreat && seen.All(t=>t!=null && t.ReadAt==o.At && t.Distance>=intent.LimitM))
                     Say(p,"mwd_keeps_running");
             }
-            p=Confirm(p,o,gap);
+            p=Announce(Confirm(p,o,gap),o);
+            p.Threats=Presence.Of(o.Rows);
             string now=p.Act+"/"+p.Reason+"/"+p.Enemy;
             if(p.Act!=Act.None || now!=thought)Note(Kind.Decision,p,null);
             thought=now;
@@ -274,7 +304,7 @@ namespace EveOS
             string news=p.Act==Act.TellPilot?p.Reason:p.Act.ToString();
             // Identities do not last in a crowd. That somebody comes, does.
             string key=news+(p.Act==Act.TellPilot?"":"/"+p.Enemy+"/"+p.CardRef);
-            string now=String.Join(";",o.Rows.Select(r=>r.Distance+","+r.Velocity+","+r.Radial+","+r.Selected));
+            string now=Picture(o.Rows);
             bool again=!gap && key==wanted && o.At-wantedSeen<=GapMs;
             wantedSeen=o.At;
             if(!again){
@@ -297,8 +327,31 @@ namespace EveOS
             }
             if(!enemy.Said.Add(news))return Hold(p,p.Act==Act.Keep?"keep_proposed":"told");
             // One message covers everybody who comes at that moment.
-            if(news=="not_locked")foreach(var t in tracks.Where(t=>t.Closing>=MinClosing && t.Forecast(TurnMs)<intent.LimitM))t.Said.Add(news);
+            if(news=="not_locked")foreach(var t in tracks.Where(t=>!t.Still && t.Closing>=MinClosing && t.Forecast(TurnMs)<intent.LimitM))t.Said.Add(news);
             return p;
+        }
+        // Somebody hostile is there. Said once, on the second picture, and not
+        // when a proposal about one of them has just been made. A list without
+        // enemies ends it only after a while, an unread list never does.
+        Proposal Announce(Proposal p,Observation o){
+            if(o.Rows==null || o.At>=intent.Until)return p;
+            if(o.Rows.Length==0){
+                emptyAt=emptyAt??o.At;
+                if(o.At-emptyAt>=TurnMs){presentAt=null;saidPresent=false;}
+                return p;
+            }
+            emptyAt=null;
+            string now=Picture(o.Rows);
+            if(!presentAt.HasValue){presentAt=o.At;presentPicture=now;}
+            if(p.Act!=Act.None)saidPresent=true;
+            if(saidPresent || now==presentPicture && o.At-presentAt<RefreshMs)return p;
+            saidPresent=true;
+            var nearest=tracks.OrderBy(t=>t.Distance).FirstOrDefault();
+            if(!p.Enemy.HasValue && nearest!=null)Describe(p,nearest,o);
+            return Say(p,"threat_present");
+        }
+        static string Picture(OverviewContact[] rows){
+            return String.Join(";",rows.Select(r=>r.Distance+","+r.Velocity+","+r.Radial+","+r.Selected));
         }
         static Proposal Hold(Proposal p,string reason){p.Act=Act.None;p.Reason=reason;return p;}
 
@@ -312,13 +365,15 @@ namespace EveOS
             if(o.At>=intent.Until)return Hold(p,"intent_expired");
             if(seen==null)return Hold(p,"overview_unread");
             if(seen.Length==0)return Hold(p,"no_rows_visible");
-            // An unread row could be the nearest one.
-            if(seen.Any(t=>t==null || o.At-t.ReadAt>GapMs))return Hold(p,"distance_unread");
+            // From here on only who can come. An unread ship could be the nearest.
+            var ships=seen.Where((t,i)=>t==null?o.Rows[i].Immobile!=true:!t.Still).ToArray();
+            if(ships.Length==0)return Hold(p,"structures_only");
+            if(ships.Any(t=>t==null || o.At-t.ReadAt>GapMs))return Hold(p,"distance_unread");
 
             var ordered=mode=="E"?tracks.FirstOrDefault(t=>t.Ref==addressee):null;
             bool fleeing=fleeingSince.HasValue && o.At-fleeingSince>=TurnMs;
             // Whoever comes is a candidate, even if only we are the one coming.
-            var coming=tracks.Where(t=>t.Closing>=MinClosing)
+            var coming=ships.Where(t=>t.Closing>=MinClosing)
                 .OrderBy(t=>t.Distance<=intent.LimitM?0:(double)(t.Distance-intent.LimitM)/t.Closing.Value)
                 .ThenBy(t=>t.Forecast(TurnMs)).ToArray();
             var threat=coming.FirstOrDefault();
@@ -335,10 +390,10 @@ namespace EveOS
                 }
                 if(ordered.Closing<=0)return Hold(p,"clear");
             }
-            var blind=tracks.FirstOrDefault(t=>!t.Closing.HasValue && (threat==null || t.Distance<threat.Distance));
+            var blind=ships.FirstOrDefault(t=>!t.Closing.HasValue && (threat==null || t.Distance<threat.Distance));
             if(blind!=null){Describe(p,blind,o);return Hold(p,"closing_unread");}
             if(threat==null){
-                Describe(p,tracks.OrderBy(t=>t.Distance).First(),o);
+                Describe(p,ships.OrderBy(t=>t.Distance).First(),o);
                 return Hold(p,"nobody_closing");
             }
             // Running from one of two neighbours is running from both. Do not
@@ -353,7 +408,7 @@ namespace EveOS
             // Somebody slow and near must not hide a fast one behind.
             Proposal first=null;
             foreach(var t in new[]{threat}.Concat(coming.Where(t=>t!=threat))){
-                if(tracks.Any(b=>!b.Closing.HasValue && b.Distance<t.Distance))break;
+                if(ships.Any(b=>!b.Closing.HasValue && b.Distance<t.Distance))break;
                 var one=Judge(o,t,ordered,fleeing,t==threat);
                 if(first!=null && one.Reason=="far_enough")break;
                 if(one.Reason!="slow_enemy" && !(one.Act==Act.TellPilot && one.Reason=="keep_target_unknown"))return one;
@@ -470,6 +525,8 @@ namespace EveOS
             bool selection=rows.Count(r=>r.Selected)==1 && old.Count(t=>t.Row.Selected)==1;
             var seen=new Track[rows.Length];
             Func<Track,OverviewContact,int> cost=(t,r)=>{
+                // What moves is no structure, and a ship does not become one.
+                if(r.Immobile.HasValue && r.Immobile!=t.Still && t.Row.Immobile.HasValue)return int.MaxValue/2;
                 int step=Math.Abs(t.Distance-(int)((t.Closing??0)*ms/1000)-r.Distance.Value);
                 return step>CardTracker.StepM?int.MaxValue/2:step+(selection && t.Row.Selected!=r.Selected?SelectionM:0);
             };
@@ -521,7 +578,7 @@ namespace EveOS
             return seen;
         }
         static void Update(Track t,OverviewContact row,long at){
-            t.Row=row;
+            t.Row=row;t.Still=row.Immobile??t.Still;
             if(row.Velocity.HasValue){t.Speed=row.Velocity;t.SpeedAt=at;}
             else if(at-t.SpeedAt>GapMs)t.Speed=null;
             if(row.Distance.HasValue){

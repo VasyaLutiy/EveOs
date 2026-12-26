@@ -339,7 +339,7 @@ namespace EveOS
             return new {mode=o.Mode,caption=o.Caption.ToString(),issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
                 mwdOn=o.MwdOn,mwdGlow=Math.Round(r.Glow,1),scrambled=o.Scrambled,capacitorPct=o.CapacitorPct,
                 rows=r.Panel.Contacts==null?null:r.Panel.Contacts.Select(c=>new {y=c.Row,icon=c.Icon.ToString(),
-                    enemy=c.Icon!=NpcIcon.Unknown,selected=c.Selected,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
+                    enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
                 cards=o.Cards==null?null:o.Cards.Select(c=>new {slot=c.Slot,active=c.Active,distanceM=c.Distance,covered=c.Covered}).ToArray()};
         }
         // What could not be read, and on frames without anything at all why.
@@ -570,7 +570,8 @@ namespace EveOS
             {"scrambled","MWD заблокирован врагом"},
             {"capacitor_low","мало энергии для MWD"},
             {"mwd_auto_repeat","MWD горит дольше цикла, похоже включён Auto Repeat"},
-            {"mwd_keeps_running","все далеко, а MWD продолжает гореть"}};
+            {"mwd_keeps_running","все далеко, а MWD продолжает гореть"},
+            {"threat_present","в Overview враги"}};
         static string Text(IDictionary<string,string> words,string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
         internal static bool Knows(string reason){return why.ContainsKey(reason);}
         static string Km(int m){return (m/1000.0).ToString(m>=10000?"0":"0.0",ru)+" км";}
@@ -578,6 +579,15 @@ namespace EveOS
             string act=p.Act==ChaseRule.Act.Keep?"KEEP по карточке "+(p.Slot+1)+" справа":
                 p.Act==ChaseRule.Act.Mwd?"MWD":"СКАЗАТЬ ПИЛОТУ";
             var facts=new List<string>();
+            var all=p.Reason=="threat_present"?p.Threats:null;
+            if(all!=null){
+                facts.Add("всего "+all.Seen);
+                if(all.Structures>0)facts.Add("сооружений "+all.Structures);
+                if(all.NearestM.HasValue)facts.Add("ближний "+Km(all.NearestM.Value));
+                if(all.DistanceUnread>0)facts.Add("без дистанции "+all.DistanceUnread);
+                if(all.Targeting+all.Aggressing>0)facts.Add("целятся или стреляют "+(all.Targeting+all.Aggressing));
+                return act+": "+Text(why,p.Reason)+", "+String.Join(", ",facts);
+            }
             if(p.DistanceM.HasValue)facts.Add("враг "+Km(p.DistanceM.Value));
             if(p.ClosingMps>0)facts.Add("сближение "+p.ClosingMps+" м/с");
             else if(p.ClosingMps<0)facts.Add("отходит "+-p.ClosingMps+" м/с");
