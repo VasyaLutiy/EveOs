@@ -654,6 +654,9 @@ namespace EveOS
                 if(args.Length==2 && args[0]=="--replay54")Replay54(args[1]);
                 else if(args.Contains("--step0"))StepZero(60);
                 else if(args.Contains("--tracking"))Tracking();
+                else if(args.Contains("--chase"))ChaseRules();
+                else if(args.Length>=2 && args[0]=="--chase-replay")
+                    ChaseReplay(args[1],args.Length>2?int.Parse(args[2]):30,args.Contains("all"));
                 else if(args.Contains("--contact"))ContactManeuvers();
                 else Trials(args.Contains("--long"));
 #endif

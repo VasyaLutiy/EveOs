@@ -347,6 +347,7 @@ namespace EveOS
         static void ContactManeuvers(){
             TargetCards();
             CardOrders();
+            ChaseRules();
             ContactScene.Npc a,z;
             using(var b=new ContactBench("Approach",a=ContactScene.Far())){
                 b.Assign(a);
