@@ -94,7 +94,7 @@ namespace EveOS
                     return current.Read(0,false);
                 }
                 if(op!="exchange")return Server.AsyncDenied("invalid_op");
-                if(args.ContainsKey("change"))return args["change"].AsMap().ContainsKey("contactRef")?
+                if(args.ContainsKey("change"))return args["change"].AsMap().ContainsKey("contactRef") || args["change"].AsMap().ContainsKey("cardRef")?
                     current.Engage(args):current.Change(args);
                 args.Only("op run after");
                 return current.Read(args.Num("after",0,int.MaxValue));
@@ -461,7 +461,9 @@ namespace EveOS
         }
         internal sealed class ManeuverOrder {
             internal string RequestId;
-            internal int Contact,Frame,Revision;
+            // Exactly one of Contact and Card is set. Key belongs to a card.
+            internal int Contact,Card,Frame,Revision;
+            internal string Key;
             internal object Receipt;
         }
         readonly Dictionary<string,ManeuverOrder> maneuvers=new Dictionary<string,ManeuverOrder>();
@@ -473,9 +475,15 @@ namespace EveOS
         internal object Engage(Map args){
             args.Only("op run requestId after change ifRevision targetEpoch basedOnFrame");
             var next=args.Get("change").AsMap();
-            next.Only("objective allowed contactRef");
-            if(next.Str("objective")!="band" || next.Str("allowed")!="WE")return Server.AsyncDenied("combat_scope");
-            var order=new ManeuverOrder{RequestId=args.Str("requestId"),Contact=next.Num("contactRef",1,int.MaxValue),
+            bool card=next.ContainsKey("cardRef");
+            next.Only(card?"objective allowed cardRef":"objective allowed contactRef");
+            string objective=next.Str("objective"),allow=next.Str("allowed");
+            // A card order names the maneuver itself. Not in the catalog of the
+            // pilot until the real model bench #9.
+            if(card?(objective!="keep" || allow!="E") && (objective!="orbit" || allow!="W"):objective!="band" || allow!="WE")
+                return Server.AsyncDenied("combat_scope");
+            var order=new ManeuverOrder{RequestId=args.Str("requestId"),Contact=card?0:next.Num("contactRef",1,int.MaxValue),
+                Card=card?next.Num("cardRef",1,int.MaxValue):0,Key=card?allow:null,
                 Frame=args.Num("basedOnFrame",1,int.MaxValue),Revision=args.Num("ifRevision",1,int.MaxValue)};
             int epoch=args.Num("targetEpoch",1,int.MaxValue);
             lock(sync){
@@ -483,7 +491,7 @@ namespace EveOS
                 if(shadow || !tracking || timing==null)return Server.AsyncDenied("observation_only");
                 ManeuverOrder prior;
                 if(maneuvers.TryGetValue(order.RequestId,out prior))
-                    return prior.Contact==order.Contact && prior.Frame==order.Frame && prior.Revision==order.Revision && epoch==1?
+                    return prior.Contact==order.Contact && prior.Card==order.Card && prior.Key==order.Key && prior.Frame==order.Frame && prior.Revision==order.Revision && epoch==1?
                         prior.Receipt:Server.AsyncDenied("request_conflict");
                 if(order.RequestId==start.Str("requestId"))return Server.AsyncDenied("request_conflict");
                 if(Done || stop!=null || Remaining==0)return Server.AsyncDenied("not_running");
@@ -494,9 +502,9 @@ namespace EveOS
                 if(basis.Key==0 || Now-basis.Value>=10000)return Server.AsyncDenied("stale_basis");
                 changeUntil=basis.Value+10000;engage=order;pending=true;
                 maneuvers.Add(order.RequestId,order);
-                Event("change_queued",new {requestId=order.RequestId,basedOnFrame=order.Frame,contactRef=order.Contact});
+                Event("change_queued",new {requestId=order.RequestId,basedOnFrame=order.Frame,contactRef=order.Contact,cardRef=order.Card});
                 return order.Receipt=Session.Report(new {state="queued",run=Id,requestId=order.RequestId,
-                    ifRevision=order.Revision,contactRef=order.Contact},false);
+                    ifRevision=order.Revision,contactRef=order.Contact,cardRef=order.Card},false);
             }
         }
         internal ManeuverOrder TakeManeuver(Func<bool> free){
@@ -510,7 +518,7 @@ namespace EveOS
                     return null;
                 }
                 revision++;
-                Event("change_applied",new {requestId=order.RequestId,contactRef=order.Contact});
+                Event("change_applied",new {requestId=order.RequestId,contactRef=order.Contact,cardRef=order.Card});
                 return order;
             }
         }

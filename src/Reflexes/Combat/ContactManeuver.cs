@@ -4,11 +4,26 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace EveOS
 {
+    // What a tracking run needs from any order it carries.
+    interface IManeuver
+    {
+        string Detail {get;}
+        bool Done {get;}
+        // A sent gesture owns the run until its own feedback deadline.
+        bool AwaitingFeedback {get;}
+        bool StopRun {get;}
+        int InputMs {get;}
+        string Signature {get;}
+        object Report();
+        void Revoke(string reason);
+        bool Reacquire();
+    }
+
     // One W or E on Huge for one run-local contact, by explicit model order.
     // The contact is a track, never a name or a row. No module commands, so
     // charge and MWD are neither required nor substituted. Every order ends
     // in one terminal status and never repeats a key.
-    sealed class ContactManeuver
+    sealed class ContactManeuver : IManeuver
     {
         internal const int FreshMs=500,SelectionMs=2000,FeedbackMs=2000,LateMs=2000,OrderMs=10000,Attempts=3;
         const int TypeX=1608,ItemToleranceM=2500;
@@ -32,14 +47,14 @@ namespace EveOS
         int? captureToClick,captureToKey,keyCall;
 
         internal string Status {get;private set;}
-        internal string Detail {get;private set;}
-        internal bool Done {get{return phase==Phase.Done;}}
+        public string Detail {get;private set;}
+        public bool Done {get{return phase==Phase.Done;}}
         // A sent key owns the contact until its own feedback deadline.
-        internal bool AwaitingFeedback {get{return phase==Phase.Feedback;}}
+        public bool AwaitingFeedback {get{return phase==Phase.Feedback;}}
         // Only a sustained loss of fresh frames ends the whole run.
-        internal bool StopRun {get;private set;}
+        public bool StopRun {get;private set;}
         // Duration of the last gesture, including the capture made by the tool.
-        internal int InputMs {get;private set;}
+        public int InputMs {get;private set;}
 
         internal ContactManeuver(PilotChannel channel,string request,int contactRef,Func<long> clock,
             Func<bool> valid,Action<string> log=null)
@@ -52,14 +67,14 @@ namespace EveOS
             Status="verify";
         }
 
-        internal object Report(){
+        public object Report(){
             return new {requestId=RequestId,contactRef=Contact,status=Status,detail=Detail,done=Done,
                 inputEnabled=pilot.Simulation,key,modeBefore,clicks,keys,requiredKey,
                 distanceBeforeM=distanceBefore,distanceAfterM=distanceAfter,
                 distanceAfterMs=distanceAfter.HasValue && keys>0?(long?)(distanceAfterAt-sentAt):null,
                 captureToClickMs=captureToClick,captureToKeyMs=captureToKey,keyCallMs=keyCall};
         }
-        internal string Signature {get{return RequestId+"/"+Status+"/"+Detail+"/"+clicks+"/"+keys+"/"+requiredKey;}}
+        public string Signature {get{return RequestId+"/"+Status+"/"+Detail+"/"+clicks+"/"+keys+"/"+requiredKey;}}
 
         string State(string status,string detail=null){
             Status=status;Detail=detail;
@@ -71,7 +86,7 @@ namespace EveOS
                 " clicks="+clicks+" keys="+keys);
             return State(status,detail);
         }
-        internal void Revoke(string reason){
+        public void Revoke(string reason){
             if(Done)return;
             Finish(phase==Phase.Feedback?"unconfirmed":phase==Phase.Holding?"released":"revoked",reason);
         }
@@ -82,7 +97,7 @@ namespace EveOS
             plan=planMode=null;
         }
         // Another gesture or capture in the same run breaks the evidence chain.
-        internal bool Reacquire(){
+        public bool Reacquire(){
             if(phase==Phase.Feedback)return false;
             Drop();
             lastCapture=-1;inputReturned=now();
