@@ -13,6 +13,8 @@ function Test-EveStarter([string]$flag) {
     $psi.CreateNoWindow=$true
     $psi.RedirectStandardOutput=$true
     $psi.RedirectStandardError=$true
+    $psi.StandardOutputEncoding=[Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding=[Text.Encoding]::UTF8
     $job=[Diagnostics.Process]::Start($psi)
     try {
         $result=$job.StandardOutput.ReadToEndAsync()
@@ -23,7 +25,7 @@ function Test-EveStarter([string]$flag) {
     } finally {$job.Dispose()}
 }
 try {
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /warn:4 /warnaserror+ /codepage:65001 "/out:$temp" /r:System.Xaml.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "/resource:$PSScriptRoot\Starter.xaml,Starter.xaml" "$PSScriptRoot\Catalog.cs" "$PSScriptRoot\Starter.cs"
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /warn:4 /warnaserror+ /codepage:65001 "/out:$temp" /r:System.Xaml.dll /r:System.IO.Compression.FileSystem.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "/resource:$PSScriptRoot\Starter.xaml,Starter.xaml" "$PSScriptRoot\Catalog.cs" "$PSScriptRoot\Starter.cs" "$PSScriptRoot\FlightTest.cs" "$PSScriptRoot\FlightPanel.cs"
     if($LASTEXITCODE){throw 'Starter compilation failed'}
     Test-EveStarter '--check'
     if($Preview){

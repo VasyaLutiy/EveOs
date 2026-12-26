@@ -26,11 +26,12 @@ namespace EveOS.Starter
         public string Name { get; private set; }
         public string Title { get; private set; }
         public string Note { get; private set; }
+        public string Caption { get; internal set; }
         public string Script { get { return @"cmd_runners\"+Group+@"\"+Name+".cmd"; } }
         public Choice[] Options { get; private set; }
         internal Runner(string group,string name,string title,string note,params Choice[] options)
         {
-            Group=group; Name=name; Title=title; Note=note; Options=options;
+            Group=group; Name=name; Title=title; Note=note; Options=options; Caption=name+".cmd";
         }
         internal string Command(Choice mode,bool check)
         {
@@ -121,7 +122,7 @@ namespace EveOS.Starter
                 Lab("Run-Pointer-Test","Тест перемещения","Перемещает реальный курсор после подтверждения в терминале."),
                 Lab("Run-Hover-Test","Тест наведения","Проверка подсказки на станции. После подтверждения в терминале двигается реальный курсор."),
 
-                Build("build-pilot","DirectPilot","Сервер пилота и Combat Reflex для интерактивного Codex."),
+                Build("build-pilot","DirectPilot","Локальная сборка из основной папки. Для проверки подготовленной версии откройте «Испытание PR»."),
                 Build("build-mouse","Mouse и диагностика","Основной сервер мыши и консоль разбора журналов."),
                 Build("build-navigator","Navigator","Навигация, Atlas и данные небесных объектов."),
                 Build("build-command","Command","Клиент локальной службы управления миссией."),

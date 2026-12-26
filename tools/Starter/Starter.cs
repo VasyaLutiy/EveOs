@@ -24,10 +24,11 @@ namespace EveOS.Starter
         internal Group(string id,string symbol,string title) { Id=id; Symbol=symbol; Title=title; }
     }
 
-    internal sealed class Starter
+    internal sealed partial class Starter
     {
         static readonly string Root=AppDomain.CurrentDomain.BaseDirectory;
         readonly Runner[] all=Catalog.Get();
+        readonly Runner trial=new Runner("pilot","FlightTest","Испытание PR",""){Caption="Версия для проверки"};
         readonly Group[] groups={
             new Group("pilot","\uE709","Пилот"), new Group("flight","\uE774","Службы"),
             new Group("observe","\uE7B3","Наблюдение"), new Group("lab","\uE9D9","Стенды"),
@@ -70,7 +71,9 @@ namespace EveOS.Starter
             search.TextChanged+=delegate {RefreshList();};
             list.SelectionChanged+=delegate {
                 Runner r=Current;
-                UI<Grid>("Detail").Visibility=Show(r!=null);
+                UI<Grid>("Detail").Visibility=Show(r!=null && r!=trial);
+                UI<Grid>("Flight").Visibility=Show(r==trial);
+                if(r==trial){RefreshFlight();return;}
                 if(r==null)return;
                 Label("Title").Text=r.Title;
                 Label("Note").Text=r.Note;
@@ -97,6 +100,10 @@ namespace EveOS.Starter
             ButtonByName("ToBuild").Click+=delegate {SelectRunner("build-pilot");};
             ButtonByName("ToErrors").Click+=delegate {SelectRunner("Diagnostics");};
             ButtonByName("ToShadow").Click+=delegate {SelectRunner("Start-Combat-Shadow");};
+            ButtonByName("ReloadFlight").Click+=delegate {LoadFlight();RefreshFlight();};
+            ButtonByName("Deliver").Click+=delegate {RunFlight(false);};
+            ButtonByName("LaunchFlight").Click+=delegate {RunFlight(true);};
+            LoadFlight();
             window.SizeChanged+=delegate {FitOutput();};
             launch.Click+=delegate {Execute(false);};
             check.Click+=delegate {Execute(true);};
@@ -130,6 +137,9 @@ namespace EveOS.Starter
             var found=all.Where(r=>q==""?r.Group==group.Id:
                 (r.Title+" "+r.Name+".cmd "+String.Join(" ",r.Options.Select(m=>m.Title+" "+m.Args)))
                     .IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+            if(q==""?(group.Id=="pilot" || group.Id=="build"):
+                (trial.Title+" "+trial.Caption).IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)
+                found=flight!=null?new[]{trial}.Concat(found).ToArray():found.Concat(new[]{trial}).ToArray();
             Label("Count").Text=found.Length.ToString();
             Label("Empty").Visibility=Show(found.Length==0);
             list.ItemsSource=found;
@@ -144,6 +154,7 @@ namespace EveOS.Starter
         void RefreshActions()
         {
             var r=Current; var mode=Mode;
+            if(r==trial){RefreshFlight();return;}
             if(r==null || mode==null)return;
             bool exists=File.Exists(Path.Combine(Root,r.Script));
             bool ready=exists && !running.Contains(r.Script) && !backgroundBusy;
@@ -178,12 +189,12 @@ namespace EveOS.Starter
         }
 
         // A relative, validated command avoids interpolating the installation path into cmd.exe.
-        static ProcessStartInfo StartInfo(Runner r,Choice option,bool verify)
+        internal static ProcessStartInfo StartInfo(Runner r,Choice option,bool verify,string directory=null)
         {
             var command=r.Command(option,verify);
             bool terminal=option.Terminal && !verify;
             var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe")){
-                WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=!terminal,
+                WorkingDirectory=directory??Root,UseShellExecute=false,CreateNoWindow=!terminal,
                 Arguments="/d /v:off /s /c \""+(terminal?"":"chcp 65001 >nul 2>&1 & ")+command+"\"",
                 RedirectStandardInput=!terminal,RedirectStandardOutput=!terminal,RedirectStandardError=!terminal
             };
@@ -193,7 +204,7 @@ namespace EveOS.Starter
             if(!terminal){info.StandardOutputEncoding=Encoding.UTF8;info.StandardErrorEncoding=Encoding.UTF8;}
             return info;
         }
-        static int ExecuteProcess(ProcessStartInfo info,Action<string> write)
+        internal static int ExecuteProcess(ProcessStartInfo info,Action<string> write)
         {
             using(var proc=new Process{StartInfo=info}) {
                 if(info.RedirectStandardOutput) {
@@ -248,6 +259,11 @@ namespace EveOS.Starter
                 if(list.Items.Count==0)throw new InvalidDataException(g.Title);
                 foreach(Runner item in list.Items) {
                     list.SelectedItem=item;
+                    if(item==trial){
+                        if(UI<Grid>("Flight").Visibility!=Visibility.Visible || ButtonByName("LaunchFlight").IsEnabled)
+                            throw new InvalidDataException("Испытание PR требует проверки");
+                        continue;
+                    }
                     foreach(var mode in item.Options) {
                         choices.SelectedItem=mode;
                         if(!launch.IsEnabled || Label("Command").Text!=item.Command(mode,false) ||
@@ -284,7 +300,7 @@ namespace EveOS.Starter
         // Render the actual control tree without opening a window or starting a runner.
         void Preview(string filename,bool compact)
         {
-            if(compact){list.SelectedIndex=1;Expand(true);}
+            if(compact){if(Current!=trial)list.SelectedIndex=1;Expand(true);}
             else FitOutput();
             var view=UI<Grid>("Surface");
             var size=compact ? new Size(926,580) : new Size(1074,696);
@@ -305,8 +321,26 @@ namespace EveOS.Starter
                 var app=new Application();
                 var ui=new Starter();
                 if(args.Length==0)return app.Run(ui.window);
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});
+                Console.SetError(new StreamWriter(Console.OpenStandardError(),new UTF8Encoding(false)){AutoFlush=true});
                 if(args.Length!=1)return 2;
+                if(args[0]=="--deliver" || args[0]=="--verify-delivery"){
+                    var test=FlightTest.Read(Root);
+                    if(test==null)throw new InvalidOperationException("Нет подготовленного PR.");
+                    test.Prepare(args[0]=="--deliver",Console.WriteLine);
+                    return 0;
+                }
                 ui.Validate();
+                if(args[0]=="--preview-flight"){
+                    ui.list.SelectedItem=ui.trial;
+                    if(ui.flight==null)throw new InvalidOperationException("Нет подготовленного PR.");
+                    ui.flight.Prepare(false,Console.WriteLine);
+                    ui.RefreshFlight();
+                    if(!ui.ButtonByName("LaunchFlight").IsEnabled)throw new InvalidDataException("Запуск проверенного PR недоступен.");
+                    ui.Status(ui.flight.Title+"  ·  версия подтверждена, 4 из 4 компонентов",false);
+                    ui.Preview("Starter-flight.png",false);
+                    return 0;
+                }
                 if(args[0]=="--preview" || args[0]=="--compact"){
                     bool compact=args[0]=="--compact";
                     ui.Preview(compact?"Starter-compact.png":"Starter-preview.png",compact);
