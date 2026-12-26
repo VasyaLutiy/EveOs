@@ -539,7 +539,7 @@ namespace EveOS
                 using(var source=replay!=null?(ChaseFrames)new SavedFrames(replay):
                     new LiveFrames(new CaptureLink(capture),save && whole?new CaptureLink(capture,true):null))
                 using(var files=new ChaseWriter(Path.Combine(root,(replay==null?"watch-":"replay-")+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)),save)){
-                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без MWD "+ChaseSight.CruiseMps+" м/с. Только наблюдение, ввода в игру нет.");
+                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без MWD "+ChaseSight.CruiseMps+" м/с, пока не измерено другое. Только наблюдение, ввода в игру нет.");
                     if(replay==null)Console.WriteLine("Открой окно EVE. Запись "+seconds+" с полёта. Остановка: Ctrl+C или файл "+watch.StopFile);
                     string reason=watch.Run(source,files,seconds,replay==null);
                     watch.Summary(reason,files);

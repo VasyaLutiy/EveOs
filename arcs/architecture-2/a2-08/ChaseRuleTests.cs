@@ -155,10 +155,32 @@ namespace EveOS
             }
             ChasePass("the order is read beside a tooltip and on a dying ship, a menu is no empty place, hover is not a lit MWD, a cut speed is unread");
         }
+        // 423 m/s belongs to one recorded ship. Another one shows its own speed.
+        static void Cruise(){
+            Func<int,bool?,ChaseBench,ChaseBench> fly=(own,mwd,b)=>{b=b??new ChaseBench();b.Own=own;b.Mwd=mwd;b.Run(4500);return b;};
+            Verify(fly(480,false,null).Seen.CruiseMps==480,"a steady speed is learned");
+            foreach(int own in new[]{0,150,900})Verify(fly(own,false,null).Seen.CruiseMps==423,"no cruise speed "+own);
+            foreach(bool? mwd in new bool?[]{true,null})Verify(fly(480,mwd,null).Seen.CruiseMps==423,"MWD "+mwd);
+            // A slower ship too, and a web later does not lower it.
+            Verify(fly(250,false,fly(300,false,null)).Seen.CruiseMps==300,"a web");
+            Verify(fly(480,false,fly(250,false,null)).Seen.CruiseMps==480,"full speed after a slow start");
+            var c=new ChaseBench{Mwd=false,Own=300};
+            for(int i=0;i<20;i++){c.Own+=6;c.Step();}
+            Verify(c.Seen.CruiseMps==423,"still gaining speed "+c.Seen.CruiseMps);
+            // 450 m/s catches a ship of 423, not one of 480.
+            foreach(int own in new[]{423,480}){
+                c=fly(own,false,null);
+                c.Add(20,440,450,0);
+                bool chased=c.First(3000)!=null;
+                Verify(chased==(own==423),"450 m/s after "+own+": "+c.Seen.Reason);
+            }
+            ChasePass("the cruise speed is learned from steady flight without MWD, a web, a burning or unread MWD teach nothing");
+        }
         // Nobody saw the click. The caption still tells whom the order means.
         static void Addressee(){
             Names();
             HudUnderMouse();
+            Cruise();
             foreach(string who in new[]{"alone","tower","named","namesakes","unread"}){
                 var b=new ChaseBench{Mode="E",Range=30};
                 var foe=b.Add(28,1500,1600,-1);

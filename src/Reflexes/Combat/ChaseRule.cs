@@ -71,6 +71,9 @@ namespace EveOS
         // Not proven while the ship may only be coasting: this long after MWD
         // went out, or after "Ship Stopping" was seen (2,600 to 700 m/s took 5 s).
         internal const int CoastMs=2000,StopMs=15000;
+        // A speed held this long within one percent, with the MWD dark in every
+        // frame, is a cruise speed.
+        internal const int SteadyMs=3000;
 
         internal enum Act { None, Keep, Mwd, TellPilot }
         internal enum Propulsion { Unknown, Mwd, Afterburner }
@@ -102,7 +105,7 @@ namespace EveOS
             internal int LimitM {get;set;}
             internal bool AllowKeep {get;set;}
             internal bool AllowMwd {get;set;}
-            // What this ship does without MWD. The caller has to know its ship.
+            // What this ship does without MWD, until the screen tells better.
             internal int CruiseMps {get;set;}
             // A scrambler switches an MWD off, not an afterburner.
             internal Propulsion Propulsion {get;set;}
@@ -143,6 +146,8 @@ namespace EveOS
             internal string Mwd="unread";
             internal long? MwdReadyAt;
             internal bool? MwdAutoRepeat;
+            // What counts as our speed without MWD at this moment.
+            internal int CruiseMps;
             // No reading gives a bearing. Only our own share of the closing
             // speed can prove that the ship flies towards another enemy.
             internal string Direction="unknown";
@@ -150,7 +155,7 @@ namespace EveOS
             internal object Report(){
                 return new {act=Act.ToString(),reason=Reason,atMs=At,enemyRef=Enemy,cardRef=CardRef,slot=Slot,
                     distanceM=DistanceM,closingMps=ClosingMps,closingFrom=ClosingFrom,forecastM=ForecastM,
-                    enemyMps=EnemyMps,enemyFrom=EnemyFrom,ownMps=OwnMps,
+                    enemyMps=EnemyMps,enemyFrom=EnemyFrom,ownMps=OwnMps,cruiseMps=CruiseMps,
                     mwd=Mwd,mwdReadyAtMs=MwdReadyAt,mwdAutoRepeat=MwdAutoRepeat,rangeM=RangeM,orderOn=OrderOn,direction=Direction,
                     threats=Threats==null?null:Threats.Report()};
             }
@@ -199,6 +204,11 @@ namespace EveOS
         long? keepAt;
         long modeAt,ownAt;
         int? rangeKm,addressee,settling,own,selection;
+        // The highest steady speed seen without MWD, or the one that was given.
+        int cruise;
+        int steady;
+        bool learned;
+        long? steadyAt;
         long? fleeingSince,cycleAt,pressedAt,burnAt,litAt,endedAt,askedAt;
         bool lit,askedKeep,saidBurning,saidRepeat,selectionRead,settleLate;
         bool? autoRepeat;
@@ -234,7 +244,7 @@ namespace EveOS
 
         internal ChaseRule(Intent order){
             if(order==null || order.LimitM<=0 || order.CruiseMps<=0)throw new ArgumentException("invalid_intent");
-            intent=order;autoRepeat=order.MwdAutoRepeat;
+            intent=order;autoRepeat=order.MwdAutoRepeat;cruise=order.CruiseMps;
         }
 
         // Module icon brightness of the recordings: 75 idle, 86 under the mouse,
@@ -264,6 +274,7 @@ namespace EveOS
             FollowModule(o);
             if(o.OwnMps.HasValue){own=o.OwnMps;ownAt=o.At;}
             else if(o.At-ownAt>GapMs)own=null;
+            LearnCruise(o,gap);
             Track[] seen=null;
             if(o.Rows!=null)seen=FollowRows(o.Rows,o.At);
             else if(o.At-rowsAt>GapMs){ended.AddRange(tracks);tracks.Clear();}
@@ -271,12 +282,12 @@ namespace EveOS
             bool steered=Steered(o);
             if(order==null && o.Caption==HugePanelReader.CaptionState.Other)order=o.Stopping?"other":"manual";
             // The client hides the caption of a ship that stands still.
-            if(order==null && !Asking(o) && !Bridged(o) && own*StandPart<intent.CruiseMps)order="none";
+            if(order==null && !Asking(o) && !Bridged(o) && own*StandPart<cruise)order="none";
             if(order==null && steered)order="manual";
             FollowOrder(o,seen);
             FollowCards(o);
             var p=Evaluate(o,seen);
-            p.At=o.At;p.OwnMps=own;
+            p.At=o.At;p.OwnMps=own;p.CruiseMps=cruise;
             long? ready=pressedAt>cycleAt || !cycleAt.HasValue?pressedAt+CycleMs:cycleAt+CycleMs;
             p.MwdReadyAt=ready>o.At && (!lit || autoRepeat==false)?ready:null;
             p.MwdAutoRepeat=autoRepeat;
@@ -384,7 +395,7 @@ namespace EveOS
             else if(o.Mode!=null)stopAt=null;
             if(!bare)return false;
             bareAt=bareAt??o.At;
-            if(!own.HasValue || own*StandPart<intent.CruiseMps || o.At-stopAt<StopMs)return false;
+            if(!own.HasValue || own*StandPart<cruise || o.At-stopAt<StopMs)return false;
             return mode=="manual" || !Bridged(o) && o.At-bareAt>=TickMs && !(o.At-endedAt<CoastMs);
         }
         // The client waits for a target, somebody is giving an order right now.
@@ -414,7 +425,7 @@ namespace EveOS
             // A cycle has just ended. The distance still grows, but only by the
             // speed that is now being lost. Decide again before it is gone.
             if(ahead==null && ordered!=null && order!=null && (threat==null || threat==ordered) &&
-                ordered.Speed>intent.CruiseMps && o.At-endedAt<=TurnMs){
+                ordered.Speed>cruise && o.At-endedAt<=TurnMs){
                 Describe(p,ordered,o);
                 if(ordered.Distance<intent.LimitM+SwitchM || p.ForecastM<intent.LimitM){
                     p.IsThreat=true;
@@ -465,10 +476,10 @@ namespace EveOS
             if(!speed.HasValue && own.HasValue){
                 bool gains=fleeing && ordered==threat && threat.Past[0].Value>=threat.Distance;
                 int least=threat.Closing.Value+(gains?own.Value:-own.Value);
-                if(least>intent.CruiseMps){speed=least;p.EnemyFrom="closing";}
+                if(least>cruise){speed=least;p.EnemyFrom="closing";}
             }
             p.EnemyMps=speed;
-            bool fast=speed>intent.CruiseMps;
+            bool fast=speed>cruise;
             if(!fast && !nearest)return Hold(p,"slow_enemy");
             return ordered==threat?Run(p,o,threat,fast,fleeing):mode=="manual"?Steer(p,o,threat,fast):Turn(p,o,threat,ordered,fast);
         }
@@ -483,7 +494,7 @@ namespace EveOS
             // Both speeds are late while the ship picks up speed.
             if(o.MwdOn==true && o.At-cycleAt<TurnMs)return Hold(p,"mwd_running");
             int? ours=threat.Row.Velocity+threat.Row.Radial;
-            bool away=2*own>=intent.CruiseMps && 2*ours>=own && ours<=own+OwnShareMps;
+            bool away=2*own>=cruise && 2*ours>=own && ours<=own+OwnShareMps;
             if(!away)return Say(p,"manual_course");
             p.Direction="away";
             if(tracks.Any(t=>t!=threat && t.Row.Radial.HasValue && t.Row.Velocity.HasValue &&
@@ -550,6 +561,17 @@ namespace EveOS
             p.ForecastM=t.Forecast(TurnMs);p.EnemyMps=t.Speed;p.EnemyFrom=t.Speed.HasValue?"velocity":null;
             p.RangeM=rangeKm*Km;
             p.OrderOn=order==null?"unread":o.Mode==null?"nobody":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
+        }
+
+        // A lower speed may be a web or a lowered throttle, so the highest one
+        // counts. Beyond half and twice the given speed it is no cruise speed.
+        void LearnCruise(Observation o,bool gap){
+            if(gap || o.MwdOn!=false){steadyAt=null;return;}
+            if(!o.OwnMps.HasValue)return;
+            if(!steadyAt.HasValue || Math.Abs(o.OwnMps.Value-steady)*100>steady){steadyAt=o.At;steady=o.OwnMps.Value;return;}
+            if(o.At-steadyAt<SteadyMs || 2*steady<intent.CruiseMps || steady>2*intent.CruiseMps)return;
+            if(!learned || steady>cruise)cruise=steady;
+            learned=true;
         }
 
         void FollowModule(Observation o){
@@ -684,7 +706,7 @@ namespace EveOS
             var target=mode=="E"?tracks.FirstOrDefault(t=>t.Ref==addressee):null;
             if(target==null || !rangeKm.HasValue || target.Distance>=rangeKm*Km)fleeingSince=null;
             else if(!fleeingSince.HasValue)fleeingSince=o.At;
-            if(target==null || !(target.Speed>intent.CruiseMps)){chaser=null;chasePicture=null;}
+            if(target==null || !(target.Speed>cruise)){chaser=null;chasePicture=null;}
             else if(seen!=null){
                 string now=target.Ref+"/"+target.Distance+"/"+target.Speed+"/"+target.Closing;
                 if(chasePicture!=null && now!=chasePicture)chaser=target.Ref;
