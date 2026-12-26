@@ -318,6 +318,12 @@ namespace EveOS
                 Card(b,"unconfirmed","mode_unchanged",right,"no change of mode, never repeated");
                 Verify(b.Cursor==CardManeuver.Space,"cursor returned after failure");
             }
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"E");
+                while(b.Order.Detail!="confirm_again")b.Step();
+                b.Scene.Hud="Approach";b.Finish();
+                Card(b,"unconfirmed","mode_unchanged",right,"a hint seen on one frame is not a course");
+            }
             using(var b=new CardBench("one-near")){
                 b.Assign(0,"E");b.Finish();
                 Card(b,"unconfirmed","addressee_conflict",right,"Selected Item shows another distance");

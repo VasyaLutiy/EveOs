@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Linq;
-using System.Threading;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace EveOS
@@ -69,7 +68,7 @@ namespace EveOS
         internal readonly string RequestId;
 
         Phase phase=Phase.Verify;
-        int samples,gestures;
+        int samples,gestures,proofs;
         long lastCapture=-1,lastGood,sentAt;
         Point? cursor,left;
         bool returned;
@@ -94,19 +93,8 @@ namespace EveOS
             Status="verify";
         }
 
-        // The live client stays closed until the #9 bench and a separate operator
-        // decision. The trial build is never deployed and allows one E in total.
-#if CARD_TRIAL
-        static int trial=1;
-        bool Admitted(){return pilot.Simulation || (key=="E" && Interlocked.Decrement(ref trial)==0);}
-        bool Enabled {get{return pilot.Simulation || Volatile.Read(ref trial)>0;}}
-#else
-        bool Admitted(){return pilot.Simulation;}
-        bool Enabled {get{return pilot.Simulation;}}
-#endif
-
         public object Report(){
-            return new {requestId=RequestId,cardRef=Card,status=Status,detail=Detail,done=Done,inputEnabled=Enabled,
+            return new {requestId=RequestId,cardRef=Card,status=Status,detail=Detail,done=Done,inputEnabled=pilot.Simulation,
                 key,modeBefore,gestures,distanceBeforeM=before,distanceAfterM=after,selectedItemM=item,
                 captureToGestureMs=captureToGesture,gestureMs,confirmedMs,cursorReturned=gestures>0?(bool?)returned:null};
         }
@@ -184,7 +172,8 @@ namespace EveOS
             before=t.Card.Distance;
             long at=now();
             captureToGesture=(int)(at-captured);
-            if(!Admitted())return Finish("input_closed","would_send_"+key);
+            // Closed until the #9 bench and a separate operator decision.
+            if(!pilot.Simulation)return Finish("input_closed","would_send_"+key);
             gestures++;
             phase=Phase.Feedback;
             sentAt=at;
@@ -205,6 +194,8 @@ namespace EveOS
         {
             // A frame from before the end of the gesture proves nothing.
             if(captured<sentAt)return State("await_hud");
+            int proof=proofs;
+            proofs=0;
             if(huge.Mode!=key)return huge.Mode!=null && huge.Mode!=modeBefore?Finish("unconfirmed","external_change"):
                 State("await_hud",huge.Mode==null?"mode_unread":"mode_unchanged");
             if(huge.Issue=="hud_wrong_range")return Finish("conflict",huge.Issue);
@@ -214,6 +205,9 @@ namespace EveOS
             after=t.Card.Distance;
             if(!item.HasValue || !after.HasValue)return State("await_hud","addressee_unread");
             if(Math.Abs(item.Value-after.Value)>ItemToleranceM)return State("await_hud","addressee_conflict");
+            // While a key is held the caption already names the maneuver. One
+            // frame may still show that hint, two in a row show the course.
+            if((proofs=proof+1)<2)return State("await_hud","confirm_again");
             confirmedMs=captured-sentAt;
             return Finish("confirmed",modeBefore+">"+key);
         }
