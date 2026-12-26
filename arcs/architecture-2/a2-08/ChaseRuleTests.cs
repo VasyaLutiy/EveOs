@@ -4,11 +4,9 @@
 using System;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using Act=EveOS.ChaseRule.Act;
 
 namespace EveOS
@@ -459,35 +457,19 @@ namespace EveOS
         // would have proposed, never what would have followed. Per frame: 1 cards,
         // 2 Selected Item and Overview, 3 ship HUD.
         static void ChaseReplay(string dir,int limitKm,bool all){
-            var rule=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=long.MaxValue,LimitM=limitKm*1000});
-            DateTime? start=null;
+            var rule=new ChaseRule(ChaseSight.Intent(limitKm));
             string mode="",reason="";
             bool? mwd=false;
             int frames=0,made=0;
-            var line=new Regex("sampledUtc\\\\\":\\\\\"([^\\\\]+)\\\\\".*\"n\":(\\d+)");
-            foreach(string text in File.ReadLines(Path.Combine(dir,"log.jsonl"))){
-                var m=line.Match(text);
-                string file=Path.Combine(dir,m.Success?int.Parse(m.Groups[2].Value).ToString("0000"):"none");
-                if(!File.Exists(file+"-3.png"))continue;
-                var at=DateTime.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture,DateTimeStyles.AdjustToUniversal);
-                if(!start.HasValue)start=at;
-                long ms=(long)(at-start.Value).TotalMilliseconds;
-                using(var cards=new Bitmap(file+"-1.png"))using(var panel=new Bitmap(file+"-2.png"))
-                using(var ship=new Bitmap(file+"-3.png"))using(var full=new Bitmap(1920,1008)){
-                    using(var g=Graphics.FromImage(full)){
-                        g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
-                        g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
-                    }
-                    var r=HugePanelReader.ReadFull(full);
-                    double glow=0;
-                    for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
-                    var o=new ChaseRule.Observation{At=ms,Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,
-                        Caption=r.Caption,
-                        RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow/(44*44))};
+            foreach(var shot in ChaseSight.Recording(dir)){
+                long ms=shot.At;
+                using(var cards=new Bitmap(shot.Files+"-1.png"))using(var panel=new Bitmap(shot.Files+"-2.png"))
+                using(var ship=new Bitmap(shot.Files+"-3.png")){
+                    var o=ChaseSight.Read(cards,panel,ship,ms).Seen;
                     var p=rule.Observe(o);
                     frames++;
-                    string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+m.Groups[2].Value+" ";
-                    string order=o.Mode??(r.Caption==HugePanelReader.CaptionState.Other?"other":null);
+                    string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+shot.N+" ";
+                    string order=o.Mode??(o.Caption==HugePanelReader.CaptionState.Other?"other":null);
                     if(order!=null && order!=mode)Console.WriteLine(head+"  operator: mode "+(mode=order)+" "+o.RangeKm);
                     if(o.MwdOn.HasValue && o.MwdOn!=mwd)Console.WriteLine(head+"  operator: MWD "+((mwd=o.MwdOn)==true?"lit":"out"));
                     if(p.Act!=Act.None){made++;Console.WriteLine(head+p.Act.ToString().ToUpperInvariant()+" "+Json.Encode(p.Report()));}
