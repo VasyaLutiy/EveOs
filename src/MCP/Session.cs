@@ -188,12 +188,6 @@ namespace EveOS
         // One look at the client while the key of a modified click is held.
         internal Action<Bitmap> UnderKey { get; set; }
         static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
-        // The client stops sorting Overview while the cursor is over the table.
-        // Tabs, headings and rows of the fixed 1920x1008 layout. The title bar is
-        // left out, its button opens a menu. One jump to the open space where the
-        // card gesture also returns, so nothing on the way is hovered.
-        internal static readonly Rectangle OverviewTable=Rectangle.FromLTRB(1376,168,1920,610);
-        internal static readonly Point OpenSpace=new Point(1336,300);
         const int MaxAge = 30000;
         long lastAt;
         int counter, usableFrame;
@@ -439,13 +433,10 @@ namespace EveOS
                     if (mode=="mouse") speed=MouseTiming.Resolve(tool,ref args,DefaultSpeed);
                     targetX=args.Num("x",0,device.Width-1);
                     targetY=args.Num("y",0,device.Height-1);
-                    if(mode=="mouse" && tool=="click")
+                    if(mode=="mouse" && tool=="click" && !shortcut)
                     {
-                        bool left=args.Str("kind")=="left",plain=left && !args.ContainsKey("modifier");
-                        bool table=device.Width==1920 && device.Height==1008 && OverviewTable.Contains(targetX,targetY);
-                        // A click under a key, such as a lock, leaves only the table.
-                        // The gesture has released the button and the key by then.
-                        bool enabled=AutoMoveAway && (plain || left && table);
+                        bool plain=args.Str("kind")=="left" && !args.ContainsKey("modifier");
+                        bool enabled=plain && AutoMoveAway;
                         if(args.ContainsKey("moveAway"))
                         {
                             if(!(args["moveAway"] is bool)) throw new ArgumentException("invalid_moveAway");
@@ -455,8 +446,7 @@ namespace EveOS
                         }
                         if(enabled)
                         {
-                            if(table)away=OpenSpace;
-                            else foreach(var offset in AwayOffsets)
+                            foreach(var offset in AwayOffsets)
                             {
                                 var candidate=new Point(targetX+offset.X,targetY+offset.Y);
                                 if(pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY) && r.Bounds.Contains(candidate)))

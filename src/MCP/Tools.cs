@@ -197,7 +197,7 @@ namespace EveOS
             {
                 tools.Add(new {
                     name="shortcut",
-                    description="One Combat shortcut by name. Check get_window.combat for configured bindings and clickCommands. Verify your EVE bindings and ensure chat/text entry is not focused. Without coordinates press and release once (optional holdMs). With BOTH x,y hold the binding around one left click on a visible target (lead/tail default 20/100 ms, no holdMs). In the 1920x1008 layout the cursor then leaves an Overview row for open space left of the table, see movedAway. To keep it on the row use click with modifier and moveAway=false. Supply a fresh screenshot sessionId, sourceFrameId and unique operationId. Inspect the returned screenshot. Never retry.",
+                    description="One Combat shortcut by name. Check get_window.combat for configured bindings and clickCommands. Verify your EVE bindings and ensure chat/text entry is not focused. Without coordinates press and release once (optional holdMs). With BOTH x,y hold the binding around one left click on a visible target (lead/tail default 20/100 ms, no holdMs). Supply a fresh screenshot sessionId, sourceFrameId and unique operationId. Inspect the returned screenshot. Never retry.",
                     annotations=new {readOnlyHint=false,destructiveHint=true,idempotentHint=false},
                     inputSchema=Shape(new {
                         sessionId=str,sourceFrameId=Number(1,int.MaxValue),operationId=str,
@@ -240,7 +240,7 @@ namespace EveOS
                 };
                 if(mode=="mouse")
                     clickFields["moveAway"]=new {type="boolean",
-                        description="Plain single left click. Move 48 client pixels off the control after release, before waiting and capture, if the source region permits. In the 1920x1008 layout a click on Overview tabs, headings or rows sends the cursor to open space left of the table instead, since the client stops sorting under the cursor. The selection stays. With modifier the cursor leaves only the table, after the key is released, and only false is accepted. Default for plain left: "+(autoMoveAway?"on":"off")+". Set false to keep cursor on a menu, tooltip or hover-sensitive target."};
+                        description="Plain single left click only. Move 48 client pixels off the control after release, before waiting and capture, if the source region permits. Default for plain left: "+(autoMoveAway?"on":"off")+". Set false to keep cursor on a menu, tooltip or hover-sensitive target."};
                 if (mode=="mouse" && bindings!=null && bindings.ClickModifiers.Length!=0)
                 {
                     clickFields["modifier"]=new {type="string",@enum=bindings.ClickModifiers,
