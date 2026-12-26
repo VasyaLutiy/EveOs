@@ -100,6 +100,7 @@ namespace EveOS.Starter
             ButtonByName("ToShadow").Click+=delegate {SelectRunner("Start-Combat-Shadow");};
             window.SizeChanged+=delegate {FitOutput();};
             ButtonByName("UpdateDev").Click+=delegate {Execute(false,true);};
+            window.Activated+=delegate {RefreshActions();};
             window.Closing+=(s,e)=>{
                 if(updating){e.Cancel=true;Status("Дождитесь завершения обновления dev",false);}
             };
@@ -147,6 +148,16 @@ namespace EveOS.Starter
                 }
             }
         }
+        void ShowVersion(Runner r,bool log)
+        {
+            if(r.Name!="Start-Astra-Mouse" && r.Name!="Resume-Astra-Mouse")return;
+            var version=PilotVersion.Read(Root);
+            var label=Label("Mode");
+            label.Text=version.Title;
+            label.ToolTip=version.Details;
+            label.Foreground=version.Verified?(Brush)window.Resources["Mint"]:Brushes.Wheat;
+            if(log)Log("DirectPilot  ·  "+version.Title);
+        }
         void RefreshActions()
         {
             ButtonByName("UpdateDev").IsEnabled=!backgroundBusy && running.Count==0;
@@ -155,6 +166,9 @@ namespace EveOS.Starter
             bool exists=File.Exists(Path.Combine(Root,r.Script));
             bool ready=exists && !running.Contains(r.Script) && !backgroundBusy;
             Label("Mode").Text=!exists?"ФАЙЛ НЕ НАЙДЕН":mode.Terminal?"ОТДЕЛЬНЫЙ ТЕРМИНАЛ":"ВЫВОД В STARTER";
+            Label("Mode").Foreground=(Brush)window.Resources["Mint"];
+            Label("Mode").ToolTip=null;
+            if(exists)ShowVersion(r,false);
             Label("Action").Text=running.Contains(r.Script)?"Выполняется…":mode.Action;
             Label("Command").Text=r.Command(mode,false);
             launch.IsEnabled=ready;
@@ -228,6 +242,7 @@ namespace EveOS.Starter
                 var info=update?Catalog.UpdateDev(Root):StartInfo(r,mode,verify);
                 RefreshActions();
                 Log(DateTime.Now.ToString("HH:mm:ss")+"   "+(update?name:r.Command(mode,verify)));
+                if(!update)ShowVersion(r,true);
                 if(!terminal)Expand(true);
                 Status(name+(terminal?"  ·  отдельный терминал":"  ·  выполняется…"),false);
                 var dispatcher=window.Dispatcher;
@@ -260,6 +275,8 @@ namespace EveOS.Starter
                     list.SelectedItem=item;
                     foreach(var mode in item.Options) {
                         choices.SelectedItem=mode;
+                        if(item.Group=="pilot" && Label("Mode").Text!=PilotVersion.Read(Root).Title)
+                            throw new InvalidDataException("Версия DirectPilot: "+item.Name);
                         if(!launch.IsEnabled || Label("Command").Text!=item.Command(mode,false) ||
                            check.IsEnabled!=(mode.Check!=null))throw new InvalidDataException(item.Script);
                         StartInfo(item,mode,false);

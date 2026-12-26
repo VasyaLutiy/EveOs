@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath("$PSScriptRoot\..\..")
 $assembly = [Reflection.Assembly]::LoadFile("$root\EveOS.Starter.exe")
 $update = $assembly.GetType('EveOS.Starter.Catalog').GetMethod('UpdateDev',[Reflection.BindingFlags]'Static,NonPublic')
+$reader = $assembly.GetType('EveOS.Starter.PilotVersion').GetMethod('Read',[Reflection.BindingFlags]'Static,NonPublic')
 $fixture = Join-Path $root ('bin\update-test-' + [guid]::NewGuid().ToString('N'))
 $remote = "$fixture\source"
 $client = "$fixture\local dev"
@@ -14,6 +15,15 @@ $target = "$profileDir\EveElite\AGENTS.md"
 function Invoke-FixtureGit {
     & git -c user.name=StarterTest -c user.email=test@example.invalid @args
     if ($LASTEXITCODE) { throw "Fixture git failed: $args" }
+}
+function Test-Version([string]$case,[bool]$verified,[string]$expected) {
+    $result = $reader.Invoke($null,@($client))
+    $flags = [Reflection.BindingFlags]'Instance,NonPublic'
+    $title = $result.GetType().GetField('Title',$flags).GetValue($result)
+    if ($result.GetType().GetField('Verified',$flags).GetValue($result) -ne $verified -or !$title.Contains($expected)) {
+        throw "$case - $title"
+    }
+    Write-Output "PASS $case - $title"
 }
 function Test-Update([string]$case,[int]$code,[string]$expected) {
     $info = $update.Invoke($null,@($client))
@@ -47,10 +57,10 @@ try {
     [IO.File]::WriteAllText("$remote\note",'original')
     [IO.File]::WriteAllText("$remote\version",'old')
     Invoke-FixtureGit -C $remote add .
-    Invoke-FixtureGit -C $remote commit -qm initial
+    Invoke-FixtureGit -C $remote commit -qm 'Merge pull request #92 from test/fix'
     Invoke-FixtureGit clone -q $remote $client
     [IO.File]::WriteAllText("$remote\version",'new')
-    Invoke-FixtureGit -C $remote commit -qam update
+    Invoke-FixtureGit -C $remote commit -qam 'Merge pull request #95 from test/ui'
     Invoke-FixtureGit -C $client switch -qc other
     Test-Update 'wrong branch' 1 'ветке dev'
     Invoke-FixtureGit -C $client switch -q dev
@@ -63,10 +73,23 @@ try {
     if (Test-Path "$client\.git\starter-update.lock") { throw 'Lock left behind' }
     Invoke-FixtureGit -C $client restore version
     [IO.File]::WriteAllText("$client\note",'keep')
+    Test-Version 'no EXE' $false 'не собран'
     Test-Update 'fast forward, real build and isolated publish' 0 'Published EveElite'
     if ((Get-Content "$client\note") -ne 'keep' -or (Get-Content "$client\version") -ne 'new' -or
         !(Test-Path "$client\bin\EveOS.DirectPilot.Profile.v4.exe")) { throw 'Unexpected build or checkout' }
+    $exe = "$client\bin\EveOS.DirectPilot.Profile.v4.exe"
+    $head = (Invoke-FixtureGit -C $client rev-parse HEAD).Substring(0,7)
+    Test-Version 'code PR differs from latest UI merge' $true "dev $head  ·  код PR #92"
+    [IO.File]::AppendAllText($exe,'changed')
+    Test-Version 'replaced EXE' $false 'изменён'
+    Remove-Item -LiteralPath "$exe.build"
+    Test-Version 'missing version' $false 'неизвестна'
+    [IO.File]::WriteAllText("$client\src\local.cs",'// untracked')
+    Test-Update 'local sources' 0 'Локальные изменения'
+    Test-Version 'no confirmation of local build' $false 'неизвестна'
+    Remove-Item -LiteralPath "$client\src\local.cs"
     Test-Update 'already current' 0 'OK EveElite'
+    Test-Version 'restored' $true 'PR #92'
     Add-Content $target 'local'
     Test-Update 'edited instructions' 1 'local edits'
     if ((Get-Content $target -Tail 1) -ne 'local') { throw 'Instructions overwritten' }
