@@ -211,6 +211,12 @@ namespace EveOS
             int old=cards.Tracks[0].Ref;
             cards.Observe(new[]{new TargetCard{Slot=0,Active=true},new TargetCard{Slot=1,Distance=22000}},1640);
             Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==1 && cards.Tracks[0].Ref!=old,"a vanished card ends every identity");
+            // The second live crash, frame 226: four cards, only the last one read.
+            cards=new CardTracker();
+            cards.Observe(new[]{new TargetCard{Slot=0},new TargetCard{Slot=1},new TargetCard{Slot=2},new TargetCard{Slot=3,Active=true,Distance=17000}},1000);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==3,"the last of four");
+            cards.Observe(new[]{new TargetCard{Slot=0},new TargetCard{Slot=1},new TargetCard{Slot=2,Active=true}},1800);
+            Verify(cards.Tracks.All(t=>t.Card.Slot<3),"three are left");
             ChasePass("a card beside unnamed ones disappears with its target");
         }
         // Anything the reader may ever return, in any order.
