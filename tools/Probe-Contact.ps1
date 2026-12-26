@@ -2,7 +2,8 @@
 # Calls only observation tools and combat_reflex_async, and refuses a build
 # whose reflex input is open. The operator plays, the script waits and retries.
 param([string]$Kit,[ValidateRange(1,120)][int]$Minutes=30,[ValidateRange(1,16)][int]$Orders=6,
-    [ValidateRange(10,5000)][int]$Frames=160,[switch]$Check)
+    [ValidateRange(10,5000)][int]$Frames=160,
+    [ValidateRange(1,40)][int]$Shots=12,[switch]$Check)
 $ErrorActionPreference='Stop'
 if(!$Kit){$Kit=Split-Path $PSScriptRoot}
 $exe=Join-Path (Resolve-Path -LiteralPath $Kit).ProviderPath 'bin\EveOS.DirectPilot.Profile.v4.exe'
@@ -23,7 +24,9 @@ function Send-Request([string]$Method,[hashtable]$Parameters){
 }
 function Invoke-Tool([string]$Name,[hashtable]$Arguments=@{}){
     if($allowedTools -notcontains $Name){throw "Tool $Name is outside this probe"}
-    (Send-Request 'tools/call' @{name=$Name;arguments=$Arguments}).content[0].text|ConvertFrom-Json
+    $content=(Send-Request 'tools/call' @{name=$Name;arguments=$Arguments}).content
+    $script:image=$content|Where-Object type -eq 'image'|Select-Object -First 1
+    $content[0].text|ConvertFrom-Json
 }
 # An unknown reply must stop the probe, never look like a busy mouse.
 function Get-Field($Object,[string]$Name){
@@ -79,21 +82,29 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).ProviderPath
 $dir=Join-Path $root (".local\analysis\probe-"+(Get-Date -Format yyyyMMdd-HHmmss))
 [void][IO.Directory]::CreateDirectory($dir)
 $log=New-Object IO.StreamWriter((Join-Path $dir 'frames.jsonl'),$false,(New-Object Text.UTF8Encoding($false)))
-$runs=@();$answers=@();$npcFrames=0;$total=0
+$runs=@();$answers=@();$npcFrames=0;$total=0;$saved=0
 $until=(Get-Date).AddMinutes($Minutes)
 $said=$null
 function Say([string]$Text){if($Text -ne $script:said){$script:said=$Text;"$(Get-Date -Format HH:mm:ss) $Text"}}
 try{
-    while((Get-Date) -lt $until -and !($npcFrames -ge $Frames -and $answers.Count -ge $Orders)){
+    # Enough evidence is either complete orders, or saved frames that explain why
+    # there are none. The frames stay in the ignored local folder.
+    while((Get-Date) -lt $until -and !($npcFrames -ge $Frames -and $answers.Count -ge $Orders) -and
+        !($saved -ge $Shots -and $total -ge 100)){
         while(($why=Test-Ready) -and (Get-Date) -lt $until){Say $why;Start-Sleep -Milliseconds 300}
         if($why){break}
         $shot=Invoke-Tool 'screenshot' @{format='png'}
         if(!$shot.PSObject.Properties['frameId']){Say "screenshot $($shot.reason)";continue}
+        $png=if($script:image -and $saved -lt $Shots){$script:image.data}
         $start=Invoke-Tool 'combat_reflex_async' @{op='start';requestId=[guid]::NewGuid().ToString('N');frame=$shot.frameId;
             objective='band';allowed='WE';mwd=$false;durationSec=60}
         if($start.state -ne 'accepted'){Say "start $($start.reason)";Start-Sleep 1;continue}
         if(!(Get-Field $start 'trackingOnly')){throw 'The run is not tracking only'}
         Say 'measuring'
+        if($png){
+            [IO.File]::WriteAllBytes((Join-Path $dir "$($start.run).png"),[Convert]::FromBase64String($png))
+            $saved++;$png=$null
+        }
         $last=0;$order=$null;$through=0
         do{
             Start-Sleep -Milliseconds 80
@@ -128,7 +139,7 @@ try{
 }finally{
     Close-Server
     $log.Dispose()
-    [IO.File]::WriteAllText((Join-Path $dir 'report.json'),(@{kit=$exe;frames=$total;npcFrames=$npcFrames;runs=$runs;orders=$answers}|ConvertTo-Json -Depth 10))
+    [IO.File]::WriteAllText((Join-Path $dir 'report.json'),(@{kit=$exe;frames=$total;npcFrames=$npcFrames;shots=$saved;runs=$runs;orders=$answers}|ConvertTo-Json -Depth 10))
 }
 [Media.SystemSounds]::Asterisk.Play()
-"DONE frames=$total npcFrames=$npcFrames orders=$($answers.Count) $dir"
+"DONE frames=$total npcFrames=$npcFrames orders=$($answers.Count) shots=$saved $dir"
