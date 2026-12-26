@@ -441,7 +441,8 @@ namespace EveOS
                 mode=huge.Mode,setpointKm=huge.RangeKm,motionIssue=huge.Issue,shieldPct=hud.Shield,
                 huge=hud.Huge==null?null:hud.Huge.Report(),ageMs=age};
             run.Publish(Frame,stamp,sample,motionState.Target+"/"+motionState.Reason+"/"+(motionState.UnknownMs>=2000)+"/"+
-                decision.Reason+"/"+decision.ChoiceRef+"/"+decision.SelectedRef+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield,decision.Reason);
+                decision.Reason+"/"+decision.ChoiceRef+"/"+decision.SelectedRef+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield,
+                decision.Reason,huge.Issue=="calibration_missing",rows!=null && Array.Exists(rows,r=>r.Icon!=NpcIcon.Unknown));
             return decision;
         }
         // A diagnostic delegation has no CombatExecutor. Reuse the same

@@ -376,7 +376,7 @@ namespace EveOS
         }
         static void StepZero(int seconds){
             var stats=new TrackingTiming();
-            stats.Add(500,null,"layout");
+            stats.Add(500,null,"layout",missing:true);
             var single=Json.Parse(Json.Encode(stats.Report())).AsMap()["gap"].AsMap();
             Verify(Equals(single["count"],0) && single["maxMs"]==null && single["p95Ms"]==null,"no invented gap");
             stats.Add(501,500,"invalid_capture");
@@ -385,7 +385,7 @@ namespace EveOS
             stats.Add(300,701,"watch");
             var check=Json.Parse(Json.Encode(stats.Report())).AsMap();
             var age=check["age"].AsMap();var gap=check["gap"].AsMap();
-            Verify(Equals(check["layout"],2) && Equals(check["invalidCapture"],1) &&
+            Verify(Equals(check["layout"],2) && Equals(check["calibrationMissing"],1) && Equals(check["invalidCapture"],1) &&
                 Equals(age["over500"],1) && Equals(age["p50Ms"],300) && Equals(age["p95Ms"],501) &&
                 Equals(gap["over500"],3) && Equals(gap["over700"],1) && Equals(gap["p50Ms"],501) &&
                 Equals(gap["maxMs"],701),"strict bounds and nearest rank");
@@ -401,16 +401,21 @@ namespace EveOS
                     g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
                     g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
                 }
-                Verify(Equals(t.Start(seconds,true,true)["trackingOnly"],true),"tracking only");
+                // Simulate the MCP launch from a workspace with no local calibration.
+                string cwd=Directory.GetCurrentDirectory();
+                try{
+                    Directory.SetCurrentDirectory(Path.GetTempPath());
+                    Verify(Equals(t.Start(seconds,true,true)["trackingOnly"],true),"tracking only");
 #if !DIRECT_PILOT
-                // The Flight director normally pulses the permit independently
-                // of model exchanges. Keep that link alive on the Demo host.
-                while(!t.jobs.Current.Done && t.jobs.Current.Remaining>0){
-                    t.permit.Pulse();
-                    Thread.Sleep(250);
-                }
+                    // The Flight director normally pulses the permit independently
+                    // of model exchanges. Keep that link alive on the Demo host.
+                    while(!t.jobs.Current.Done && t.jobs.Current.Remaining>0){
+                        t.permit.Pulse();
+                        Thread.Sleep(250);
+                    }
 #endif
-                t.jobs.Current.Join();
+                    t.jobs.Current.Join();
+                }finally{Directory.SetCurrentDirectory(cwd);}
                 var last=t.Read();
                 Verify(last.Str("reason")=="elapsed" && last.Get("result")!=null,"step 0 terminated "+Json.Encode(last));
                 var result=last["result"].AsMap();
@@ -420,7 +425,8 @@ namespace EveOS
                     t.owner.Effects==0 && last.Str("reason")=="elapsed" &&
                     Equals(timing["age"].AsMap()["count"],n) && Equals(timing["gap"].AsMap()["count"],n-1) &&
                     Equals(timing["gap"].AsMap()["maxMs"],last["maxGapMs"]) &&
-                    Equals(timing["layout"],0) && timing.ContainsKey("buildCommit") &&
+                    Equals(timing["layout"],0) && Equals(timing["calibrationMissing"],0) &&
+                    Equals(timing["npcFrames"],n) && timing.ContainsKey("buildCommit") &&
                     Json.Encode(timing)==Json.Encode(t.Read()["result"].AsMap()["timing"]),"complete final timing "+Json.Encode(result));
                 Console.WriteLine("PASS "+Host+" step 0 samples="+n+" effects=0 "+Json.Encode(timing));
             }

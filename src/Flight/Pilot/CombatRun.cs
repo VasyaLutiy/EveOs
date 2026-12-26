@@ -55,7 +55,7 @@ namespace EveOS
                     "Otherwise use only for authorized combat tasks. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
                 "Astero 317 only. Huge never grants movement. "+
-                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout) and result.effects. ")+
+                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. ")+
                 "Use objective band, allowed WE, mwd false. D-scan idle. "+
                 "For maneuver on classic HUD verify both defaults 30 km and specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
                 "During combat delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
@@ -169,12 +169,14 @@ namespace EveOS
     sealed class TrackingTiming
     {
         readonly List<long> ages=new List<long>(),gaps=new List<long>();
-        int invalidCapture,layout;
-        internal void Add(long age,long? gap,string reason){
+        int invalidCapture,layout,calibrationMissing,npcFrames;
+        internal void Add(long age,long? gap,string reason,bool missing=false,bool npc=false){
             ages.Add(age);
             if(gap.HasValue)gaps.Add(gap.Value);
             if(reason=="invalid_capture")invalidCapture++;
             if(reason=="layout")layout++;
+            if(missing)calibrationMissing++;
+            if(npc)npcFrames++;
         }
         // Nearest rank. No interval exists until the second capture.
         static object Distribution(List<long> values){
@@ -189,7 +191,7 @@ namespace EveOS
             // checkout must not claim the current HEAD for an older binary.
             string stamp="$Format:%H$";
             return new {buildCommit=stamp.Length==40?stamp:null,age=Distribution(ages),
-                gap=Distribution(gaps),invalidCapture,layout};
+                gap=Distribution(gaps),invalidCapture,layout,calibrationMissing,npcFrames};
         }
     }
 
@@ -381,10 +383,11 @@ namespace EveOS
             if(events.Count==64)events.Dequeue();
             events.Enqueue(new {seq=++seq,ms=Now,frameSeq=frame,capturedMs=captured,revision,kind,data});
         }
-        internal void Publish(int id,long at,object observation,string transition,string reason=null){
+        internal void Publish(int id,long at,object observation,string transition,string reason=null,
+            bool calibrationMissing=false,bool npc=false){
             lock(sync){
                 if(Done)return;
-                if(timing!=null)timing.Add(Now-at,captured<0?(long?)null:at-captured,reason);
+                if(timing!=null)timing.Add(Now-at,captured<0?(long?)null:at-captured,reason,calibrationMissing,npc);
                 if(captured>=0)maxGap=Math.Max(maxGap,at-captured);
                 frame=id;captured=at;latest=observation;count++;
                 if(transition!=signature){signature=transition;Event("observation",observation);}
