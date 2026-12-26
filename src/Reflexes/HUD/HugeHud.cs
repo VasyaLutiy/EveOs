@@ -21,13 +21,19 @@ namespace EveOS {
         internal readonly string[] Arcs;
         internal readonly Slot MwdSlot, CloakSlot;
         internal readonly bool CompleteBank;
+        internal readonly HugeGauge ShieldGauge,ArmorGauge,HullGauge;
         readonly Rectangle visibleBank;
 
-        HugeHud(Point center,int[] pixels,Slot mwd,Slot cloak,Rectangle visible){
+        HugeHud(Point center,int[] pixels,HugeDial dial,HugeTooltip shield,HugeTooltip armor,Slot mwd,Slot cloak,Rectangle visible){
             Center=center;
             MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
             Lit=Read(pixels,out Arcs);
-            ShieldArc=Shield(pixels,Arcs);
+            ShieldGauge=HugeGauge.Shield(pixels,W,dial,shield);
+            ArmorGauge=HugeGauge.Armor(pixels,W,dial,armor);
+            HullGauge=HugeGauge.Hull(pixels,W,dial);
+            // The pixel count fails while the lost part is a sliver or armour is
+            // damaged. The measured line then gives the same white share.
+            ShieldArc=Shield(pixels,Arcs)??WhiteShare(ShieldGauge.ArcPct);
             Arcs[0]=!ShieldArc.HasValue?"unknown":ShieldArc.Value<100?"red_visible":"white";
         }
 
@@ -35,6 +41,7 @@ namespace EveOS {
             return new {observationOnly=true,centerX=Center.X,centerY=Center.Y,
                 shieldArcWhitePct=ShieldArc.HasValue?(int?)Math.Round(ShieldArc.Value):null,
                 capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2],
+                defence=new {shield=ShieldGauge.Report(),armor=ArmorGauge.Report(),hull=HullGauge.Report()},
                 modules=new {completeBank=CompleteBank,mwd=MwdSlot.Report(),cloak=CloakSlot.Report()}};
         }
 
@@ -174,20 +181,31 @@ namespace EveOS {
             // Keep masks pinned. Do not follow a tooltip or a moved panel.
             // On recorded frames the middle sits at -1.5..0.5, -0.25..0.5 from
             // the pinned centre. A black scene gives -1.4, a nebula about -1.
-            if(c.IsEmpty || Math.Abs(middle.X-Cx+.5)>1.3 || Math.Abs(middle.Y-Cy-.25)>1.05)return null;
+            var dial=HugeDial.Find(pixels,W);
+            // The locator needs white armour and hull and trips over a tooltip.
+            // The white ring that is left still fixes the dial within a pixel.
+            bool placed=!c.IsEmpty && Math.Abs(middle.X-Cx+.5)<=1.3 && Math.Abs(middle.Y-Cy-.25)<=1.05;
+            if(!placed && dial==null)return null;
+            if(c.IsEmpty)c=new Point(Cx,Cy);
             c=new Point(Math.Max(Cx-1,Math.Min(Cx+1,c.X)),Math.Max(Cy-1,Math.Min(Cy+1,c.Y)));
             c.Offset(Region.Location);
+            Func<PointF,HugeTooltip> text=anchor=>{
+                var box=HugeTooltip.Area(anchor);
+                return clientArea.Contains(box)?HugeTooltip.Read(CopyPixels(image,clientArea,box),box.Width,box.Height,anchor):
+                    HugeTooltip.Outside;
+            };
+            HugeTooltip shield=text(HugeTooltip.Shield),armor=text(HugeTooltip.Armor);
             var visible=Rectangle.Intersect(clientArea,Bank);
             if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){
                 var missing=new Slot(mwd==null || cloak==null?"icons_not_requested":"bank_incomplete");
-                return new HugeHud(c,pixels,missing,missing,Rectangle.Empty);
+                return new HugeHud(c,pixels,dial,shield,armor,missing,missing,Rectangle.Empty);
             }
             var bank=CopyPixels(image,clientArea,visible);
             var propulsion=FindSlot(bank,visible,mwd);
             var masking=FindSlot(bank,visible,cloak);
             if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
                 propulsion=masking=new Slot("conflicting_icons");
-            var hud=new HugeHud(c,pixels,propulsion,masking,visible);
+            var hud=new HugeHud(c,pixels,dial,shield,armor,propulsion,masking,visible);
             if(hud.CompleteBank){
                 for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
                     var point=Position(row,col);
@@ -240,7 +258,7 @@ namespace EveOS {
         }
         static int? Read(int[] p,out string[] arcs){
             arcs=new[]{Arc(p,-90),Arc(p,180),Arc(p,90)};
-            if(arcs.Count(a=>a=="white")<2)return null;
+            if(arcs.Count(a=>a!="unknown")<2)return null;
             return Capacitor(p);
         }
         // Native full-white reference only defines the arc geometry. No percentages
@@ -290,6 +308,12 @@ namespace EveOS {
             double start=points[0].angle,end=points[points.Length-1].angle;
             double edge=(points[split-1].angle+points[split].angle)/2;
             return 100*(edge-start)/(end-start);
+        }
+        static double? WhiteShare(double? pct){
+            if(!pct.HasValue)return null;
+            // Same limits as the mask above. .853 degrees make one percent.
+            double angle=45-.853*(100-pct.Value);
+            return pct>=100?100:Math.Max(0,Math.Min(100,100*(angle+41.15)/(43.91+41.15)));
         }
         static double? Shield(int[] p,string[] arcs){
             if(arcs[0]=="unknown" || arcs[1]!="white" || arcs[2]!="white")return null;

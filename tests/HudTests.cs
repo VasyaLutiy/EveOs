@@ -898,7 +898,106 @@ namespace EveOS
                 HugeTakeover(name,primary,count);
             }
         }
+        // Repaint one arc of the reference dial from the given angle to its end,
+        // 6 x 6 samples per pixel, the way the client draws the lost part.
+        static void LoseArc(Bitmap b,double middle,double angle){
+            const double x0=844.95,y0=888.87;
+            for(int y=800;y<970;y++)for(int x=760;x<930;x++){
+                int inside=0;
+                for(int j=0;j<6;j++)for(int i=0;i<6;i++){
+                    double dx=x+(i+.5)/6-x0,dy=y+(j+.5)/6-y0,r=Math.Sqrt(dx*dx+dy*dy);
+                    double a=Math.Atan2(dx,-dy)*180/Math.PI-middle;
+                    a-=360*Math.Floor((a+180)/360);
+                    if(r>64 && r<79 && a>angle && a<47)inside++;
+                }
+                if(inside==0)continue;
+                var c=b.GetPixel(x,y);
+                // White turns red, darker edges in proportion.
+                double k=inside/36.0;
+                b.SetPixel(x,y,Color.FromArgb((int)(c.R+k*(125-255)*c.R/255),(int)(c.G+k*(41-255)*c.G/255),(int)(c.B+k*(44-255)*c.B/255)));
+            }
+        }
+        static void WriteTooltip(Bitmap b,PointF anchor,string text){
+            using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,HugeTooltip.Area(anchor));
+            double x=anchor.X;
+            for(int i=text.Length-1;i>=0;i--){
+                int glyph=text[i]=='/'?10:text[i]-'0';
+                var shape=Convert.FromBase64String(HugeTooltip.Shapes[glyph]);
+                int left=(int)Math.Round(x-3.5),top=(int)Math.Round(anchor.Y);
+                for(int j=0;j<11;j++)for(int k=0;k<7;k++){
+                    int v=shape[j*7+k];
+                    if(v>b.GetPixel(left+k,top+j).G)b.SetPixel(left+k,top+j,Color.FromArgb(v,v,v));
+                }
+                x-=glyph==10?23.6-11.4:i>0 && text[i-1]=='/'?11.4:7.4;
+            }
+        }
+        static void HugeShield(){
+            Func<Action<Bitmap>,HugeHud> read=draw=>{
+                using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
+                    draw(frame);
+                    var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                    var box=Server.HudRegion(1920,1008,p,120);
+                    using(var part=frame.Clone(box,frame.PixelFormat)){
+                        var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size).Huge;
+                        Assert(h!=null && crop!=null && Json.Encode(h.Report())==Json.Encode(crop.Report()),"Huge defence equal on both capture paths");
+                    }
+                    return h;
+                }
+            };
+            Func<double,double> angle=pct=>45-.853*(100-pct);
+            var full=read(b=>{});
+            Assert(full.ShieldGauge.Pct==100 && full.ArmorGauge.Pct==100 && full.HullGauge.Pct==100 &&
+                full.ShieldGauge.Source=="arc" && full.ShieldGauge.TooltipReason=="tooltip_not_shown","Huge three full arcs");
+            foreach(double pct in new[]{99,96.5,93,88.8,75.3,62.5,50,41.7,31}){
+                var h=read(b=>LoseArc(b,0,angle(pct)));
+                Assert(h.ShieldGauge.Pct.HasValue && Math.Abs(h.ShieldGauge.Pct.Value-pct)<=h.ShieldGauge.Precision.Value &&
+                    h.ArmorGauge.Pct==100 && h.HullGauge.Pct==100,"Huge shield angle "+pct+" read "+h.ShieldGauge.ArcPct);
+            }
+            // The first damaged armour of the operator used to blank the shield.
+            var worn=read(b=>{LoseArc(b,-90,angle(95.1));LoseArc(b,0,angle(98.2));});
+            Assert(Math.Abs(worn.ArmorGauge.Pct.Value-95.1)<=.5 && Math.Abs(worn.ShieldGauge.Pct.Value-98.2)<=.5 &&
+                worn.ShieldArc.HasValue && worn.Lit==64,"Huge shield with damaged armour");
+            var heavy=read(b=>{LoseArc(b,-90,angle(30));LoseArc(b,0,angle(12));});
+            Assert(!heavy.ShieldGauge.Pct.HasValue && heavy.ShieldGauge.Reason=="shield_scale_unverified" &&
+                Math.Abs(heavy.ShieldGauge.ArcPct.Value-12)<1 && !heavy.ArmorGauge.Pct.HasValue &&
+                heavy.ArmorGauge.Reason=="armor_scale_unverified" && heavy.HullGauge.Pct==100,"Huge unverified levels stay without a percent");
+            var gone=read(b=>LoseArc(b,0,-44));
+            Assert(gone.ShieldGauge.ArcPct<2 && !gone.ShieldGauge.Pct.HasValue && gone.ArmorGauge.Pct==100,"Huge empty shield is not a covered one");
+            var hull=read(b=>LoseArc(b,180,20));
+            Assert(!hull.HullGauge.Pct.HasValue && hull.HullGauge.Reason=="hull_scale_unverified" && hull.ShieldGauge.Pct==100,"Huge damaged hull has no scale");
+            var covered=read(b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,820,805,60,18);});
+            Assert(!covered.ShieldGauge.Pct.HasValue && covered.ShieldGauge.Reason=="covered" &&
+                covered.ArmorGauge.Pct==100 && covered.HullGauge.Pct==100,"Huge covered shield, neighbours stay");
+            var line=read(b=>{LoseArc(b,0,angle(80));using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,860,805,16,18);});
+            Assert(!line.ShieldGauge.Pct.HasValue,"Huge cover next to the boundary is not damage");
+            // Another session may draw the dial a third of a pixel away.
+            var moved=read(b=>{
+                LoseArc(b,0,angle(80));
+                using(var copy=(Bitmap)b.Clone())for(int y=790;y<985;y++)for(int x=750;x<940;x++){
+                    Color c=copy.GetPixel(x,y),r=copy.GetPixel(x+1,y),d=copy.GetPixel(x,y+1),e=copy.GetPixel(x+1,y+1);
+                    Func<int,int,int,int,int> mix=(k,l,m,n)=>(int)(.45*k+.22*l+.22*m+.11*n);
+                    b.SetPixel(x,y,Color.FromArgb(mix(c.R,r.R,d.R,e.R),mix(c.G,r.G,d.G,e.G),mix(c.B,r.B,d.B,e.B)));
+                }
+            });
+            Assert(Math.Abs(moved.ShieldGauge.Pct.Value-80)<=.5 && moved.ArmorGauge.Pct==100,"Huge dial moved by a third of a pixel");
+            // The game's own numbers take precedence, unless they contradict the arc.
+            var shown=read(b=>{LoseArc(b,0,angle(93.9));WriteTooltip(b,HugeTooltip.Shield,"583/621");});
+            Assert(shown.ShieldGauge.Source=="tooltip" && shown.ShieldGauge.Current==583 && shown.ShieldGauge.Maximum==621 &&
+                Math.Abs(shown.ShieldGauge.Pct.Value-93.88)<.01 && !shown.ArmorGauge.Current.HasValue,"Huge shield tooltip");
+            var longer=read(b=>WriteTooltip(b,HugeTooltip.Armor,"1648/1648"));
+            Assert(longer.ArmorGauge.Current==1648 && longer.ArmorGauge.Maximum==1648 && longer.ArmorGauge.Pct==100,"Huge four digit armour tooltip");
+            foreach(string text in new[]{"583/621","700/621","83"}){
+                var h=read(b=>WriteTooltip(b,HugeTooltip.Shield,text));
+                Assert(text=="583/621"?!h.ShieldGauge.Pct.HasValue && h.ShieldGauge.Reason=="arc_and_tooltip_disagree":
+                    h.ShieldGauge.Pct==100 && h.ShieldGauge.Source=="arc" && h.ShieldGauge.TooltipReason=="tooltip_unreadable","Huge tooltip rejects "+text);
+            }
+            // The combat log is a reference for the offline checker only.
+            foreach(string file in Directory.GetFiles("src","*.cs",SearchOption.AllDirectories))
+                if(File.ReadAllText(file).IndexOf("Gamelogs",StringComparison.OrdinalIgnoreCase)>=0)throw new Exception("combat log in "+file);
+            Assert(true,"combat log stays outside the pilot and the reflexes");
+        }
         static void HugeTelemetry(){
+            HugeShield();
             HugeSlots();
             HugeMwd();
             HugeCloak();
@@ -999,6 +1098,17 @@ namespace EveOS
                             throw new Exception("Unexpected slot on fixed layout "+id);
                         if(m.Name!=null)mwd++;
                         if(c.Name!=null)cloak++;
+                    }
+                    // The table left the top arc blank where the pixel count failed.
+                    // The measured line may fill such a row, never change a value.
+                    bool filled=full.Huge!=null && fields[8]=="" && fields[3]=="unknown" &&
+                        full.Huge.ShieldArc.HasValue && full.Huge.ShieldGauge.ArcPct.HasValue;
+                    if(filled){
+                        string near=rows.Take(Array.IndexOf(rows,row)).Select(x=>x.Split(',')[8]).Last(x=>x!="");
+                        if(Math.Abs(full.Huge.ShieldArc.Value-double.Parse(near,System.Globalization.CultureInfo.InvariantCulture))>4)
+                            throw new Exception("Huge replay filled value "+id);
+                        fields[8]=full.Huge.ShieldArc.Value.ToString("F1",System.Globalization.CultureInfo.InvariantCulture);
+                        fields[3]=full.Huge.Arcs[0];
                     }
                     if(!IsPassive(full) || !IsPassive(crop) ||
                         Json.Encode(full.Huge.Report())!=Json.Encode(crop.Huge.Report()) ||
@@ -1916,6 +2026,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--scan-field"){ScanField();return 0;}
                 if(args.Length==1 && args[0]=="--middle-slots"){MiddleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--module-slots"){ModuleSlots();return 0;}
+                if(args.Length==1 && args[0]=="--huge-shield"){HugeShield();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
