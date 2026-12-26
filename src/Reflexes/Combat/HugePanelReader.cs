@@ -380,6 +380,67 @@ namespace EveOS {
             c.Transversal=(narrow?null:GridTransversal(b,dx,a.Row,y))??
                 DrawnNumber(b,narrow?narrowTransversal:wideTransversal,dx,a.Row,index,false);
         }
+        // The name under "Keeping at Range" is the name in the row, five quarters
+        // of its size and not cut. Compare the pixels, four parts of the name
+        // on their own, so that a common beginning does not carry a different
+        // end. The same name gave .90 and more, another one .75 at most.
+        const int NameWidth=72,NameHeight=14,NameParts=4;
+        const double NameScale=1.25,NameSame=.86,NameOther=.80;
+        static void NamesInCaption(Raster ship,Raster panel,OverviewContact[] rows){
+            int line=0;
+            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93))line=top+37;
+            // The first letter. A line of the tactical grid is thinner.
+            int left=0;
+            for(int x=60;line>0 && left==0 && x<300;x++){
+                int here=0,near=0;
+                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
+                if(here>=2 && near>=8)left=x;
+            }
+            if(left==0)return;
+            var hostile=rows.Where(r=>r.Hostile && r.Row+NameHeight/2<panel.h).ToArray();
+            var name=new double[hostile.Length][];
+            var best=new double[hostile.Length];
+            for(int i=0;i<name.Length;i++){
+                name[i]=new double[NameWidth*NameHeight];
+                for(int j=0;j<name[i].Length;j++)name[i][j]=panel.G(101+j%NameWidth,hostile[i].Row-NameHeight/2+j/NameWidth);
+            }
+            var seen=new double[NameWidth*NameHeight];
+            for(int right=-1;right<=3;right++)for(int down=-3;down<=2;down++){
+                for(int j=0;j<seen.Length;j++){
+                    double x=left+right*.5+(j%NameWidth-1)*NameScale,y=line+down*.5+(j/NameWidth-(NameHeight-1)/2.0)*NameScale;
+                    int px=(int)x,py=(int)y;
+                    x-=px;y-=py;
+                    seen[j]=(1-y)*((1-x)*ship.G(px,py)+x*ship.G(px+1,py))+y*((1-x)*ship.G(px,py+1)+x*ship.G(px+1,py+1));
+                }
+                for(int i=0;i<name.Length;i++){
+                    double worst=1;
+                    for(int part=0;part<NameParts && worst>best[i];part++)worst=Math.Min(worst,Alike(name[i],seen,part));
+                    best[i]=Math.Max(best[i],worst);
+                }
+            }
+            for(int i=0;i<name.Length;i++)hostile[i].InCaption=best[i]>=NameSame?true:best[i]<=NameOther && Legible(panel,hostile[i].Row)?false:(bool?)null;
+        }
+        // Under a tooltip the same name would look like another one. Every two
+        // letters have to be bright, and the free line above them even. A short
+        // name is left unread as well.
+        static bool Legible(Raster b,int row){
+            const int two=12;
+            Func<int,int,int,IEnumerable<int>> line=(y,x,width)=>Enumerable.Range(x,width).Select(i=>b.G(i,y));
+            if(line(row-NameHeight/2-1,101,NameWidth).Max()-line(row-NameHeight/2-1,101,NameWidth).Min()>GridDot)return false;
+            for(int x=101;x<101+NameWidth;x+=two)
+                if(Enumerable.Range(row-NameHeight/2,NameHeight).Max(y=>line(y,x,two).Max())<130)return false;
+            return true;
+        }
+        static double Alike(double[] a,double[] b,int part){
+            const int width=NameWidth/NameParts,count=width*NameHeight;
+            double sa=0,sb=0,aa=0,bb=0,ab=0;
+            for(int y=0;y<NameHeight;y++)for(int x=part*width;x<(part+1)*width;x++){
+                double u=a[y*NameWidth+x],v=b[y*NameWidth+x];
+                sa+=u;sb+=v;aa+=u*u;bb+=v*v;ab+=u*v;
+            }
+            double norm=(aa-sa*sa/count)*(bb-sb*sb/count);
+            return norm<1?0:(ab-sa*sb/count)/Math.Sqrt(norm);
+        }
         static void Require(bool ok,string check){
             if(!ok)throw new InvalidDataException(check);
         }
@@ -848,6 +909,7 @@ namespace EveOS {
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
+                if(result.Mode=="E" && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }

@@ -339,7 +339,7 @@ namespace EveOS
             return new {mode=o.Mode,caption=o.Caption.ToString(),stopping=o.Stopping,issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
                 mwdOn=o.MwdOn,mwdGlow=Math.Round(r.Glow,1),scrambled=o.Scrambled,capacitorPct=o.CapacitorPct,
                 rows=r.Panel.Contacts==null?null:r.Panel.Contacts.Select(c=>new {y=c.Row,icon=c.Icon.ToString(),
-                    enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
+                    enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,inCaption=c.InCaption,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
                 cards=o.Cards==null?null:o.Cards.Select(c=>new {slot=c.Slot,active=c.Active,distanceM=c.Distance,covered=c.Covered}).ToArray()};
         }
         // What could not be read, and on frames without anything at all why.

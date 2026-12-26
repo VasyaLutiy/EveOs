@@ -24,6 +24,8 @@ namespace EveOS
     //   target before, if the selection moved there with the order, or if the
     //   only locked card is its. A selection that changes later may be a new
     //   order, so the addressee becomes unknown.
+    // - Without any click the order "Keeping at Range" still tells: it is on
+    //   the only enemy of the list, or on the only row with the name it shows.
     // - A card belongs to an enemy when its late distance fits only that one.
     sealed class ChaseRule
     {
@@ -193,6 +195,8 @@ namespace EveOS
         string order,mode;
         // Since when nothing is written, and the last look at two headings.
         long? bareAt,stopAt,steerAt;
+        // Since when Keep is written. A held key shows it for one frame.
+        long? keepAt;
         long modeAt,ownAt;
         int? rangeKm,addressee,settling,own,selection;
         long? fleeingSince,cycleAt,pressedAt,burnAt,litAt,endedAt,askedAt;
@@ -669,6 +673,8 @@ namespace EveOS
                     settling=null;
                 }
             }
+            if(order=="E" && o.At>keepAt && !settling.HasValue)Name(o,seen);
+            keepAt=order=="E"?keepAt??o.At:order==null?keepAt:null;
             if(addressee.HasValue)askedKeep=false;
             var target=mode=="E"?tracks.FirstOrDefault(t=>t.Ref==addressee):null;
             if(target==null || !rangeKm.HasValue || target.Distance>=rangeKm*Km)fleeingSince=null;
@@ -685,6 +691,20 @@ namespace EveOS
                 if(!ours)t.TowardSince=null;
                 else if(!t.TowardSince.HasValue)t.TowardSince=o.At;
             }
+        }
+
+        // Whom the caption means, whatever is selected. Structures can be kept
+        // at range too, so with one of them on the list only the name tells.
+        void Name(Observation o,Track[] seen){
+            if(seen==null || seen.Length==0)return;
+            var named=seen.Where((t,i)=>o.Rows[i].InCaption==true).ToArray();
+            Track one=null;
+            if(named.Length==1 && o.Rows.All(r=>r.InCaption.HasValue))one=named[0];
+            else if(seen.Length==1 && o.Rows[0].Immobile!=true)one=seen[0];
+            if(one!=null){addressee=one.Ref;return;}
+            // Another name than the caption shows.
+            if(named.Length>0 && addressee.HasValue &&
+                o.Rows.Where((r,i)=>seen[i]!=null && seen[i].Ref==addressee).Any(r=>r.InCaption==false))addressee=null;
         }
 
         void FollowCards(Observation o){

@@ -19,6 +19,7 @@ namespace EveOS
             internal double At,Closing;
             internal int? Speed=1500;
             internal bool NoRadial,NoSpeed,NoDistance,Selected,Still;
+            internal bool? InCaption;
             internal int Slot=-1;
         }
         internal readonly List<Foe> Foes=new List<Foe>();
@@ -44,7 +45,7 @@ namespace EveOS
             foreach(var f in Foes)f.At-=f.Closing*ms/1000;
             Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,Stopping=Stopping,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
-                Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
+                Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,InCaption=Mode=="E"?f.InCaption:null,
                     Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed||f.Still?null:f.Speed,Immobile=f.Still?true:f.NoSpeed&&f.NoRadial?(bool?)null:false,
                     Radial=f.NoRadial||f.Still?(int?)null:-(int)f.Closing}).ToArray(),
                 Cards=NoCards?null:Foes.Where(f=>f.Slot>=0).OrderBy(f=>f.Slot).Select(f=>new TargetCard{Slot=f.Slot,
@@ -116,6 +117,60 @@ namespace EveOS
                 same("covered numbers",table(panel,HugePanelReader.MotionReaderVersion),"H 12000 250 617; H ? ? ?; H ? ? ?; H 13000 249 193; H 15000 132 347");
             }
             ChasePass("a red icon of any shape is an enemy with its numbers, structures cannot move, other colours and covered numbers are told apart");
+        }
+
+        // The name under "Keeping at Range" against the names of the hostile
+        // rows, y same, n another, a question mark for one that is covered.
+        static void Names(){
+            foreach(var g in new Dictionary<string,string>{{"hostile","ynnnn"},{"structures","ynnnnynnnnnn"},{"name-covered","?y"}})
+            using(var panel=new Bitmap(RowRoot+g.Key+".png"))using(var ship=new Bitmap(RowRoot+g.Key+"-hud.png"))
+            using(var cards=new Bitmap(580,140)){
+                Func<string> read=()=>String.Concat(ChaseSight.Read(cards,panel,ship,0).Seen.Rows.Select(r=>r.InCaption.HasValue?r.InCaption.Value?"y":"n":"?"));
+                Verify(read()==g.Value,"names "+g.Key+": "+read()+" expected "+g.Value);
+                // Without its name the caption tells nothing about any row.
+                using(var draw=Graphics.FromImage(ship))draw.FillRectangle(Brushes.Black,60,66,300,20);
+                Verify(!read().Contains("y"),"no name, "+g.Key+": "+read());
+            }
+            const string captions="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/captions/";
+            foreach(string heading in new[]{"stopping","aligning"})using(var ship=new Bitmap(captions+heading+".png")){
+                bool stopping;
+                var state=HugePanelReader.Caption(ship,null,"mode_unknown",out stopping);
+                Verify(state==HugePanelReader.CaptionState.Other && stopping==(heading=="stopping"),"heading "+heading);
+            }
+            ChasePass("the name in the caption is found among the rows, a covered one stays unread, stopping is told from aligning");
+        }
+        // Nobody saw the click. The caption still tells whom the order means.
+        static void Addressee(){
+            Names();
+            foreach(string who in new[]{"alone","tower","named","namesakes","unread"}){
+                var b=new ChaseBench{Mode="E",Range=30};
+                var foe=b.Add(28,1500,1600,-1);
+                if(who=="tower")b.Add(50,0,null,-1).Still=true;
+                if(who!="alone" && who!="tower"){
+                    var other=b.Add(70,0,60,-1,true);
+                    foe.InCaption=true;other.InCaption=who=="named"?false:who=="namesakes"?true:(bool?)null;
+                }
+                var p=b.First(3000);
+                bool known=who=="alone" || who=="named";
+                Verify(p!=null && (known?p.Act==Act.Mwd && p.OrderOn=="threat":p.Act!=Act.Mwd && p.OrderOn=="unknown"),who+" "+Json.Encode(p==null?null:p.Report()));
+            }
+            // A tower is named, the ship is not: the order is on the tower.
+            var c=new ChaseBench{Mode="E",Range=30};
+            var chaser=c.Add(28,1500,1600,0);chaser.InCaption=false;
+            var tower=c.Add(50,0,null,-1);tower.Still=true;tower.InCaption=true;
+            c.First(3000);
+            Chase(c,Act.Keep,"order_on_other",0,"Keep on a structure");
+            // The highlight went elsewhere, the name did not. And the other way.
+            c=new ChaseBench();
+            var a=c.Add(28,0,60,0);var d=c.Add(37,0,60,1);
+            c.Step();c.Keep(a);a.InCaption=true;d.InCaption=false;c.Run(900);
+            a.Selected=false;d.Selected=true;a.Closing=300;c.Step();
+            Verify(c.Seen.OrderOn=="threat","selection is not an order when the name is unique "+Json.Encode(c.Seen.Report()));
+            // One frame may be the hint of a held key.
+            c=new ChaseBench();
+            a=c.Add(28,1500,1600,-1);c.Run(300);c.Mode="E";c.Range=30;c.Step();
+            Verify(c.Seen.OrderOn!="threat","one frame of Keep "+Json.Encode(c.Seen.Report()));
+            ChasePass("Keep is on the only enemy, or on the only row with the name in the caption, namesakes and covered names stay unknown");
         }
 
         // The operator steers by hand and nothing is written over the ship.
@@ -315,7 +370,7 @@ namespace EveOS
             Chase(b,Act.Mwd,"outrun",null,"confirmed Keep");
             Verify(p.At-keptAt>=ChaseRule.TickMs && p.At-keptAt<=1500,"one tick after our own Keep "+(p.At-keptAt));
             b=new ChaseBench{Mode="E",Range=30};
-            b.Add(29,300,60,0,true);b.First(3000);
+            b.Add(29,300,60,0,true);b.Add(60,0,60,1);b.First(3000);
             Chase(b,Act.TellPilot,"keep_target_unknown",null,"an inherited Keep has no known addressee");
             b.Made.Clear();b.Run(15000);
             Verify(b.Made.Count==0,"said once");
@@ -331,6 +386,8 @@ namespace EveOS
                 Verify(b.Seen.OrderOn==(known?"threat":"unknown"),"order from "+how+" "+Json.Encode(b.Seen.Report()));
             }
             ChasePass("addressee unknown after a new selection, an order from a card's menu or an inherited Keep, known after our own gesture");
+
+            Addressee();
 
             // Velocity and Radial unread: slope of printed kilometres.
             b=new ChaseBench();
