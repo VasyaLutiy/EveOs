@@ -18,6 +18,7 @@ namespace EveOS
     sealed class ContactScene : IDisposable
     {
         const string Root="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/";
+        internal const string CardRoot="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/";
         internal sealed class Npc {
             internal readonly string Source;
             internal Npc(string source){Source=source;}
@@ -27,6 +28,8 @@ namespace EveOS
         internal readonly List<Npc> Rows=new List<Npc>();
         internal Npc Selected;
         internal string Hud="Approach";
+        // Live card strip, drawn above the table as the client shows it.
+        internal string Cards;
         internal bool Headings=true;
         readonly List<Bitmap> frames=new List<Bitmap>();
 
@@ -55,6 +58,8 @@ namespace EveOS
                     using(var panel=new Bitmap(Root+Rows[i].Source+"-panel.png"))Row(board,panel,229+19*i,Rows[i]==Selected);
                 if(!Headings)g.FillRectangle(Brushes.Black,1376,204,544,12);
             }
+            if(Cards!=null)using(var g=Graphics.FromImage(board))using(var strip=new Bitmap(CardRoot+Cards+".png"))
+                g.DrawImage(strip,HugePanelReader.CardArea.X,0,580,140);
             frames.Add(board);
             return board;
         }
@@ -137,6 +142,56 @@ namespace EveOS
         public void Dispose(){Owner.Dispose();Scene.Dispose();}
     }
 
+    // The virtual client obeys the confirmed rule: only a left click on a card
+    // while W or E is held changes the course. A bare key or a click does not.
+    sealed class CardBench : IDisposable
+    {
+        internal readonly ContactScene Scene=new ContactScene();
+        internal readonly InputAuthority Owner=new InputAuthority(60000);
+        internal readonly Demo Panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+        internal readonly CardTracker Tracker=new CardTracker();
+        internal readonly List<string> Log=new List<string>();
+        readonly PilotChannel channel;
+        internal CardManeuver Order;
+        internal long Now=1000;
+        internal bool Current=true,Obeys=true;
+        internal CardBench(string cards,string hud="Approach",string item="Metres"){
+            Scene.Hud=hud;Scene.Cards=cards;Scene.Rows.Add(new ContactScene.Npc(item));
+            channel=Owner.Grant("demo",1,"card","test",Panel);
+            Panel.AfterEffect=(kind,code)=>{
+                if(kind=="key.down" || kind=="key.up")Log.Add((kind=="key.down"?"+":"-")+(char)code);
+                if(kind=="button.down"){
+                    var at=Cursor;
+                    Log.Add("click"+at.X+","+at.Y);
+                    if(Obeys && (at==new Point(1469,38) || at==new Point(1381,38))){
+                        if(Panel.Held(87))Scene.Hud="Orbit";
+                        if(Panel.Held(69))Scene.Hud="Keep30Shift";
+                    }
+                }
+                if(kind=="button.up")Now+=120;
+            };
+        }
+        internal Point Cursor {get{var c=Panel.ReadCursor();return new Point((int)c["x"],(int)c["y"]);}}
+        internal void Step(int age=300){
+            Now+=5;
+            long captured=Now;
+            Panel.TestBoard=Scene.Draw();
+            var shot=AsyncCombatTests.Meta(channel.Call("screenshot",new Map{{"format","png"}}));
+            var at=shot["cursor"].AsMap();
+            var seen=HugePanelReader.ReadFull(Panel.TestBoard);
+            Now+=age;
+            Tracker.Observe(HugePanelReader.ReadCards(Panel.TestBoard),captured);
+            if(Order!=null)Order.Observe((int)shot["frameId"],captured,seen,Tracker,new Point((int)at["x"],(int)at["y"]));
+        }
+        internal void Assign(int slot,string key){
+            Step();
+            Order=new CardManeuver(channel,"demo",Tracker.Tracks.Single(t=>t.Card.Slot==slot).Ref,key,()=>Now,()=>Current);
+        }
+        internal void Finish(){for(int i=0;i<60 && !Order.Done;i++)Step();}
+        internal string Sent {get{return String.Join(" ",Log);}}
+        public void Dispose(){Owner.Dispose();Scene.Dispose();}
+    }
+
     // The production gate depends on the device type alone. This device is not
     // the simulator and fails on any physical effect.
     sealed class ClosedDevice : Device
@@ -176,6 +231,7 @@ namespace EveOS
             var gold=new Dictionary<string,string>{
                 {"one-far","A37000"},{"one-near","A4667"},{"twin-right","A14000 6483"},{"twin-left","13000 A6483"},
                 {"twin-close","7733 A7702"},{"twin-zero","A6101 6550"},{"twin-line","A8372 5011"},{"twin-late","9062 A5152"},
+                {"grid-line","A4566"},{"metres-five","A10000"},{"before-death","4491 Anull"},{"after-death","A4491"},{"menu","Anull"},
                 {"two-lines-one","A17000"},{"two-lines","5118 A4345"},{"two-lines-right","A5036 8256"},
                 // Tooltips over the first card, over both its lines, over the whole pair.
                 {"hidden-all","covered"},{"hidden-text","?null"},{"hidden-first","covered ?6237"}};
@@ -203,8 +259,87 @@ namespace EveOS
             }
             Console.WriteLine("PASS "+Host+" contact: target cards, "+gold.Count+" live samples, active card, distance, hidden cards");
         }
+        static void Card(CardBench b,string status,string detail,string sent,string name){
+            Verify(b.Order.Done && b.Order.Status==status && (detail==null || b.Order.Detail==detail) && b.Sent==sent &&
+                !b.Panel.Held(1) && !b.Panel.Held(69) && !b.Panel.Held(87),
+                name+": expected "+status+"/"+detail+"/"+sent+" got "+b.Sent+" "+Json.Encode(b.Order.Report()));
+            Console.WriteLine("PASS "+Host+" card: "+name);
+        }
+        static void CardOrders(){
+            const string right="+E click1469,38 -E",left="+E click1381,38 -E";
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"E");b.Finish();
+                Card(b,"confirmed","Q>E",right,"one E on the active card");
+                Verify(b.Cursor==CardManeuver.Space,"cursor returned "+b.Cursor);
+                for(int i=0;i<10;i++)b.Step();
+                Verify(b.Sent==right,"no second gesture");
+            }
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"W");b.Finish();
+                Card(b,"confirmed","Q>W","+W click1469,38 -W","one W on the active card");
+            }
+            using(var b=new CardBench("twin-close","Orbit")){
+                b.Assign(1,"E");b.Finish();
+                Card(b,"confirmed","W>E",left,"second of two identical targets");
+            }
+            using(var b=new CardBench("twin-line","Keep30Shift")){
+                b.Assign(0,"E");b.Finish();
+                Card(b,"already_in_mode",null,"","an unprovable gesture is not sent");
+            }
+            using(var b=new CardBench("twin-right")){
+                b.Assign(1,"E");b.Finish();
+                Card(b,"other_active",null,"","never a card that is not active");
+            }
+            using(var b=new CardBench("twin-right")){
+                b.Assign(0,"E");b.Step();b.Scene.Cards="twin-left";b.Finish();
+                Card(b,"other_active",null,"","target switched before the gesture");
+            }
+            using(var b=new CardBench("twin-left")){
+                // The client closes the gap and activates the neighbour itself.
+                b.Assign(1,"E");b.Step();b.Scene.Cards="one-near";b.Finish();
+                Card(b,"lock_lost","card_gone","","target died, its neighbour took the place");
+            }
+            using(var b=new CardBench("one-near")){
+                b.Assign(0,"E");b.Step();b.Scene.Cards="one-far";b.Finish();
+                Card(b,"lock_lost","card_gone","","another ship on the same place");
+            }
+            foreach(string hidden in new[]{"menu","hidden-all"})using(var b=new CardBench("twin-line")){
+                b.Scene.Cards="after-death";b.Assign(0,"E");b.Scene.Cards=hidden;b.Finish();
+                Card(b,b.Order.Status,null,"","unreadable card "+hidden+" gets no input ("+b.Order.Status+")");
+            }
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"E");
+                for(int i=0;i<60 && !b.Order.Done;i++){b.Panel.Move(700+10*(i%2),500);b.Step();}
+                Card(b,"expired","await_operator","","the operator's moving mouse blocks the gesture");
+            }
+            using(var b=new CardBench("twin-line")){
+                b.Obeys=false;
+                b.Assign(0,"E");b.Finish();
+                Card(b,"unconfirmed","mode_unchanged",right,"no change of mode, never repeated");
+                Verify(b.Cursor==CardManeuver.Space,"cursor returned after failure");
+            }
+            using(var b=new CardBench("one-near")){
+                b.Assign(0,"E");b.Finish();
+                Card(b,"unconfirmed","addressee_conflict",right,"Selected Item shows another distance");
+            }
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"E");
+                while(b.Log.Count==0)b.Step();
+                b.Panel.Move(800,600);b.Finish();
+                Verify(b.Cursor==new Point(800,600),"operator keeps the mouse "+b.Cursor);
+                Verify(b.Log.Count(x=>x.StartsWith("click"))==1,"one click "+b.Sent);
+                Console.WriteLine("PASS "+Host+" card: operator took the mouse after the gesture, cursor untouched ("+b.Order.Status+")");
+            }
+            using(var b=new CardBench("twin-line")){
+                b.Assign(0,"E");
+                for(int i=0;i<20 && !b.Order.Done;i++)b.Step(600);
+                Card(b,"revoked","late_frames","","late frames end the run without input");
+                Verify(b.Order.StopRun,"stop run");
+            }
+        }
         static void ContactManeuvers(){
             TargetCards();
+            CardOrders();
             ContactScene.Npc a,z;
             using(var b=new ContactBench("Approach",a=ContactScene.Far())){
                 b.Assign(a);
@@ -328,11 +463,13 @@ namespace EveOS
             ClosedClient();
             ContactDial();
             ContactProtocol();
+            CardProtocol();
         }
         static void ClosedClient(){
             using(var owner=new InputAuthority(60000))
             using(var scene=new ContactScene()){
                 scene.Rows.Add(ContactScene.Near());
+                scene.Cards="one-near";
                 var issue=typeof(InputAuthority).GetMethod("Issue",BindingFlags.Instance|BindingFlags.NonPublic);
                 var channel=(PilotChannel)issue.Invoke(owner,new object[]{"live",1,"live","t",new ClosedDevice(),RolePolicy.Keys(),null});
                 Verify(!channel.Simulation && channel.Current,"closed channel");
@@ -348,6 +485,21 @@ namespace EveOS
                 }
                 Verify(order.Status=="input_closed" && order.Detail=="would_select_E" && owner.Effects==0,
                     "closed client "+Json.Encode(order.Report()));
+                var cards=new CardTracker();
+                now=1000;
+                CardManeuver card=null;
+                using(var board=scene.Draw()){
+                    seen=HugePanelReader.ReadFull(board);
+                    Verify(seen.Mode=="Q","closed card scene "+seen.Mode);
+                    for(int i=1;i<8 && (card==null || !card.Done);i++){
+                        now=1000+330*i;
+                        cards.Observe(HugePanelReader.ReadCards(board),now-300);
+                        if(card==null)card=new CardManeuver(channel,"live",cards.Tracks[0].Ref,"E",()=>now,()=>true);
+                        card.Observe(i,now-300,seen,cards,new Point(900,500));
+                    }
+                }
+                Verify(card.Status=="input_closed" && card.Detail=="would_send_E" && owner.Effects==0,
+                    "closed card "+Json.Encode(card.Report()));
                 Console.WriteLine("PASS "+Host+" contact: a real device stays closed, proposal only");
             }
         }
@@ -365,6 +517,63 @@ namespace EveOS
                 }
             }
             Console.WriteLine("PASS "+Host+" contact: Huge dial on a black scene, moved dial refused");
+        }
+        Map Command(Map state,int card,string request,int revision,string objective="keep",string allowed="E"){
+            return Call(new Map{{"op","exchange"},{"run",run},{"requestId",request},{"ifRevision",revision},
+                {"targetEpoch",1},{"basedOnFrame",state["frameSeq"]},
+                {"change",new Map{{"objective",objective},{"allowed",allowed},{"cardRef",card}}}});
+        }
+        static int? ActiveCard(Map state){
+            if(state.Get("latest")==null)return null;
+            var hit=(state["latest"].AsMap()["cards"] as object[]).Select(c=>c.AsMap()).FirstOrDefault(c=>Equals(c["active"],true));
+            return hit==null?null:hit["cardRef"] as int?;
+        }
+        // The same path through the MCP host, its worker and real admission.
+        static void CardProtocol(){
+            foreach(string action in new[]{"none","stop","focus","slow"}){
+                using(var scene=new ContactScene())
+                using(var t=new AsyncCombatTests(false,true)){
+                    scene.Rows.Add(ContactScene.Near());scene.Cards="twin-line";
+                    t.panel.TestBoard=scene.Draw();
+                    int clicks=0;
+                    t.panel.AfterEffect=(kind,code)=>{
+                        if(kind=="key.down"){
+                            t.keys.Add(code);
+                            if(action=="stop")t.jobs.Current.Stop("requested");
+                            if(action=="focus")t.panel.InBackground=true;
+                            if(action=="slow")Thread.Sleep(600);
+                        }
+                        if(kind=="button.down"){
+                            clicks++;
+                            Verify(t.panel.Held(69) && Equals(t.panel.ReadCursor()["x"],1469),"click under E on the card");
+                            scene.Hud="Keep30Shift";t.panel.TestBoard=scene.Draw();
+                        }
+                    };
+                    t.Start(8,true,true);
+                    var s=t.Wait(x=>ActiveCard(x).HasValue);
+                    int card=ActiveCard(s).Value;
+                    Verify(t.Command(s,card,"bad",1,"keep","W").Str("reason")=="combat_scope" &&
+                        t.Command(s,card,"bad",1,"band","WE").Str("reason")=="combat_scope" && t.owner.Effects==0,"card order scope");
+                    var receipt=t.Command(s,card,"go",1);
+                    Verify(receipt.Str("state")=="queued" && t.Command(s,card,"go",1).Str("state")=="queued" &&
+                        t.Command(s,card,"go",1,"orbit","W").Str("reason")=="request_conflict","card idempotent "+Json.Encode(receipt));
+                    if(action=="none"){
+                        s=t.Wait(x=>Maneuver(x)=="confirmed");
+                        Thread.Sleep(600);
+                        s=t.Read();
+                        Verify(clicks==1 && t.keys.SequenceEqual(new[]{69}) && s.Str("state")=="running" &&
+                            Equals(s["maneuver"].AsMap()["cursorReturned"],true),"host card E "+Json.Encode(s["maneuver"]));
+                        Verify(t.Command(s,999,"lost",2).Str("state")=="queued","unknown card order");
+                        t.Wait(x=>Maneuver(x)=="lock_lost");
+                        Verify(clicks==1 && t.keys.Count==1,"unknown card gets nothing");
+                    }else if(action=="slow")t.Wait(x=>Maneuver(x)=="unconfirmed");
+                    else t.jobs.Current.Join();
+                    var end=t.End();
+                    Verify(clicks==(action=="none"?1:0) && t.keys.Count==1 && (action=="none" || action=="slow" || Equals(end["maneuver"].AsMap()["cursorReturned"],false)),action+" clicks "+clicks+" "+Json.Encode(end.Get("maneuver")));
+                    Console.WriteLine("PASS "+Host+" card: host run, "+(action=="none"?"one E, idempotent orders":action+" under the key, key released, no click")+
+                        " "+Json.Encode(end.Get("maneuver")));
+                }
+            }
         }
         // The same path through the MCP host, its worker and real admission.
         Map Engage(Map state,int contact,string request,int revision){

@@ -40,6 +40,9 @@ namespace EveOS
         internal Server.CombatFeed CombatMonitors(){return new Server.CombatFeed(executor);}
         volatile CombatRun background;
         long sourceAt=-1;
+        // The key and the click under it are one gesture. Its first press needs
+        // a fresh frame, the click then only has to follow its own key closely.
+        long keyAt=-1;
         internal bool ScanActive {get{return executor.CombatScanActive;}}
         internal void Background(CombatRun run){
             executor.SetCombatCapture(run!=null);
@@ -48,6 +51,7 @@ namespace EveOS
         }
         internal void CombatSource(int captured,Func<long> clock){
             var r=background;
+            keyAt=-1;
             if(r!=null)sourceAt=clock==null?-1:r.Now-(clock()-captured);
         }
 #endif
@@ -55,7 +59,8 @@ namespace EveOS
 #if COMBAT_REFLEX
             var r=background;
             if(r!=null && !kind.EndsWith(".up",StringComparison.Ordinal)){
-                r.Admit(sourceAt,()=>owner.Send(this,kind,code,effect));
+                r.Admit(kind=="button.down" && keyAt>=0?keyAt:sourceAt,()=>owner.Send(this,kind,code,effect));
+                if(kind=="key.down" && sourceAt>=0)keyAt=r.Now;
                 return;
             }
 #endif

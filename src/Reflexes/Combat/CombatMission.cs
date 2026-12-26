@@ -301,7 +301,7 @@ namespace EveOS
                 PilotProgram.Verify(budget>0 && (!trial || duration<=budget),"mission_deadline");
                 duration=Math.Min(budget,duration);
             }
-            contactTracker=null;motionState=new HugePanelReader.MotionState();sideSource=-1;
+            contactTracker=null;cardTracker=new CardTracker();motionState=new HugePanelReader.MotionState();sideSource=-1;
             if(target==TargetSelector.Target)return ObserveTactical(duration);
             var run=backgroundCombat;
             if(run!=null){
@@ -421,6 +421,9 @@ namespace EveOS
         }
 
         TargetSelector contactTracker;
+        CardTracker cardTracker=new CardTracker();
+        // Cursor of the last capture, to notice the operator's mouse.
+        System.Drawing.Point? frameCursor;
         HugePanelReader.Measurement lastHuge;
         HugePanelReader.MotionState motionState=new HugePanelReader.MotionState();
         TargetSelector.Decision PublishContacts(CombatRun run,CombatFrameProfile profile,long stamp,
@@ -429,6 +432,7 @@ namespace EveOS
             var hud=profile.Hud??ShipHud.Read(profile.Image,HudProfile.Load(),960,907,120);
             if(huge==null && hud.Huge!=null)huge=HugePanelReader.ReadFull(profile.Image);
             var rows=huge==null?OverviewSensor.Read(profile.Image):huge.Contacts;
+            cardTracker.Observe(huge==null?null:HugePanelReader.ReadCards(profile.Image),stamp);
             if(huge==null)huge=new HugePanelReader.Measurement();
             lastHuge=huge;
             int age=checked((int)(run.Now-stamp));
@@ -439,7 +443,7 @@ namespace EveOS
                 hud.Huge==null?null:huge.RangeKm,stamp,stamp,now);
             var sample=new {trackingOnly=true,inputEnabled=false,hudTargetConfirmed=motionState.Target.HasValue,
                 motionTargetRef=motionState.Target,motion=motionState.Report(huge.Evidence,stamp,stamp,now),
-                overview=decision.Report(rows),selectedKm=huge.SelectedKm,velocityColumnsDx=huge.ColumnShift,
+                overview=decision.Report(rows),cards=cardTracker.Report(),selectedKm=huge.SelectedKm,velocityColumnsDx=huge.ColumnShift,
                 mode=huge.Mode,setpointKm=huge.RangeKm,motionIssue=huge.Issue,shieldPct=hud.Shield,
                 huge=hud.Huge==null?null:hud.Huge.Report(),ageMs=age};
             run.Publish(Frame,stamp,sample,motionState.Target+"/"+motionState.Reason+"/"+(motionState.UnknownMs>=2000)+"/"+
@@ -464,7 +468,7 @@ namespace EveOS
             int samples=0,stable=0;
             string reason="elapsed";
             TargetSelector.Decision last=null;
-            ContactManeuver maneuver=null;
+            IManeuver maneuver=null;
             try{
                 while(watch.ElapsedMilliseconds<duration){
                     if(run!=null){
@@ -479,8 +483,10 @@ namespace EveOS
                                 maneuver.Revoke("replaced");
                                 run.Maneuver(maneuver.Report(),maneuver.Signature);
                             }
-                            maneuver=new ContactManeuver(channel,next.RequestId,next.Contact,()=>run.Now,
-                                ()=>!link.Stopping && !permit.Revoked && channel.Current && !run.Stopping,audit);
+                            Func<bool> valid=()=>!link.Stopping && !permit.Revoked && channel.Current && !run.Stopping;
+                            maneuver=next.Card>0?
+                                (IManeuver)new CardManeuver(channel,next.RequestId,next.Card,next.Key,()=>run.Now,valid,audit):
+                                new ContactManeuver(channel,next.RequestId,next.Contact,()=>run.Now,valid,audit);
                             run.Maneuver(maneuver.Report(),maneuver.Signature);
                         }
                         if(maneuver!=null && !maneuver.Done && contactTracker!=null)
@@ -509,7 +515,11 @@ namespace EveOS
                             samples++;
                             if(last.Stable)stable++;
                             if(maneuver!=null && !maneuver.Done){
-                                try{maneuver.Observe(Frame,stamp,lastHuge,last);}
+                                try{
+                                    var card=maneuver as CardManeuver;
+                                    if(card!=null)card.Observe(Frame,stamp,lastHuge,cardTracker,frameCursor);
+                                    else ((ContactManeuver)maneuver).Observe(Frame,stamp,lastHuge,last);
+                                }
                                 finally{run.Maneuver(maneuver.Report(),maneuver.Signature);}
                                 if(maneuver.StopRun){reason=maneuver.Detail;break;}
                             }
@@ -624,6 +634,8 @@ namespace EveOS
             CombatFrameProfile.Mark("other");
             if(live){
                 var cursor=meta["cursor"].AsMap();
+                frameCursor=cursor.Get("x") is int && cursor.Get("y") is int?
+                    new System.Drawing.Point((int)cursor["x"],(int)cursor["y"]):(System.Drawing.Point?)null;
                 if(!Equals(meta.Get("dpi"),120) || !Equals(cursor.Get("insideClient"),true) ||
                     !Equals(cursor.Get("leftPressed"),false) || !Equals(cursor.Get("rightPressed"),false) ||
                     !Equals(cursor.Get("middlePressed"),false)){
