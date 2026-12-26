@@ -273,6 +273,9 @@ namespace EveOS
         public readonly int EndX, EndY;
         public readonly string Kind;
         public readonly string Modifier;
+        // Host only, no tool argument reaches it. Runs once while the modifier
+        // is held, before the button. An exception ends the gesture unclicked.
+        internal Action UnderKey { get; set; }
         public int Events { get; private set; }
         public int KeyEvents { get; private set; }
         public long? ModifierHeldMs { get; private set; }
@@ -402,6 +405,11 @@ namespace EveOS
                 }
                 keyDownAt=Stopwatch.GetTimestamp();
                 pointer.WaitAt(x,y,ModifierLeadMs,token,ownModifier:modifierCode,ownKey:secondCode);
+                if (UnderKey!=null)
+                {
+                    UnderKey();
+                    pointer.WaitAt(x,y,0,token,ownModifier:modifierCode,ownKey:secondCode);
+                }
                 token.ThrowIfCancellationRequested();
                 if (device.Trace!=null) device.Trace.Stage="input";
                 PressButton(device,pointer,x,y,token);

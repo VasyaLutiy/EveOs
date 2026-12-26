@@ -22,7 +22,7 @@ try {
             $out=$out.Replace('Async-','Readiness-')
             $extra=@('/define:COMBAT_READINESS',"$PSScriptRoot\CombatReadiness.cs")
         }
-        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests "/out:$out" @options "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" @extra
+        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests "/out:$out" @options "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" "$PSScriptRoot\ChaseRuleTests.cs" src\Reflexes\Combat\ChaseSight.cs @extra
         if($LASTEXITCODE){throw "Compilation failed for $entry"}
         if($Replay54){& ".\$out" --replay54 $Replay54}
         elseif($Readiness -and $PanelLog){& ".\$out" $PanelLog}

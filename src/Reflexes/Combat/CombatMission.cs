@@ -485,7 +485,7 @@ namespace EveOS
                             }
                             Func<bool> valid=()=>!link.Stopping && !permit.Revoked && channel.Current && !run.Stopping;
                             maneuver=next.Card>0?
-                                (IManeuver)new CardManeuver(channel,next.RequestId,next.Card,next.Key,()=>run.Now,valid,audit):
+                                (IManeuver)new CardManeuver(channel,next.RequestId,next.Card,next.Key,()=>run.Now,valid,audit,next.Retarget):
                                 new ContactManeuver(channel,next.RequestId,next.Contact,()=>run.Now,valid,audit);
                             run.Maneuver(maneuver.Report(),maneuver.Signature);
                         }

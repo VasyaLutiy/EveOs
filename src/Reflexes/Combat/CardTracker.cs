@@ -1,0 +1,50 @@
+using System;
+using System.Linq;
+
+namespace EveOS
+{
+    // Run-local identity of locked target cards. The client fills places from
+    // the right and closes a gap itself, then makes another card active. So a
+    // vanished card ends every identity instead of guessing who has moved.
+    sealed class CardTracker
+    {
+        // With MWD one printed update was 2,650 m away from the previous one.
+        internal const int StepM=4000,GapMs=1500;
+        internal sealed class Track {
+            internal int Ref;
+            internal TargetCard Card;
+            internal int Distance;
+            internal long ReadAt;
+        }
+        internal Track[] Tracks {get;private set;}
+        // Cards on the last readable frame, with or without an identity.
+        internal int Count {get;private set;}
+        long seenAt;
+        int next;
+        internal CardTracker(){Tracks=new Track[0];}
+
+        // Null cards mean an unreadable frame, not an empty target list.
+        internal void Observe(TargetCard[] cards,long captured){
+            var old=Tracks;
+            if(cards==null || captured-seenAt>GapMs)old=new Track[0];
+            if(cards==null){Tracks=old;return;}
+            seenAt=captured;Count=cards.Length;
+            bool same=cards.Length>=old.Length && old.All(t=>{
+                var c=cards[t.Card.Slot];
+                return c.Distance.HasValue?Math.Abs(c.Distance.Value-t.Distance)<=StepM:captured-t.ReadAt<=GapMs;
+            });
+            Tracks=cards.Select(c=>{
+                var t=same?old.FirstOrDefault(o=>o.Card.Slot==c.Slot):null;
+                // Never name a card before its first distance is read.
+                if(t==null && !c.Distance.HasValue)return null;
+                var n=new Track{Ref=t==null?++next:t.Ref,Card=c,
+                    Distance=c.Distance??t.Distance,ReadAt=c.Distance.HasValue?captured:t.ReadAt};
+                return n;
+            }).Where(t=>t!=null).ToArray();
+        }
+        internal object Report(){
+            return Tracks.Select(t=>new {cardRef=t.Ref,slot=t.Card.Slot,active=t.Card.Active,
+                distanceM=t.Card.Distance,covered=t.Card.Covered}).ToArray();
+        }
+    }
+}
