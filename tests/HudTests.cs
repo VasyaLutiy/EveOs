@@ -931,6 +931,76 @@ namespace EveOS
                 x-=glyph==10?23.6-11.4:i>0 && text[i-1]=='/'?11.4:7.4;
             }
         }
+        // Put out cells of the full wheel: clockwise from the top spoke, from
+        // the rim to the hub. first and last count the cells in that order.
+        static void LoseCells(Bitmap b,int first,int last){
+            const double x0=844.95,y0=888.87;
+            for(int y=850;y<928;y++)for(int x=806;x<885;x++){
+                double dx=x+.5-x0,dy=y+.5-y0,a=Math.Atan2(dx,-dy)*4/Math.PI;
+                int spoke=((int)Math.Round(a)+8)%8;
+                double t=spoke*Math.PI/4,along=dx*Math.Sin(t)-dy*Math.Cos(t);
+                if(along<4 || along>33 || Math.Abs(dx*Math.Cos(t)+dy*Math.Sin(t))>4.5)continue;
+                int cell=along<13.7?0:Math.Min(6,1+(int)((along-13.7)/3)),order=spoke*7+6-cell;
+                if(order<first || order>last)continue;
+                int grey=(int)(b.GetPixel(x,y).R*.27);
+                b.SetPixel(x,y,Color.FromArgb(grey,grey,grey));
+            }
+        }
+        static void HugeCapacitorCells(){
+            Func<Action<Bitmap>,HugeHud> read=draw=>{
+                using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
+                    draw(frame);
+                    var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                    var box=Server.HudRegion(1920,1008,p,120);
+                    using(var part=frame.Clone(box,frame.PixelFormat)){
+                        var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size).Huge;
+                        Assert(h!=null && crop!=null && Json.Encode(h.Report())==Json.Encode(crop.Report()),"Huge capacitor equal on both capture paths");
+                    }
+                    return h;
+                }
+            };
+            var full=read(b=>{});
+            Assert(full.Charge.Cells==56 && full.Charge.Pct==100 && full.Lit==64,"Huge full capacitor");
+            for(int lost=1;lost<=20;lost++){
+                var h=read(b=>LoseCells(b,0,lost-1));
+                int cells=56-lost;
+                // The blink hides one lit cell, so the charge may be a cell higher.
+                Assert(h.Charge.Cells==cells && h.Charge.Reason==null &&
+                    h.Charge.Pct-h.Charge.Precision<=100*(cells-.5)/56 && h.Charge.Pct+h.Charge.Precision>=100*(cells+2.0)/56,
+                    "Huge capacitor "+cells+" cells");
+                int spokes=lost/7,part=lost%7;
+                Assert(h.Lit==64-8*spokes-part,"Huge capacitor "+cells+" cells in points");
+            }
+            foreach(int lost in new[]{21,30,55,56}){
+                var h=read(b=>LoseCells(b,0,lost-1));
+                Assert(h.Charge.Cells==56-lost && !h.Charge.Pct.HasValue && h.Charge.CellsPct.HasValue &&
+                    h.Charge.Reason=="capacitor_scale_unverified","Huge capacitor "+(56-lost)+" cells has no proven percent");
+            }
+            foreach(var gap in new[]{new[]{3,3},new[]{7,13},new[]{21,27},new[]{55,55}}){
+                var h=read(b=>LoseCells(b,gap[0],gap[1]));
+                Assert(!h.Charge.Cells.HasValue && !h.Charge.Pct.HasValue && h.Charge.Reason=="uneven_cells","Huge capacitor cells out of order "+gap[0]);
+            }
+            foreach(var cover in new[]{new Rectangle(830,850,30,20),new Rectangle(790,885,45,30),new Rectangle(833,881,24,14)}){
+                foreach(int alpha in new[]{255,150}){
+                    var h=read(b=>{using(var g=Graphics.FromImage(b))using(var ink=new SolidBrush(Color.FromArgb(alpha,0,0,0)))g.FillRectangle(ink,cover);});
+                    Assert(!h.Charge.Cells.HasValue && (h.Charge.Reason=="covered" || h.Charge.Reason=="uneven_cells") && h.ShieldGauge.Pct==100,"Huge covered capacitor is not an empty one "+cover);
+                }
+            }
+            // A window over the lost cells must not pass for more of them.
+            var both=read(b=>{LoseCells(b,0,6);using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,838,850,14,30);});
+            Assert(!both.Charge.Cells.HasValue && both.Charge.Reason=="covered","Huge covered lost cells");
+            // Since midday 25 December the dial sits a third of a pixel to the
+            // left and up. The pinned probes then fall between the cells.
+            var moved=read(b=>{
+                LoseCells(b,0,9);
+                using(var copy=(Bitmap)b.Clone())for(int y=790;y<985;y++)for(int x=750;x<940;x++){
+                    Color c=copy.GetPixel(x,y),n=copy.GetPixel(x+1,y),d=copy.GetPixel(x,y+1),e=copy.GetPixel(x+1,y+1);
+                    Func<int,int,int,int,int> mix=(k,l,m,o)=>(int)(.45*k+.22*l+.22*m+.11*o);
+                    b.SetPixel(x,y,Color.FromArgb(mix(c.R,n.R,d.R,e.R),mix(c.G,n.G,d.G,e.G),mix(c.B,n.B,d.B,e.B)));
+                }
+            });
+            Assert(moved.Charge.Cells==46 && moved.Lit==53,"Huge capacitor with the dial moved by a third of a pixel");
+        }
         static void HugeShield(){
             Func<Action<Bitmap>,HugeHud> read=draw=>{
                 using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
@@ -998,6 +1068,7 @@ namespace EveOS
         }
         static void HugeTelemetry(){
             HugeShield();
+            HugeCapacitorCells();
             HugeSlots();
             HugeMwd();
             HugeCloak();
@@ -2027,6 +2098,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--middle-slots"){MiddleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--module-slots"){ModuleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge-shield"){HugeShield();return 0;}
+                if(args.Length==1 && args[0]=="--huge-capacitor"){HugeCapacitorCells();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
