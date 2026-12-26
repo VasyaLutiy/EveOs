@@ -52,7 +52,7 @@ try {
         $new=@(foreach($line in [IO.File]::ReadLines("$folder\decisions.jsonl")){
             if($line -notmatch '^\{"type":"frame","n":(\d+)'){continue}
             $n=$Matches[1];$frames++
-            if($line -notmatch '"decision":(\{[^{}]*\})'){throw "No decision in frame $n"}
+            if($line -notmatch '"decision":(\{(?:[^{}]|\{[^{}]*\})*\})'){throw "No decision in frame $n"}
             $json=$Matches[1];$p=$json|ConvertFrom-Json
             $head=($p.atMs/1000).ToString('0.0',[Globalization.CultureInfo]::InvariantCulture)+"s #$n "
             $now="$($p.reason) enemy=$($p.enemyRef) on=$($p.orderOn)"

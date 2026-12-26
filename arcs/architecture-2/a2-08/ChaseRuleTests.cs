@@ -176,7 +176,7 @@ namespace EveOS
         // The operator steers by hand and nothing is written over the ship.
         static void ManualCourse(){
             const HugePanelReader.CaptionState none=HugePanelReader.CaptionState.None,other=HugePanelReader.CaptionState.Other;
-            // The recorded dash: away from him at 425 m/s, he gains 1,250.
+            // The recorded dash: away from it at 425 m/s, it gains 1,250.
             var b=new ChaseBench{Mode=null,Caption=none,Own=425};
             var foe=b.Add(44,1250,1680,0);
             var p=b.First(15000);
@@ -184,10 +184,10 @@ namespace EveOS
             Verify(p.Direction=="away" && p.OrderOn=="nobody" && p.DistanceM>30000,"before the limit "+Json.Encode(p.Report()));
             b.Run(9000);
             Verify(b.Made.Count==1 && b.Made.All(x=>x.Act!=Act.Keep),"one press, never Keep");
-            // Pressed. For a moment he still seems to gain on us.
+            // Pressed. For a moment it still seems to gain on us.
             b.Mwd=true;foe.Closing=300;b.Run(3000);
             Verify(b.Made.Count==1 && b.Seen.Reason=="mwd_running","picking up speed "+b.Seen.Reason);
-            // Across his way or towards him MWD does not help. The pilot decides.
+            // Across its way or towards it MWD does not help. The pilot decides.
             foreach(int closing in new[]{1600,2000,400}){
                 b=new ChaseBench{Mode=null,Caption=none,Own=425};
                 b.Add(30,closing,1680,0);b.Run(6000);

@@ -329,7 +329,7 @@ namespace EveOS
             if(p.Act==Act.Mwd){
                 if(o.At-issuedAt<TickMs)return Hold(p,"course_correcting");
                 pressedAt=o.At;
-                // The pilot knows of him now.
+                // The pilot knows of it now.
                 tracks.First(t=>t.Ref==p.Enemy).Said.Add("manual_course");
                 return p;
             }
@@ -475,9 +475,9 @@ namespace EveOS
 
         // The operator holds the course. Nothing here may take it away, so Keep
         // is out. MWD only makes the same course faster, which helps if it leads
-        // away: whoever chases flies at us, and what is missing of his speed in
-        // the closing speed is our flight. More than our whole speed missing
-        // means that he does not fly at us, and nothing follows from it.
+        // away: a chaser flies at us, and what is missing of its speed in the
+        // closing speed is our flight. More than our whole speed missing means
+        // that it does not fly at us, and nothing follows from that.
         Proposal Steer(Proposal p,Observation o,Track threat,bool fast){
             if(!fast)return Hold(p,p.EnemyMps.HasValue?"slow_enemy":"speed_unread");
             // Both speeds are late while the ship picks up speed.
