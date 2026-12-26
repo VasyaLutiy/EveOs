@@ -45,6 +45,9 @@ namespace EveOS
         // The key and the click under it are one gesture. Its first press needs
         // a fresh frame, the click then only has to follow its own key closely.
         long keyAt=-1;
+        // So does the retreat of the cursor after our own click. It presses
+        // nothing, but a revoked or finished run still stops it in Admit.
+        long upAt=-1;
         internal bool ScanActive {get{return executor.CombatScanActive;}}
         internal void Background(CombatRun run){
             executor.SetCombatCapture(run!=null);
@@ -53,7 +56,7 @@ namespace EveOS
         }
         internal void CombatSource(int captured,Func<long> clock){
             var r=background;
-            keyAt=-1;
+            keyAt=upAt=-1;
             if(r!=null)sourceAt=clock==null?-1:r.Now-(clock()-captured);
         }
 #endif
@@ -61,12 +64,15 @@ namespace EveOS
 #if COMBAT_REFLEX
             var r=background;
             if(r!=null && !kind.EndsWith(".up",StringComparison.Ordinal)){
-                r.Admit(kind=="button.down" && keyAt>=0?keyAt:sourceAt,()=>owner.Send(this,kind,code,effect));
+                r.Admit(kind=="button.down" && keyAt>=0?keyAt:kind=="move" && upAt>=0?upAt:sourceAt,()=>owner.Send(this,kind,code,effect));
                 if(kind=="key.down" && sourceAt>=0)keyAt=r.Now;
                 return;
             }
 #endif
             owner.Send(this,kind,code,effect);
+#if COMBAT_REFLEX
+            if(r!=null && kind=="button.up" && sourceAt>=0)upAt=r.Now;
+#endif
         }
         internal static KeyBindings ProfileKeys(PilotProfile profile){return new PilotRuntime(profile).Keys;}
         internal static KeyBindings AstraKeys(){return PilotRuntime.Current.Keys;}
