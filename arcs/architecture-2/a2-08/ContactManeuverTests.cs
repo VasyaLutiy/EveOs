@@ -260,6 +260,106 @@ namespace EveOS
             }
             Console.WriteLine("PASS "+Host+" contact: target cards, "+gold.Count+" live samples, active card, distance, hidden cards");
         }
+        static string Table(Bitmap panel,int version=HugePanelReader.MotionReaderVersion){
+            int? km,dx;
+            var rows=HugePanelReader.ShadowRows(panel,out km,out dx,version);
+            Func<int?,string> f=v=>v.HasValue?v.ToString():"?";
+            return rows==null?"none":String.Join("; ",rows.Select(r=>f(r.Distance)+" "+f(r.Velocity)+" "+f(r.Radial)));
+        }
+        // Paint over a part of a live panel, then read the table again.
+        static void Covered(string file,string expected,string name,params object[] paint){
+            using(var panel=new Bitmap(RowRoot+file+".png")){
+                using(var g=Graphics.FromImage(panel))for(int i=0;i<paint.Length;i+=2){
+                    int level=(int)paint[i+1];
+                    using(var brush=new SolidBrush(Color.FromArgb(level,level,level)))g.FillRectangle(brush,(Rectangle)paint[i]);
+                }
+                string seen=Table(panel);
+                Verify(seen==expected,"rows "+name+": "+seen+" expected "+expected);
+            }
+        }
+        const string RowRoot="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/rows/";
+        static void OverviewRows(){
+            Verify(HugePanelReader.GridReady,"overview digit samples");
+            // Read by eye. None of these frames supplied a digit sample.
+            var gold=new Dictionary<string,string>{
+                // The cursor over the table: a padlock replaces the sort arrow.
+                {"padlock","27000 1752 -1728; 25000 1529 -1525"},
+                {"tooltip","25000 597 1362; 23000 583 1341"},
+                {"fast","25000 1085 3793; 17000 1076 3719"},
+                // The silhouette reader takes this -482 for -402.
+                {"eight","19000 1706 -486; 11000 1758 -482"},
+                // A tooltip on the unit, menus on the headings and on the rows.
+                {"unit-hidden","? 1533 490; 12000 219 -273"},
+                {"menu","4752 ? -120; 12000 ? -915"},
+                {"menu-over-rows","? ? ?; ? ? ?; ? ? ?"}};
+            foreach(var g in gold)using(var panel=new Bitmap(RowRoot+g.Key+".png")){
+                string seen=Table(panel);
+                Verify(seen==g.Value,"rows "+g.Key+": "+seen+" expected "+g.Value);
+            }
+            using(var panel=new Bitmap(RowRoot+"padlock.png"))
+                Verify(Table(panel,9)=="none","the archive reader is unchanged");
+            Func<Bitmap,string> across=panel=>{
+                int? km,dx;
+                return String.Join(" ",HugePanelReader.ShadowRows(panel,out km,out dx,HugePanelReader.MotionReaderVersion)
+                    .Select(r=>r.Transversal.HasValue?r.Transversal.ToString():"?"));
+            };
+            foreach(var g in new Dictionary<string,string>{{"padlock","294 282"},{"eight","391 457"},{"fast","318 794"},
+                {"unit-hidden","844 456"},{"menu-over-rows","208 227 301"}})
+            using(var panel=new Bitmap(RowRoot+g.Key+".png")){
+                Verify(across(panel)==g.Value,"transversal "+g.Key+": "+across(panel));
+                if(g.Key!="fast")continue;
+                // A tooltip on the leading digit of 794 must not leave 94.
+                using(var draw=Graphics.FromImage(panel))using(var brush=new SolidBrush(Color.FromArgb(1,1,1)))
+                    draw.FillRectangle(brush,436,239,13,18);
+                Verify(across(panel)=="318 ?","transversal with a covered digit: "+across(panel));
+            }
+            const string whole="25000 1085 3793; 17000 1076 3719";
+            Covered("fast",whole,"names are not needed",new Rectangle(98,205,200,60),0);
+            // "3," hidden: 719 must never appear. A tooltip, then the edge of a
+            // menu whose fill equals the row and whose border is barely visible.
+            Covered("fast","25000 1085 3793; 17000 1076 ?","tooltip on a leading digit",new Rectangle(376,239,16,18),1);
+            Covered("fast","25000 1085 3793; 17000 1076 ?","menu edge on a leading digit",
+                new Rectangle(366,239,25,18),11,new Rectangle(389,239,2,18),20);
+            Covered("fast","? 1085 3793; 17000 1076 3719","tooltip on a leading distance digit",new Rectangle(40,221,14,15),1);
+            Covered("fast","25000 ? 3793; 17000 1076 3719","one damaged digit",new Rectangle(345,226,3,3),41);
+            foreach(int x in new[]{34,322,370})
+                Covered("fast","none","heading "+x+" hidden",new Rectangle(x,204,44,12),0);
+            Console.WriteLine("PASS "+Host+" contact: overview rows, "+gold.Count+" live samples, cursor on the table, fast speeds, covered digits");
+        }
+        static void Captions(){
+            Func<Bitmap,string> read=ship=>{
+                string mode;int? km;
+                string issue=HugePanelReader.MotionCaption(ship,out mode,out km);
+                return (mode??"-")+" "+HugePanelReader.Caption(ship,mode,issue);
+            };
+            const string dir="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/";
+            // Another order, a request for a target, an empty place and a known
+            // heading crossed by a label. Mode stays unknown for all of them.
+            var gold=new Dictionary<string,string>{{"captions/aligning","- Other"},{"captions/stopping","- Other"},
+                {"captions/prompt","- Prompt"},{"captions/none","- None"},{"captions/overlaid","- Unread"},
+                {"motion/Orbit-hud","W Known"},{"motion/Keep25-hud","E Known"},{"motion/Approach-hud","Q Known"}};
+            foreach(var g in gold)using(var ship=new Bitmap(dir+g.Key+".png")){
+                string seen=read(ship);
+                Verify(seen==g.Value,"caption "+g.Key+": "+seen+" expected "+g.Value);
+            }
+            foreach(string known in new[]{"Orbit","Keep25","Approach"})using(var ship=new Bitmap(dir+"motion/"+known+"-hud.png")){
+                using(var g=Graphics.FromImage(ship))g.FillRectangle(Brushes.Black,215,30,30,60);
+                Verify(read(ship)=="- Unread","half a known caption is not another order: "+known+" "+read(ship));
+            }
+            Console.WriteLine("PASS "+Host+" contact: another order, prompt, no caption and unread caption");
+        }
+        static void OwnSpeed(){
+            using(var panel=new Bitmap(544,610))
+            foreach(var g in new Dictionary<string,int>{{"still",0},{"tenths",45}})
+            using(var ship=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/captions/"+g.Key+".png")){
+                Func<int?> read=()=>HugePanelReader.ReadEvidence(panel,ship,null,null,null).OwnSpeedMps;
+                Verify(read()==g.Value,"own speed "+g.Key+": "+read());
+                // "45.0" without its dot must not become 450.
+                using(var draw=Graphics.FromImage(ship))draw.FillRectangle(Brushes.Black,113,349,4,6);
+                Verify(read()==null,"own speed without the dot: "+read());
+            }
+            Console.WriteLine("PASS "+Host+" contact: own speed 0.0 and 45.0, a lost dot stays unread");
+        }
         static void Card(CardBench b,string status,string detail,string sent,string name){
             Verify(b.Order.Done && b.Order.Status==status && (detail==null || b.Order.Detail==detail) && b.Sent==sent &&
                 !b.Panel.Held(1) && !b.Panel.Held(69) && !b.Panel.Held(87),
@@ -345,6 +445,9 @@ namespace EveOS
             }
         }
         static void ContactManeuvers(){
+            OverviewRows();
+            Captions();
+            OwnSpeed();
             TargetCards();
             CardOrders();
             ContactScene.Npc a,z;
