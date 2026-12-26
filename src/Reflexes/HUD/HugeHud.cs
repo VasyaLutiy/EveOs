@@ -23,37 +23,57 @@ namespace EveOS {
         internal readonly bool CompleteBank;
         internal readonly HugeGauge ShieldGauge,ArmorGauge,HullGauge;
         internal readonly HugeCapacitor Charge;
-        // "ship", "capsule", or null when the gaps of the ring are not all seen.
+        // "ship", "capsule", or null when nothing on this frame tells them apart.
         internal readonly string Vessel;
+        internal readonly HugeRing Ring;
         readonly Rectangle visibleBank;
 
-        HugeHud(Point center,int[] pixels,HugeDial dial,HugeTooltip shield,HugeTooltip armor,Slot mwd,Slot cloak,Rectangle visible){
+        HugeHud(Point center,int[] pixels,HugeDial dial,Func<PointF,HugeTooltip> text,bool slots,Slot mwd,Slot cloak,Rectangle visible){
             Center=center;
             MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
-            Vessel=dial==null?null:dial.Vessel(pixels,W);
+            Ring=HugeRing.Find(pixels,W,dial);
+            Charge=HugeCapacitor.Read(pixels,W,dial);
+            // The capsule has four spokes, and so has a small ship. But it has no
+            // module slots, and its layers are always in the same proportion.
+            // Slots alone would not do: a ship loses them a second before its HUD.
+            Vessel=slots || Charge.Spokes>4 || Ring!=null && Ring.Checked?"ship":
+                Ring!=null && Ring.Pod && (Charge.Spokes==4 || Ring.Whole && Charge.Spokes==0)?"capsule":null;
             bool capsule=Vessel=="capsule";
-            Charge=HugeCapacitor.Read(pixels,W,dial,capsule);
+            if(capsule)Charge=Charge.Hide();
+            string blocked=capsule?"capsule":dial==null?"dial_unresolved":Ring==null?"dividers_unseen":
+                Vessel==null && Ring.Pod?"vessel_unknown":null;
+            ShieldGauge=HugeGauge.Shield(pixels,W,dial,Ring,blocked,text);
+            ArmorGauge=HugeGauge.Armor(pixels,W,dial,Ring,blocked,text);
+            HullGauge=HugeGauge.Hull(pixels,W,dial,Ring,blocked,text);
             // The pinned probes read only the sessions with the dial at one
             // place. Where both see the wheel they give the same number.
+            // They take the empty place of a missing spoke for an unlit one.
             Lit=Read(pixels,out Arcs)??Charge.Points;
-            ShieldGauge=HugeGauge.Shield(pixels,W,dial,capsule,shield);
-            ArmorGauge=HugeGauge.Armor(pixels,W,dial,capsule,armor);
-            HullGauge=HugeGauge.Hull(pixels,W,dial,capsule);
-            // The pixel count fails while the lost part is a sliver or armour is
-            // damaged. The measured line then gives the same white share.
+            if(dial!=null && Charge.Spokes!=8)Lit=null;
             if(capsule){
                 Arcs=new[]{"unknown","unknown","unknown"};Lit=null;
                 return;
             }
+            if(blocked!=null || !Ring.Checked){
+                // The pinned masks below know one fit. On another one they take
+                // shield for armour.
+                Arcs=new[]{Name(ShieldGauge),Name(ArmorGauge),Name(HullGauge)};
+                ShieldArc=ShieldGauge.White;
+                return;
+            }
+            // The pixel count fails while the lost part is a sliver or armour is
+            // damaged. The measured line then gives the same white share.
             ShieldArc=Shield(pixels,Arcs)??WhiteShare(ShieldGauge.ArcPct);
             Arcs[0]=!ShieldArc.HasValue?"unknown":ShieldArc.Value<100?"red_visible":"white";
         }
+        static string Name(HugeGauge layer){return !layer.White.HasValue?"unknown":layer.White<100?"red_visible":"white";}
 
-        internal object Report(){
+        internal object Report(HugeFit fit=null){
             return new {observationOnly=true,vessel=Vessel,centerX=Center.X,centerY=Center.Y,
                 shieldArcWhitePct=ShieldArc.HasValue?(int?)Math.Round(ShieldArc.Value):null,
                 capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2],
                 defence=new {shield=ShieldGauge.Report(),armor=ArmorGauge.Report(),hull=HullGauge.Report()},
+                ring=Ring==null?null:Ring.Report(fit),
                 capacitor=Charge.Report(),
                 modules=new {completeBank=CompleteBank,mwd=MwdSlot.Report(),cloak=CloakSlot.Report()}};
         }
@@ -88,6 +108,24 @@ namespace EveOS {
             var p=Position(1,number-1);
             var box=new Rectangle(p.X-Outer,p.Y-Outer,2*Outer+1,2*Outer+1);
             return visibleBank.Contains(box)?"visible":visibleBank.IntersectsWith(box)?"partial":"unseen";
+        }
+        // Any module in the first column, whatever its icon: a dark disc with a dark
+        // rim and a bright picture in it, 325 and more of 529 pixels. The menu strip
+        // of the capsule stands further right. A window with text has under 120.
+        static bool AnySlot(int[] bank){
+            for(int row=0;row<RowY.Length;row++){
+                var at=Position(row,0);
+                int edge=0,ink=0;
+                for(int j=-Outer;j<=Outer;j++)for(int i=-Outer;i<=Outer;i++){
+                    int rr=i*i+j*j;
+                    if(rr>Outer*Outer || rr>169 && rr<22*22)continue;
+                    int c=bank[(at.Y-Bank.Y+j)*Bank.Width+at.X-Bank.X+i],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+                    if(rr<=169){if(Math.Max(r,Math.Max(g,b))>70)ink++;}
+                    else if(Math.Max(r,Math.Max(g,b))<60)edge++;
+                }
+                if(edge>=240 && ink>=200)return true;
+            }
+            return false;
         }
         static Slot FindSlot(int[] pixels,Rectangle area,byte[] icon){
             Slot found=null;
@@ -207,18 +245,18 @@ namespace EveOS {
                 return clientArea.Contains(box)?HugeTooltip.Read(CopyPixels(image,clientArea,box),box.Width,box.Height,anchor):
                     HugeTooltip.Outside;
             };
-            HugeTooltip shield=text(HugeTooltip.Shield),armor=text(HugeTooltip.Armor);
             var visible=Rectangle.Intersect(clientArea,Bank);
+            bool slots=visible==Bank && AnySlot(CopyPixels(image,clientArea,Bank));
             if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){
                 var missing=new Slot(mwd==null || cloak==null?"icons_not_requested":"bank_incomplete");
-                return new HugeHud(c,pixels,dial,shield,armor,missing,missing,Rectangle.Empty);
+                return new HugeHud(c,pixels,dial,text,slots,missing,missing,Rectangle.Empty);
             }
             var bank=CopyPixels(image,clientArea,visible);
             var propulsion=FindSlot(bank,visible,mwd);
             var masking=FindSlot(bank,visible,cloak);
             if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
                 propulsion=masking=new Slot("conflicting_icons");
-            var hud=new HugeHud(c,pixels,dial,shield,armor,propulsion,masking,visible);
+            var hud=new HugeHud(c,pixels,dial,text,slots,propulsion,masking,visible);
             if(hud.CompleteBank){
                 for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
                     var point=Position(row,col);
