@@ -73,6 +73,10 @@ namespace EveOS
             internal OverviewContact[] Rows {get;set;}
             internal TargetCard[] Cards {get;set;}
             internal string Mode {get;set;}
+            // The caption was read and names none of Q, W and E: aligning,
+            // stopping. False is not "no", see Mode. No enemy is addressed.
+            internal bool OtherOrder {get;set;}
+            internal string Order {get{return Mode??(OtherOrder?"other":null);}}
             internal int? RangeKm {get;set;}
             internal int? OwnMps {get;set;}
             internal bool? MwdOn {get;set;}
@@ -271,7 +275,7 @@ namespace EveOS
             Describe(p,threat,o);
             if(p.ForecastM>=intent.LimitM)return Hold(p,"far_enough");
             p.IsThreat=true;
-            if(o.Mode==null)return Hold(p,"order_unread");
+            if(o.Order==null)return Hold(p,"order_unread");
             // An order was given just now. See whom it addresses first.
             if(settling.HasValue)return Hold(p,"order_settling");
 
@@ -341,7 +345,7 @@ namespace EveOS
             p.Enemy=t.Ref;p.DistanceM=t.Distance;p.ClosingMps=t.Closing;p.ClosingFrom=t.From;
             p.ForecastM=t.Forecast(TurnMs);p.EnemyMps=t.Speed;p.EnemyFrom=t.Speed.HasValue?"velocity":null;
             p.RangeM=rangeKm*Km;
-            p.OrderOn=o.Mode==null?"unread":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
+            p.OrderOn=o.Order==null?"unread":o.Mode==null?"nobody":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
         }
 
         void FollowModule(Observation o){
@@ -414,13 +418,13 @@ namespace EveOS
             // An unread caption changes nothing while the selection stays: an
             // order given meanwhile would address the same enemy.
             if(addressee.HasValue && (tracks.All(t=>t.Ref!=addressee) || selected!=null && selected.Ref!=addressee))addressee=null;
-            if(o.Mode!=null){
+            if(o.Order!=null){
                 bool lost=mode==null || o.At-modeAt>GapMs && !(selectedAt<=modeAt);
-                bool issued=!lost && (o.Mode!=mode || o.RangeKm.HasValue && rangeKm.HasValue && o.RangeKm!=rangeKm);
-                if(o.Mode!=mode)rangeKm=null;
-                mode=o.Mode;modeAt=o.At;
+                bool issued=!lost && (o.Order!=mode || o.RangeKm.HasValue && rangeKm.HasValue && o.RangeKm!=rangeKm);
+                if(o.Order!=mode)rangeKm=null;
+                mode=o.Order;modeAt=o.At;
                 if(o.RangeKm.HasValue)rangeKm=o.RangeKm;
-                if(lost)addressee=settling=null;
+                if(lost || o.Mode==null)addressee=settling=null;
                 else if(issued){addressee=null;issuedAt=o.At;wanted=null;settling=selected==null?(int?)null:selected.Ref;}
                 else if(selected!=null && settling.HasValue){
                     // A held key shows its hint for one frame, an order for two.

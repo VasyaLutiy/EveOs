@@ -15,7 +15,7 @@ namespace EveOS {
         internal int Row;
         internal NpcIcon Icon;
         internal IncomingAggression Bracket;
-        internal int? Distance,Velocity,Radial;
+        internal int? Distance,Velocity,Radial,Transversal;
         internal bool Selected,PlayerOutline;
         internal byte[] TypeMark;
     }
@@ -261,6 +261,37 @@ namespace EveOS {
                 }
                 return best;
             }
+            const double Heading=.90;
+            // Find the table by its separate headings. Under the cursor the
+            // client draws a padlock instead of the sort arrow, lights a hovered
+            // heading and hides others behind a tooltip. None of that moves a
+            // column. Name, Type and Size may be hidden: no number hangs on them.
+            internal Header FindColumns(Raster image){
+                Header best=null;
+                if(520+4>=image.w)return null;
+                for(int y=34;y<=image.h-9;y++){
+                    double distance=MatchArea(image,0,y,34,80);
+                    if(distance<Heading)continue;
+                    for(int x=-4;x<=4;x++){
+                        double worst=distance;
+                        foreach(int[] area in columns){
+                            worst=Math.Min(worst,MatchArea(image,x,y,area[0],area[1]));
+                            if(worst<Heading)break;
+                        }
+                        if(worst<Heading || best!=null && worst<=best.Score)continue;
+                        best=(Header)MemberwiseClone();
+                        best.Score=worst;best.Row=y;best.Left=x;
+                    }
+                }
+                return best;
+            }
+            // Velocity, Radial, Transversal and Angular.
+            static readonly int[][] columns={new[]{320,368},new[]{372,422},new[]{426,520}};
+            internal bool TypeSeen(Raster image){return MatchArea(image,Left,Row,184,298)>=Heading;}
+        }
+        // The fallback for a table that Locate or AlignedColumns refuses.
+        internal static Header LocateColumns(Header[] refs,Raster p){
+            return refs.Select(h=>h.FindColumns(p)).Where(h=>h!=null).OrderByDescending(h=>h.Score).FirstOrDefault();
         }
         internal static Header[] Load(string root){
             return new[]{new Header(root,"U6",77,0),new Header(root,"U2",218,0),

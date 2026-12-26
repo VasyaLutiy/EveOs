@@ -303,7 +303,12 @@ namespace EveOS {
                 Require(panel.Width==544 && panel.Height==610,"Expected Panel (1376,0,544,610)");
                 var b=new Raster(panel);
                 var a=Locate(b);
-                if(a==null || a.Row<178 || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0))return null;
+                bool typed=true;
+                if(a==null || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0)){
+                    a=readerVersion>=10?HugeOverview.LocateColumns(refs,b.View()):null;
+                    typed=a!=null && a.TypeSeen(b.View());
+                }
+                if(a==null || a.Row<178)return null;
                 layout=a;velocityDx=a.Left;
                 selectedKm=ReadInteger(Selected(b,0,a.Row));
                 // The PNG may carry 120 dpi while the reconstruction uses 96 dpi.
@@ -319,7 +324,7 @@ namespace EveOS {
                     var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,
                         Bracket=OverviewSensor.ReadBracket(frame,y)};
                     if(icon!=NpcIcon.Unknown || player){
-                        if(readerVersion>=6)c.TypeMark=OverviewSensor.ReadType(frame,y);
+                        if(readerVersion>=6)c.TypeMark=typed?OverviewSensor.ReadType(frame,y):new byte[0];
                         int? km=ReadInteger(Distance(b,0,y));
                         if(km>0 && km<=500)c.Distance=km*1000;
                         else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
@@ -331,6 +336,16 @@ namespace EveOS {
                             c.Radial=c.Radial??JoinedThousands(b,a.Left,y,true);
                             c.Velocity=c.Velocity??JoinedThousands(b,a.Left,y,false);
                         }
+                        if(readerVersion>=10){
+                            // A whole cell matched pixel by pixel outranks a reading
+                            // of its separate silhouettes. Without that match a
+                            // silhouette counts only on an uncovered cell.
+                            int dx=a.Left;
+                            c.Distance=GridDistance(b,a.Row,y)??(Uncovered(b,GridLeft,95,y)?c.Distance:null);
+                            c.Velocity=GridSpeed(b,dx,a.Row,y,false)??(Uncovered(b,dx+319,dx+366,y)?c.Velocity:null);
+                            c.Radial=GridSpeed(b,dx,a.Row,y,true)??(Uncovered(b,dx+370,dx+422,y)?c.Radial:null);
+                            c.Transversal=GridTransversal(b,dx,a.Row,y);
+                        }
                     }
                     rows.Add(c);
                 }
@@ -341,7 +356,7 @@ namespace EveOS {
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=9;
+        internal const int MotionReaderVersion=10;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
@@ -562,9 +577,74 @@ namespace EveOS {
             return km.Value*1000==ExpectedM(mode)?null:"hud_wrong_range";
         }
 
+        // What stands in the place of the order caption, for callers that must
+        // tell another order from an unread one. Mode and Issue do not change.
+        internal enum CaptionState {
+            Unread,   // Something is there, or the dial was not found.
+            None,     // Nothing is written. The client hides an old caption, so
+                      // this does not prove that no order is active.
+            Known,    // Mode names it.
+            Other,    // A whole legible heading that is none of the known ones.
+            Prompt    // An icon and a heading: the client waits for a target.
+        }
+        const int CaptionLeft=70,CaptionRight=360,CaptionTop=25,CaptionBottom=130;
+        // A heading with its descenders and one free line on both sides.
+        const int CaptionLine=24;
+        internal static CaptionState Caption(Bitmap ship,string mode,string issue){
+            if(ship.Size!=ShipArea.Size || issue=="hud_position" || issue=="ambiguous_mode")return CaptionState.Unread;
+            if(mode!=null)return CaptionState.Known;
+            var b=new Raster(ship);
+            const int width=CaptionRight-CaptionLeft,height=CaptionBottom-CaptionTop;
+            var ink=new bool[width,height];
+            int bright=0,faint=0;
+            for(int i=0;i<width;i++){
+                bool grey=false;
+                for(int j=0;j<height;j++){
+                    int p=b.p[(CaptionTop+j)*b.w+CaptionLeft+i],red=p>>16&255,green=p>>8&255,blue=p&255;
+                    int low=Math.Min(red,Math.Min(green,blue)),high=Math.Max(red,Math.Max(green,blue));
+                    if(high-low>=40)continue;
+                    ink[i,j]=low>=150;
+                    // Every heading crosses the middle of the dial.
+                    if(Math.Abs(CaptionLeft+i-225)>40)continue;
+                    if(low>=130)bright++;
+                    if(low>=80)grey=true;
+                }
+                if(grey)faint++;
+            }
+            // Lines of the tactical grid cross here, a fading text has more columns.
+            if(bright==0 && faint<=12)return CaptionState.None;
+            for(int y=0;y+CaptionLine<=height;y++){
+                // Component columns of one text line: left, right, top, bottom.
+                var parts=new List<int[]>();
+                int[] part=null;
+                for(int i=0;i<width;i++){
+                    int top=-1,bottom=-1;
+                    for(int j=0;j<CaptionLine;j++)if(ink[i,y+j]){if(top<0)top=j;bottom=j;}
+                    if(top<0){part=null;continue;}
+                    if(part==null)parts.Add(part=new[]{i,i,top,bottom});
+                    part[1]=i;part[2]=Math.Min(part[2],top);part[3]=Math.Max(part[3],bottom);
+                }
+                if(parts.Count<4 || Math.Abs(2*CaptionLeft+parts[0][0]+parts.Last()[1]-450)>6 ||
+                    parts.Any(q=>q[2]==0 || q[3]==CaptionLine-1))continue;
+                // Letters of the heading font are 13, 17 or 18 px high. A
+                // prompt starts with an icon of one or two other parts.
+                Func<int[],bool> letter=q=>q[1]-q[0]<=10 && q[3]-q[2]>=11 && q[3]-q[2]<=18;
+                int icon=parts.TakeWhile(q=>!letter(q)).Count();
+                if(icon>2 || parts.Count-icon<4 || !parts.Skip(icon).All(letter) ||
+                    Enumerable.Range(1,parts.Count-1).Any(i=>parts[i][0]-parts[i-1][1]>19))continue;
+                if(icon>0)return CaptionState.Prompt;
+                var l=labels.Value;
+                // A known heading behind an overlay is unread, not another order.
+                bool known=l.nativeKeep.Near(b,126,56,2,20,.70) || l.nativeOrbit.Near(b,182,56,2,20,.70) ||
+                    l.approach.Near(b,159,56,2,20,.70);
+                return known?CaptionState.Unread:CaptionState.Other;
+            }
+            return CaptionState.Unread;
+        }
+
         static readonly Lazy<bool> ready=new Lazy<bool>(()=> {
             Root=Path.Combine(ProjectDirectory,"arcs/architecture-2/a2-08/ar-00/huge-hud");
-            try{Prepare();PrepareMotion();return true;}
+            try{Prepare();PrepareMotion();PrepareGrid();return true;}
             catch(IOException){return false;}
             catch(InvalidDataException){return false;}
             catch(ArgumentException){return false;}
@@ -609,10 +689,19 @@ namespace EveOS {
             internal int? Speed(Raster b){
                 if(!speedUnit.Near(b,100,364,1,1,.88))return null;
                 var run=Digits(b);
-                if(run.Count==0 || run.Count>5 || run.Count==4 || run.Last().x+run.Last().w!=125)return null;
+                if(run.Count==0 || run.Count>5 || run.Last().x+run.Last().w!=125)return null;
+                // Below 100 the client adds one decimal: "0.0", "93.6". Its dot
+                // has one place. A wider gap without a dot means the dot is lost.
+                int dot=run.Count-2;
+                bool tenths=(run.Count==3 || run.Count==4) && run[dot].x==114 &&
+                    run[dot].w<=3 && run[dot].h<=3 && run[dot].y>=350;
+                if(run.Count==4 && !tenths)return null;
+                for(int i=1;!tenths && i<run.Count;i++)
+                    if(run[i].x-run[i-1].x-run[i-1].w>4)return null;
                 int value=0;
                 for(int i=0;i<run.Count;i++){
                     var g=run[i];
+                    if(tenths && i==dot)continue;
                     if(i==1 && run.Count==5){
                         if(g.h>5 || g.w>3 || g.y<350)return null;
                         continue;
@@ -630,7 +719,7 @@ namespace EveOS {
                     }
                     value=value*10+digit-'0';
                 }
-                return value;
+                return tenths?(value+5)/10:value;
             }
         }
         static readonly Lazy<BindingLabels> binding=new Lazy<BindingLabels>(()=>{
@@ -710,6 +799,7 @@ namespace EveOS {
             internal OverviewContact[] Contacts;
             internal int? SelectedKm,ColumnShift,RangeKm;
             internal string Mode,Issue;
+            internal CaptionState Caption;
         }
         internal static Measurement ReadFull(Bitmap full){
             var result=new Measurement{Issue="calibration_missing"};
@@ -717,6 +807,7 @@ namespace EveOS {
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
+                result.Caption=Caption(ship,result.Mode,result.Issue);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;

@@ -330,7 +330,8 @@ namespace EveOS
             }
             if(group){
                 string totals=String.Join("/",count,missing,selected,ranges,confirmed,ambiguous);
-                Verify(totals=="120/1/108/100/58/14","group frames/gaps/selected/ranges/stable/ambiguous "+totals);
+                // Reader v9 had 120/1/108/100/58/14. Frame 120 has a lit heading.
+                Verify(totals=="120/0/109/106/81/5","group frames/gaps/selected/ranges/stable/ambiguous "+totals);
                 Console.WriteLine("PASS "+Host+" #54 group "+totals);
                 return;
             }

@@ -31,7 +31,7 @@ namespace EveOS
         internal string Mode="Q";
         internal int? Range,Own=423,Capacitor;
         internal bool? Mwd=false,Scrambled;
-        internal bool NoCards;
+        internal bool NoCards,OtherOrder;
         internal ChaseBench(ChaseRule.Intent intent=null){Rule=new ChaseRule(intent??new ChaseRule.Intent{CruiseMps=423,Until=600000});}
         internal Foe Add(double km,double closing,int? speed,int slot,bool selected=false){
             var f=new Foe{At=km*1000,Closing=closing,Speed=speed,Slot=slot,Selected=selected};
@@ -42,7 +42,7 @@ namespace EveOS
         internal ChaseRule.Proposal Step(int ms=300){
             Now+=ms;
             foreach(var f in Foes)f.At-=f.Closing*ms/1000;
-            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
+            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,OtherOrder=OtherOrder,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
                 Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
                     Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed?null:f.Speed,
@@ -204,6 +204,8 @@ namespace EveOS
             b=new ChaseBench{Mode=null};
             b.Add(28,1400,1600,0);b.Run(1500);
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","order unread "+b.Seen.Reason);
+            b.OtherOrder=true;b.First(3000);
+            Chase(b,Act.Keep,"no_keep_order",0,"another order is not an unread one");
             var none=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000});
             Verify(none.Observe(new ChaseRule.Observation{At=5}).Reason=="overview_unread","all null");
             ChasePass("unread values fall back to the slope of distance or give no proposal");
@@ -365,11 +367,12 @@ namespace EveOS
                     double glow=0;
                     for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
                     var o=new ChaseRule.Observation{At=ms,Rows=r.Contacts,Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,
+                        OtherOrder=r.Caption==HugePanelReader.CaptionState.Other,
                         RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow/(44*44))};
                     var p=rule.Observe(o);
                     frames++;
                     string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+m.Groups[2].Value+" ";
-                    if(o.Mode!=null && o.Mode!=mode)Console.WriteLine(head+"  operator: mode "+(mode=o.Mode)+" "+o.RangeKm);
+                    if(o.Order!=null && o.Order!=mode)Console.WriteLine(head+"  operator: mode "+(mode=o.Order)+" "+o.RangeKm);
                     if(o.MwdOn.HasValue && o.MwdOn!=mwd)Console.WriteLine(head+"  operator: MWD "+((mwd=o.MwdOn)==true?"lit":"out"));
                     if(p.Act!=Act.None){made++;Console.WriteLine(head+p.Act.ToString().ToUpperInvariant()+" "+Json.Encode(p.Report()));}
                     string now=p.Reason+" enemy="+p.Enemy+" on="+p.OrderOn;
