@@ -233,7 +233,7 @@ namespace EveOS {
                 (name=="press_key" || name=="click") && session.Bindings.Combat.Commands.Contains("warp") &&
                     Equals(args.Get(name=="click"?"modifier":"key"),session.Bindings.Combat.Key("warp")))){
                 if(dronePause!=null) return DroneFail("drone_check_unavailable",trace);
-                try{SampleDrones();}catch(Exception ex){PauseDrones(ex.Message);return DroneFail("drone_check_unavailable",trace);}
+                try{SampleDrones();}catch(Exception ex){PauseDrones(ex.Message,ex is FocusUnavailable);return DroneFail("drone_check_unavailable",trace);}
                 if(!DroneClear()) return DroneFail("check_drones_before_warp",trace);
             }
             var result=ScanAwareCall(name,args,token,trace,verifyImage);

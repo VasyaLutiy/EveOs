@@ -33,11 +33,27 @@ namespace EveOS
     sealed class PointerMotion
     {
         public const int MaxAgeMs=30000, MaxDurationMs=1500, MaxWaitMs=3000;
+        // Net displacement a resting mouse may add to a gesture. Never applied to a
+        // drag or to a modified click once its key is down. Recorded jitter: 1, 1, 3 and 5 px. A real hand: 259 px.
+        // Mouse and Flight keep the exact check.
+#if DIRECT_PILOT
+        internal const int JitterPx=5;
+        // After a pause the operator's mouse must rest this long before focus_game acts.
+        internal const int QuietMs=2500;
+#else
+        internal const int JitterPx=0;
+#endif
         readonly Device device;
         string cursorId;
         int startX, startY;
         bool buttonAtStart;
         long sampledAt;
+        // Offset at the last check, and the sum already corrected in this request.
+        // The signed sum lets noise cancel out while a slow push still adds up.
+        int offX,offY,driftX,driftY;
+        internal bool Drifted { get { return offX!=0 || offY!=0 || driftX!=0 || driftY!=0; } }
+        internal object Drift { get { return new {dx=driftX+offX,dy=driftY+offY}; } }
+        internal void ResetDrift() { offX=offY=driftX=driftY=0; }
         internal long SampleAge(long now) { return now-sampledAt; }
         public int Attempts { get; private set; }
         public int Completed { get; private set; }
@@ -69,6 +85,9 @@ namespace EveOS
             Action idle=delegate { CheckInput(0,0,0); token.ThrowIfCancellationRequested(); };
             idle();
             var trace=device.Trace;
+#if DIRECT_PILOT
+            if (returning) AwaitQuiet(token,idle);
+#endif
             if (trace!=null) trace.Stage="focus";
             var started=Stopwatch.GetTimestamp();
             device.ForegroundAccepted=null;
@@ -79,6 +98,10 @@ namespace EveOS
             }
             // Validate the previous binding before BeginFrame can overwrite it.
             if(returning && device.Width>0)device.Check();
+#if DIRECT_PILOT
+            // The operator switched by hand. The mouse may still be in use.
+            if (returning && FocusWaitMs>QuietMs) AwaitQuiet(token,idle);
+#endif
             device.BeginFrame();
             idle();
             var sample=device.ReadCursor();
@@ -87,9 +110,9 @@ namespace EveOS
             if ((bool)sample["insideClient"]) { CheckAt(x,y,token); return; }
             int cx=device.Width/2,cy=device.Height/2;
             if (trace!=null) { trace.Stage="park"; trace.BeginMove(x,y); }
-            device.Move(cx,cy,delegate {
+            Step(cx,cy,0,delegate {
                 var current=ReadAt(x,y,"before_park");
-                if ((int)current["x"]!=x || (int)current["y"]!=y)
+                if (!Within((int)current["x"]-x,(int)current["y"]-y))
                     throw new PointerFault(trace,"pointer_moved","before_park",x,y,(int)current["x"],(int)current["y"]);
                 device.CheckDestination(cx,cy);
                 idle();
@@ -100,6 +123,24 @@ namespace EveOS
             if (trace!=null) { trace.Moved(cx,cy); trace.EndMove(); }
             CheckAt(cx,cy,token);
         }
+#if DIRECT_PILOT
+        // Never longer than QuietMs. Any real movement ends it at once with a refusal.
+        void AwaitQuiet(CancellationToken token,Action idle)
+        {
+            if (device.IdleMs()>=QuietMs) return;
+            if (device.Trace!=null) device.Trace.Stage="quiet";
+            var start=device.ScreenCursor();
+            var timer=Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds<QuietMs)
+            {
+                token.WaitHandle.WaitOne(30);
+                idle();
+                var now=device.ScreenCursor();
+                if (!Within(now.X-start.X,now.Y-start.Y))
+                    throw new InvalidOperationException("operator_mouse_active");
+            }
+        }
+#endif
         internal double FocusWaitMs { get; private set; }
         void CheckInput(int ownButton,int ownModifier,int ownKey)
         {
@@ -120,28 +161,87 @@ namespace EveOS
                 throw new PointerFault(device.Trace,e.Message,stage,x,y);
             }
         }
-        void Guard(int x,int y,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0,string stage="stationary")
+        // Callers ask for exact during a drag and from key down to button up of a
+        // modified click. A plain click only presses exactly on target, see Settle.
+        void Guard(int x,int y,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0,string stage="stationary",bool exact=false)
         {
             CheckInput(ownButton,ownModifier,ownKey);
-            try { device.VerifyPointer(x,y); }
-            catch(PointerFault e) { e.Stage=stage; throw; }
+            Locate(x,y,exact,stage);
             token.ThrowIfCancellationRequested();
         }
-
-        public void CheckAt(int x,int y,CancellationToken token)
+        bool Within(int dx,int dy)
         {
-            device.Check();
-            Guard(x,y,token);
+            return Math.Abs(driftX+dx)<=JitterPx && Math.Abs(driftY+dy)<=JitterPx;
+        }
+        void Locate(int x,int y,bool exact,string stage)
+        {
+            string detail=device.Trace==null?null:device.Trace.Detail;
+            int px=x,py=y;
+            for (int i=0;;i++)
+            {
+                // At the shifted point this still verifies that no other window covers it.
+                try { device.VerifyPointer(px,py); break; }
+                catch(PointerFault e)
+                {
+                    if (e.Message!="pointer_moved") { e.Stage=stage; throw; }
+                    int ax=e.ActualX.Value,ay=e.ActualY.Value;
+                    if (exact || i==3 || !Within(ax-x,ay-y))
+                        throw new PointerFault(device.Trace,e.Message,stage,x,y,ax,ay);
+                    px=ax; py=ay;
+                }
+            }
+            offX=px-x; offY=py-y;
+            if ((offX!=0 || offY!=0) && device.Trace!=null)
+            {
+                device.Trace.Detail=detail;
+                device.Trace.Fields["cursorDrift"]=Drift;
+            }
+        }
+        void Correct() { driftX+=offX; driftY+=offY; offX=offY=0; }
+        void Step(int x,int y,int ownButton,Action before)
+        {
+            try { device.Move(x,y,before); }
+            catch(PointerFault e)
+            {
+                // The cursor was set. The next guard measures and corrects the same shift.
+                if (e.Message!="pointer_moved" || e.Stage!="after_set_cursor" || ownButton!=0 ||
+                    !Within(e.ActualX.Value-x,e.ActualY.Value-y)) throw;
+            }
+        }
+        // Last check before a click or a wheel tick. Put the cursor back on the
+        // gesture's own target, then require it there exactly.
+        internal void Settle(int x,int y,CancellationToken token)
+        {
+            CheckAt(x,y,token);
+            for (int i=0;offX!=0 || offY!=0;i++)
+            {
+                if (i==3) { CheckAt(x,y,token,true); return; }
+                Step(x,y,0,delegate {
+                    Guard(x,y,token,stage:"before_set_cursor");
+                    Correct();
+                    Attempts++;
+                    if (device.Trace!=null) device.Trace.AttemptMove();
+                });
+                Completed++;
+                if (device.Trace!=null) device.Trace.Moved(x,y);
+                CheckAt(x,y,token);
+            }
         }
 
-        public long WaitAt(int x,int y,int waitMs,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0)
+        public void CheckAt(int x,int y,CancellationToken token,bool exact=false)
+        {
+            device.Check();
+            Guard(x,y,token,exact:exact);
+        }
+
+        public long WaitAt(int x,int y,int waitMs,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0,bool exact=false)
         {
             var timer=Stopwatch.StartNew();
             bool firstSample=true;
             while (true)
             {
                 device.Check();
-                Guard(x,y,token,ownButton,ownModifier,ownKey,"wait_at");
+                Guard(x,y,token,ownButton,ownModifier,ownKey,"wait_at",exact);
                 int remaining=waitMs-(int)timer.ElapsedMilliseconds;
                 // Allow one asynchronous state update after a down. The modifier
                 // must already be held before and throughout the primary input.
@@ -210,10 +310,11 @@ namespace EveOS
         object Travel(int fromX,int fromY,int x,int y,int duration,CancellationToken token,
             int ownButton,string mode,string sessionId,string source,string speed)
         {
+            bool exact=ownButton!=0; // A drag never tolerates a shift.
             int px=fromX, py=fromY, initialAttempts=Attempts, initialCompleted=Completed;
             if (device.Trace!=null) device.Trace.BeginMove(px,py);
             device.Check();
-            Guard(px,py,token,ownButton,stage:"move_start");
+            Guard(px,py,token,ownButton,stage:"move_start",exact:exact);
             var timer=Stopwatch.StartNew();
             // Interpolate by elapsed time. A delayed tick never causes a burst of catch-up moves.
             while (px!=x || py!=y)
@@ -230,14 +331,15 @@ namespace EveOS
                 if ((nx==px && ny==py) || (t<1.0 && nx==x && ny==y))
                 {
                     device.Check();
-                    Guard(px,py,token,ownButton,stage:"between_steps");
+                    Guard(px,py,token,ownButton,stage:"between_steps",exact:exact);
                     continue;
                 }
-                device.Move(nx,ny,delegate {
+                Step(nx,ny,ownButton,delegate {
                     // The native backend runs this after checking the destination, immediately before SetCursorPos.
-                    Guard(px,py,token,ownButton,stage:"before_set_cursor");
+                    Guard(px,py,token,ownButton,stage:"before_set_cursor",exact:exact);
                     if (ownButton!=0 && !device.Held(ownButton))
                         throw new InvalidOperationException("button_lost");
+                    Correct();
                     Attempts++;
                     if (device.Trace!=null) device.Trace.AttemptMove();
                 });
@@ -246,12 +348,18 @@ namespace EveOS
                 px=nx; py=ny;
             }
             var actual=ReadAt(x,y,"move_end");
+            if (ownButton==0 && ((int)actual["x"]!=x || (int)actual["y"]!=y) &&
+                Within((int)actual["x"]-x,(int)actual["y"]-y))
+            {
+                Settle(x,y,token);
+                actual=ReadAt(x,y,"move_end");
+            }
             device.Check();
             if ((int)actual["x"]!=x || (int)actual["y"]!=y)
             {
                 throw new PointerFault(device.Trace,"pointer_moved","move_end",x,y,(int)actual["x"],(int)actual["y"]);
             }
-            Guard(x,y,token,ownButton,stage:"move_end");
+            Guard(x,y,token,ownButton,stage:"move_end",exact:exact);
             if (device.Trace!=null) device.Trace.EndMove();
             return new { mode=mode,sessionId=sessionId,cursorId=source,status="verified",speed=speed,
                 inputCompleted=true,releaseSucceeded=true,visualConfirmed=false,visualStatus="not_checked",
@@ -365,6 +473,8 @@ namespace EveOS
                 for (int n=0;n<Math.Abs(ticks);n++)
                 {
                     pointer.WaitAt(x,y,fast ? 25 : n==0 ? 60 : 45,token);
+                    // No button is down between ticks. Each one goes out exactly on target.
+                    if (pointer.Drifted) pointer.Settle(x,y,token);
                     Attempted=true;
                     device.SendWheel(Math.Sign(ticks));
                     WheelEvents++;
@@ -375,7 +485,8 @@ namespace EveOS
             {
                 pointer.WaitAt(x,y,i==0 ? (fast ? 20 : 35) : 75,token);
                 if (Kind=="drag") device.CheckDestination(EndX,EndY);
-                pointer.CheckAt(x,y,token);
+                // Also before the second press of a double click. No button is down here.
+                pointer.Settle(x,y,token);
                 CheckKeyAvailable(device);
                 token.ThrowIfCancellationRequested();
                 Attempted=true;
@@ -396,7 +507,7 @@ namespace EveOS
                 if (device.Trace!=null) device.Trace.Stage="modifier_lead";
                 if (secondCode!=0)
                 {
-                    pointer.WaitAt(x,y,20,token,ownModifier:modifierCode);
+                    pointer.WaitAt(x,y,20,token,ownModifier:modifierCode,exact:true);
                     if (device.Held(secondCode)) throw new InvalidOperationException("already_held");
                     token.ThrowIfCancellationRequested();
                     device.SendKey(secondCode,true);
@@ -404,11 +515,11 @@ namespace EveOS
                     KeyEvents++;
                 }
                 keyDownAt=Stopwatch.GetTimestamp();
-                pointer.WaitAt(x,y,ModifierLeadMs,token,ownModifier:modifierCode,ownKey:secondCode);
+                pointer.WaitAt(x,y,ModifierLeadMs,token,ownModifier:modifierCode,ownKey:secondCode,exact:true);
                 if (UnderKey!=null)
                 {
                     UnderKey();
-                    pointer.WaitAt(x,y,0,token,ownModifier:modifierCode,ownKey:secondCode);
+                    pointer.WaitAt(x,y,0,token,ownModifier:modifierCode,ownKey:secondCode,exact:true);
                 }
                 token.ThrowIfCancellationRequested();
                 if (device.Trace!=null) device.Trace.Stage="input";
@@ -462,11 +573,13 @@ namespace EveOS
             {
                 if (modifierCode!=0) buttonDownAt=Stopwatch.GetTimestamp();
                 Events++;
-                pointer.WaitAt(x,y,fast ? 30 : 45,token,button,modifierCode,secondCode);
+                // The press already landed on target. A tremor of a plain click must not
+                // cut it short: release as planned, the shift is reported as cursorDrift.
+                pointer.WaitAt(x,y,fast ? 30 : 45,token,button,modifierCode,secondCode,modifierCode!=0 || Kind=="drag");
                 if (Kind=="drag")
                 {
                     DragMotion=pointer.DragTo(x,y,EndX,EndY,dragMs,token,speed);
-                    pointer.WaitAt(EndX,EndY,fast ? 20 : 35,token,button);
+                    pointer.WaitAt(EndX,EndY,fast ? 20 : 35,token,button,exact:true);
                     if (!device.Held(button)) throw new InvalidOperationException("button_lost");
                 }
             }

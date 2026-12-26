@@ -419,7 +419,7 @@ namespace EveOS
             "dscan_verify_360 dscan_alert invalid_interruptOnThreat dscan_header_missing fresh_preview_required english_ocr_missing verify_v_binding stop_dscan_first ocr_timeout invalid_intervalSeconds "+
             "already_held button_disabled button_lost buttons_disabled buttons_swapped cancelled cursor_outside_client "+
             "cursor_unavailable dpi_restore_failed dpi_unavailable drag_not_in_source drag_too_short duplicate_key duplicate_region "+
-            "empty_or_failed_capture escape_stop escape_cancelled panic_stop eve_focus_timeout expected_object expired_cursor expired_frame focus_or_geometry_changed "+
+            "empty_or_failed_capture escape_stop escape_cancelled panic_stop eve_focus_timeout operator_mouse_active expected_object expired_cursor expired_frame focus_or_geometry_changed "+
             "geometry_unavailable get_cursor_required image_response_too_large input_still_held invalid_format invalid_kind invalid_render_size "+
             "invalid_speed invalid_ticks invalid_window_size key_lost key_still_held keys_disabled missing_pointer_guard modifier_held "+
             "modifier_lost mouse_button_held move_failed no_foreground_window operation_already_seen operator_input point_obstructed "+

@@ -31,6 +31,7 @@ namespace EveOS
 #if DIRECT_PILOT
         internal string ControlLossReason { get { return session.ControlLossReason; } }
         internal bool FocusPaused { get { return session.FocusPaused && !Failed; } }
+        internal bool PausedAfterInput { get { return session.PausedAfterInput && !Failed; } }
         internal void NoteFocusLoss(){session.NoteGuardFailure("focus_lost",true);}
 #endif
         internal bool Monitoring { get { return executor.Monitoring; } }
