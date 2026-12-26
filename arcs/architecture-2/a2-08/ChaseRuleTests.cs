@@ -72,7 +72,54 @@ namespace EveOS
         }
         static void ChasePass(string name){Console.WriteLine("PASS "+Host+" chase: "+name);}
 
+        // Frames of the lost ship and of an anomaly. Read by eye. H is a hostile
+        // row, S one that cannot move, a dot any other row the reader reports.
+        static void HostileRows(){
+            Func<Bitmap,int,string> table=(panel,version)=>{
+                int? km,dx;
+                Func<int?,string> f=v=>v.HasValue?v.ToString():"?";
+                return String.Join("; ",HugePanelReader.ShadowRows(panel,out km,out dx,version).Select(r=>
+                    (r.Hostile?r.Immobile==true?"S":"H":".")+" "+f(r.Distance)+" "+f(r.Velocity)+" "+f(r.Radial)));
+            };
+            Func<string,string> file=name=>{using(var panel=new Bitmap(RowRoot+name+".png"))return table(panel,HugePanelReader.MotionReaderVersion);};
+            Action<string,string,string> same=(name,seen,expected)=>Verify(seen==expected,"hostile "+name+": "+seen+" expected "+expected);
+            const string five="H 12000 250 617; H 12000 249 297; H 12000 249 286; H 13000 249 193; H 15000 132 347";
+            same("selected",file("hostile"),five);
+            // Red corners of those who aim at us, the highlight is on the sun.
+            same("aimed",file("hostile-aimed"),"H 13000 180 213; H 13000 249 229; H 14000 249 163; H 14000 156 338; H 16000 155 323; . ? ? ?");
+            // Still in warp, Radial is cut by the client and stays unread.
+            same("warp",file("hostile-warp"),"H 1091000 0 ?; H 1093000 61 ?; H 1094000 0 ?; H 1094000 160 ?; H 1095000 0 ?");
+            // Twelve rows down, structures between ships.
+            same("structures",file("structures"),"H 16000 489 1384; H 16000 1079 -1034; S 20000 ? ?; H 21000 1242 88; H 24000 1079 451; "+
+                "H 24000 721 -341; S 28000 ? ?; S 29000 ? ?; H 30000 1079 109; H 32000 958 -35; S 36000 ? ?; S 37000 ? ?");
+            // Somebody who is not red aims at us. Painted, no recording has one.
+            using(var panel=new Bitmap(RowRoot+"hostile-aimed.png")){
+                for(int x=17;x<28;x++)for(int y=224;y<235;y++){int r=panel.GetPixel(x,y).R;panel.SetPixel(x,y,Color.FromArgb(r,r,r));}
+                Verify(table(panel,HugePanelReader.MotionReaderVersion).StartsWith("H 13000 180 213; H 13000 249"),"red corners around another icon");
+            }
+            using(var panel=new Bitmap(RowRoot+"hostile.png")){
+                same("archive reader",table(panel,11),String.Join("; ",Enumerable.Repeat(". ? ? ?",5)));
+                // The same picture in the colours of everything that is no enemy.
+                foreach(var how in new Func<Color,Color>[]{c=>Color.FromArgb(c.R,c.R,c.B),c=>Color.FromArgb(c.R,c.R,c.R),c=>Color.FromArgb(c.R/2,c.R/2,c.R/2)}){
+                    using(var other=new Bitmap(panel)){
+                        for(int row=0;row<5;row++)for(int x=0;x<11;x++)for(int y=0;y<11;y++){
+                            var c=other.GetPixel(17+x,224+19*row+y);
+                            other.SetPixel(17+x,224+19*row+y,how(c));
+                        }
+                        Verify(!table(other,HugePanelReader.MotionReaderVersion).Contains("H"),"hostile in another colour");
+                    }
+                }
+                // Something lies over the numbers. The enemy is still there.
+                using(var g=Graphics.FromImage(panel))using(var brush=new SolidBrush(Color.FromArgb(40,40,40)))
+                    g.FillRectangle(brush,34,238,480,38);
+                same("covered numbers",table(panel,HugePanelReader.MotionReaderVersion),"H 12000 250 617; H ? ? ?; H ? ? ?; H 13000 249 193; H 15000 132 347");
+            }
+            ChasePass("a red icon of any shape is an enemy with its numbers, structures cannot move, other colours and covered numbers are told apart");
+        }
+
         static void ChaseRules(){
+            Verify(HugePanelReader.GridReady,"overview digit samples");
+            HostileRows();
             ChaseBench b;
             ChaseBench.Foe near,far;
 

@@ -17,6 +17,12 @@ namespace EveOS {
         internal IncomingAggression Bracket;
         internal int? Distance,Velocity,Radial,Transversal;
         internal bool Selected,PlayerOutline;
+        // A red icon, a ship of any size or a structure, or red corners around
+        // any other. Icon names a shape, only the one older consumers rely on.
+        internal bool Hostile;
+        // True when the client prints a dash in place of both speeds, as it does
+        // for what cannot move. Null when neither column was read.
+        internal bool? Immobile;
         internal byte[] TypeMark;
     }
 
@@ -67,6 +73,21 @@ namespace EveOS {
         }
         static bool Red(Color c){
             return c.R>=45 && c.R-c.G>=34 && c.R-c.B>=34;
+        }
+        // Hostile by colour and place, not by shape. The corners drawn around
+        // somebody who aims at us start outside this square, and a standing tag
+        // covers only its lower right, so both halves have to be red. On eight
+        // recordings no other icon had one red pixel here, while a red one that
+        // was fading out still had four and three.
+        internal static bool RedIcon(Bitmap b,int row){
+            int left=0,right=0,all=0;
+            for(int y=-5;y<=5;y++)for(int x=-5;x<=5;x++){
+                if(!Red(b.GetPixel(IconX+x,row+y)))continue;
+                all++;
+                if(x<0)left++;
+                else if(x>0)right++;
+            }
+            return left>=3 && right>=3 && all>=8;
         }
         // The filled NPC triangle widens downwards over a few scan lines.
         // Empty player outlines, crosses, solid squares and targeting corners

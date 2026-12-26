@@ -294,6 +294,12 @@ namespace EveOS {
             Header layout;
             return Rows(panel,out selectedKm,out velocityDx,readerVersion,out layout);
         }
+        // A dash in place of a speed, at the right edge of its column.
+        static bool Dash(Raster b,int dx,int row,bool radial){
+            var ink=Split(b,dx+(radial?370:319),row-7,radial?52:48,15);
+            return ink.Count==1 && ink[0].h<=2 && ink[0].w>=3 && ink[0].w<=7 && Math.Abs(ink[0].y-row)<=2 &&
+                Math.Abs(ink[0].x+ink[0].w-dx-(radial?418:363))<=2;
+        }
         static OverviewContact[] Rows(Bitmap panel,out int? selectedKm,out int? velocityDx,int readerVersion,
             out Header layout){
             layout=null;
@@ -316,17 +322,22 @@ namespace EveOS {
                     g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),
                         0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
                 var rows=new List<OverviewContact>();
-                for(int y=a.Row;y+9<panel.Height;y+=19){
+                // Rows are not a whole number of pixels apart. By the fifteenth
+                // a step of 19 is more than two pixels short.
+                for(int index=0,y=a.Row;y+9<panel.Height;index++,y=a.Row+(readerVersion>=12?(int)(index*RowPitch):index*19)){
                     var icon=ShadowShape(frame,y);
                     bool selected=CombatVision.Highlight(frame,y);
                     bool player=readerVersion>=8 && icon==NpcIcon.Unknown && OverviewSensor.PlayerTriangle(frame,y);
-                    if(icon==NpcIcon.Unknown && !selected && !player && !Red(b,0,y))continue;
-                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,
-                        Bracket=OverviewSensor.ReadBracket(frame,y)};
-                    if(icon!=NpcIcon.Unknown || player){
+                    var bracket=OverviewSensor.ReadBracket(frame,y);
+                    // Red corners mean aggression, whatever the icon inside.
+                    bool hostile=icon!=NpcIcon.Unknown || readerVersion>=12 &&
+                        (bracket==IncomingAggression.Aggressing || OverviewSensor.RedIcon(frame,y));
+                    if(!hostile && !selected && !player && !Red(b,0,y))continue;
+                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,Hostile=hostile,Bracket=bracket};
+                    if(hostile || player){
                         if(readerVersion>=6)c.TypeMark=typed?OverviewSensor.ReadType(frame,y):new byte[0];
                         int? km=ReadInteger(Distance(b,0,y));
-                        if(km>0 && km<=500)c.Distance=km*1000;
+                        if(km>0 && km<=(readerVersion>=12?FarKm:500))c.Distance=km*1000;
                         else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
                         if(readerVersion>=8 && selected && !c.Distance.HasValue)
                             c.Distance=HighlightDistance(b,y);
@@ -347,6 +358,8 @@ namespace EveOS {
                             c.Radial=GridSpeed(b,dx,a.Row,y,true)??(Uncovered(b,dx+370,dx+422,y)?c.Radial:null);
                             c.Transversal=GridTransversal(b,dx,a.Row,y);
                         }
+                        if(c.Velocity.HasValue || c.Radial.HasValue)c.Immobile=false;
+                        else if(Dash(b,a.Left,y,false) && Dash(b,a.Left,y,true))c.Immobile=true;
                     }
                     rows.Add(c);
                 }
@@ -371,7 +384,7 @@ namespace EveOS {
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=11;
+        internal const int MotionReaderVersion=12;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
