@@ -186,6 +186,12 @@ namespace EveOS
         internal void UsePanicChord() { device.PanicChord=true; }
         internal bool AutoMoveAway { get; set; }
         static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
+        // The client stops sorting Overview while the cursor is over the table.
+        // Tabs, headings and rows of the fixed 1920x1008 layout. The title bar is
+        // left out, its button opens a menu. One jump to the open space where the
+        // card gesture also returns, so nothing on the way is hovered.
+        internal static readonly Rectangle OverviewTable=Rectangle.FromLTRB(1376,168,1920,610);
+        internal static readonly Point OpenSpace=new Point(1336,300);
         const int MaxAge = 30000;
         long lastAt;
         int counter, usableFrame;
@@ -444,7 +450,8 @@ namespace EveOS
                         }
                         if(enabled)
                         {
-                            foreach(var offset in AwayOffsets)
+                            if(device.Width==1920 && device.Height==1008 && OverviewTable.Contains(targetX,targetY))away=OpenSpace;
+                            else foreach(var offset in AwayOffsets)
                             {
                                 var candidate=new Point(targetX+offset.X,targetY+offset.Y);
                                 if(pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY) && r.Bounds.Contains(candidate)))

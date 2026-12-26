@@ -240,7 +240,7 @@ namespace EveOS
                 };
                 if(mode=="mouse")
                     clickFields["moveAway"]=new {type="boolean",
-                        description="Plain single left click only. Move 48 client pixels off the control after release, before waiting and capture, if the source region permits. Default for plain left: "+(autoMoveAway?"on":"off")+". Set false to keep cursor on a menu, tooltip or hover-sensitive target."};
+                        description="Plain single left click only. Move 48 client pixels off the control after release, before waiting and capture, if the source region permits. In the 1920x1008 layout a click on Overview tabs, headings or rows sends the cursor to open space left of the table instead, since the client stops sorting under the cursor. The selection stays. Default for plain left: "+(autoMoveAway?"on":"off")+". Set false to keep cursor on a menu, tooltip or hover-sensitive target."};
                 if (mode=="mouse" && bindings!=null && bindings.ClickModifiers.Length!=0)
                 {
                     clickFields["modifier"]=new {type="string",@enum=bindings.ClickModifiers,
