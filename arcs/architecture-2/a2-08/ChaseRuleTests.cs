@@ -139,9 +139,26 @@ namespace EveOS
             }
             ChasePass("the name in the caption is found among the rows, a covered one stays unread, stopping is told from aligning");
         }
+        // The mouse is on the HUD: tooltips and menus cover parts of it.
+        static void HudUnderMouse(){
+            foreach(var g in new Dictionary<string,string>{{"covered","Q Known 478 off"},{"hover","- None 0 -"},{"menu","- Unread 478 off"},
+                {"dying","E Known 410 on"},{"warp","- Unread - off"}})
+            using(var panel=new Bitmap(RowRoot+"hostile.png"))using(var ship=new Bitmap(RowRoot+"ship-"+g.Key+".png"))
+            using(var cards=new Bitmap(580,140))using(var full=new Bitmap(1920,1008)){
+                var o=ChaseSight.Read(cards,panel,ship,0).Seen;
+                string read=(o.Mode??"-")+" "+o.Caption+" "+(o.OwnMps.HasValue?o.OwnMps.ToString():"-")+" "+(!o.MwdOn.HasValue?"-":o.MwdOn.Value?"on":"off");
+                Verify(read==g.Value,"ship HUD "+g.Key+": "+read+" expected "+g.Value);
+                // Whoever may press a key still needs the whole dial.
+                using(var draw=Graphics.FromImage(full))draw.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
+                bool strict=g.Key=="covered" || g.Key=="dying";
+                Verify(HugePanelReader.ReadFull(full).Issue=="hud_position"==strict,"input path "+g.Key);
+            }
+            ChasePass("the order is read beside a tooltip and on a dying ship, a menu is no empty place, hover is not a lit MWD, a cut speed is unread");
+        }
         // Nobody saw the click. The caption still tells whom the order means.
         static void Addressee(){
             Names();
+            HudUnderMouse();
             foreach(string who in new[]{"alone","tower","named","namesakes","unread"}){
                 var b=new ChaseBench{Mode="E",Range=30};
                 var foe=b.Add(28,1500,1600,-1);
@@ -559,10 +576,10 @@ namespace EveOS
             Verify(b.Made.Count==0 && !b.Seen.MwdAutoRepeat.HasValue,"a press may hide in a gap");
             ChasePass("a burn longer than one cycle is auto-repeat, the pilot hears it once and again beyond the limit, nothing presses while lit");
 
-            Verify(ChaseRule.Lit(68)==false && ChaseRule.Lit(79)==null && ChaseRule.Lit(82)==true,"glow");
+            Verify(ChaseRule.Lit(75)==false && ChaseRule.Lit(86)==null && ChaseRule.Lit(89)==true && ChaseRule.Lit(35)==null,"glow");
             b=new ChaseBench();
             near=b.Add(31,1000,1600,0);
-            b.Step();b.Keep(near);b.Mwd=ChaseRule.Lit(79);b.Run(3000);
+            b.Step();b.Keep(near);b.Mwd=ChaseRule.Lit(86);b.Run(3000);
             Verify(b.Made.Count==0 && b.Seen.Reason=="mwd_unread","hover "+b.Seen.Reason);
             // Hover is no edge: the cycle has not started, the press is free.
             b.Mwd=false;

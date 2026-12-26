@@ -30,11 +30,16 @@ namespace EveOS
                     g.DrawImage(panel,PanelArea,0,0,544,610,GraphicsUnit.Pixel);
                     g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
                 }
-                var r=HugePanelReader.ReadFull(full);
-                // The place of the MWD icon.
+                var r=HugePanelReader.ReadFull(full,true);
+                // The round MWD icon, without the space behind its corners.
                 double glow=0;
-                for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
-                glow/=44*44;
+                int points=0;
+                for(int y=-23;y<=23;y++)for(int x=-23;x<=23;x++){
+                    if(x*x+y*y>=24*24)continue;
+                    var c=ship.GetPixel(386+x,286+y);
+                    glow+=(c.R+c.G+c.B)/3.0;points++;
+                }
+                glow/=points;
                 return new Reading{Panel=r,Glow=glow,Seen=new ChaseRule.Observation{At=at,
                     Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,Caption=r.Caption,Stopping=r.Stopping,
                     RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow)}};

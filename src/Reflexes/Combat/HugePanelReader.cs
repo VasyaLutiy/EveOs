@@ -628,11 +628,14 @@ namespace EveOS {
             return mode=="E"?Band.Keep:mode=="W"?Band.Orbit:(int?)null;
         }
         // An unknown caption never means idle and an unreadable range is not 30.
-        internal static string MotionCaption(Bitmap ship,out string mode,out int? km,int readerVersion=MotionReaderVersion){
+        // observer: a dial partly covered by a tooltip, or red from damage, is
+        // still in its place. Only for callers that never press a key.
+        internal static string MotionCaption(Bitmap ship,out string mode,out int? km,int readerVersion=MotionReaderVersion,bool observer=false){
             mode=null;km=null;
             if(ship.Size!=ShipArea.Size)return "ship_layout";
             var b=new Raster(ship);
             var c=Ring(b);
+            if(c.IsEmpty && observer && DialInPlace(b))c=new Point(224,286);
             if(c.IsEmpty || Math.Abs(c.X-225)>3 || Math.Abs(c.Y-286)>3)return "hud_position";
             var l=labels.Value;
             int line=0;
@@ -666,11 +669,32 @@ namespace EveOS {
             return km.Value*1000==ExpectedM(mode)?null:"hud_wrong_range";
         }
 
+        // More than half of the arcs at the calibrated place. Recorded: 54-76 of
+        // 94 points under a tooltip, a dying ship 36-72 before red counts too,
+        // and none on a black screen or while the HUD fades in.
+        static bool DialInPlace(Raster b){
+            for(int y=283;y<=289;y++)for(int x=222;x<=228;x++){
+                int ok=0;
+                for(int k=0;k<128;k++){
+                    double t=(k+.5)*Math.PI/64;
+                    if(t<.83 || t>Math.PI*2-.83)continue;
+                    double cos=Math.Cos(t),sin=Math.Sin(t);
+                    Func<double,int> at=r=>b.p[x+(int)Math.Round(cos*r)+(y+(int)Math.Round(sin*r))*b.w];
+                    int q=at(73),red=q>>16&255,green=q>>8&255,blue=q&255;
+                    int around=((at(66)>>8&255)+(at(80)>>8&255))/2;
+                    if(green>170 && green-around>90 || red>=90 && red-green>42 && red-blue>38)ok++;
+                }
+                if(ok>=50)return true;
+            }
+            return false;
+        }
+
         // What stands in the place of the order caption, for callers that must
         // tell another order from an unread one. Mode and Issue do not change.
         internal enum CaptionState {
             Unread,   // Something is there, or the dial was not found.
-            None,     // Nothing is written. The client hides an old caption, so
+            None,     // Nothing is written, and no window of the client is in
+                      // front. The client hides an old caption, so
                       // this does not prove that no order is active.
             Known,    // Mode names it.
             Other,    // A whole legible heading that is none of the known ones.
@@ -679,6 +703,8 @@ namespace EveOS {
         const int CaptionLeft=70,CaptionRight=360,CaptionTop=25,CaptionBottom=130;
         // A heading with its descenders and one free line on both sides.
         const int CaptionLine=24;
+        // Every menu and window of the client is filled with this colour.
+        const int WindowFill=0x0a0b0c;
         internal static CaptionState Caption(Bitmap ship,string mode,string issue){
             bool stopping;
             return Caption(ship,mode,issue,out stopping);
@@ -692,12 +718,13 @@ namespace EveOS {
             var b=new Raster(ship);
             const int width=CaptionRight-CaptionLeft,height=CaptionBottom-CaptionTop;
             var ink=new bool[width,height];
-            int bright=0,faint=0;
+            int bright=0,faint=0,window=0;
             for(int i=0;i<width;i++){
                 bool grey=false;
                 for(int j=0;j<height;j++){
                     int p=b.p[(CaptionTop+j)*b.w+CaptionLeft+i],red=p>>16&255,green=p>>8&255,blue=p&255;
                     int low=Math.Min(red,Math.Min(green,blue)),high=Math.Max(red,Math.Max(green,blue));
+                    if((p&0xffffff)==WindowFill && Math.Abs(CaptionLeft+i-225)<=40)window++;
                     if(high-low>=40)continue;
                     ink[i,j]=low>=150;
                     // Every heading crosses the middle of the dial.
@@ -708,7 +735,7 @@ namespace EveOS {
                 if(grey)faint++;
             }
             // Lines of the tactical grid cross here, a fading text has more columns.
-            if(bright==0 && faint<=12)return CaptionState.None;
+            if(bright==0 && faint<=12)return window*10>81*height?CaptionState.Unread:CaptionState.None;
             for(int y=0;y+CaptionLine<=height;y++){
                 // Component columns of one text line: left, right, top, bottom.
                 var parts=new List<int[]>();
@@ -789,6 +816,9 @@ namespace EveOS {
                 if(!speedUnit.Near(b,100,364,1,1,.88))return null;
                 var run=Digits(b);
                 if(run.Count==0 || run.Count>5 || run.Last().x+run.Last().w!=125)return null;
+                // In warp the number is longer than its box: 28,190 is cut to
+                // 8,190 and the rest of the 2.
+                if(run.Count==5 && Enumerable.Range(340,16).Any(y=>b.G(84,y)>=48))return null;
                 // Below 100 the client adds one decimal: "0.0", "93.6". Its dot
                 // has one place. A wider gap without a dot means the dot is lost.
                 int dot=run.Count-2;
@@ -810,7 +840,10 @@ namespace EveOS {
                         score=group.Max(k=>k.Value.Similarity(g))}).OrderByDescending(x=>x.score).ToArray();
                     if(ranked.Length<2)return null;
                     char digit=ranked[0].digit;
-                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<.01){
+                    // An 8 is always this close to a 0, while a 0 never comes
+                    // closer than .007 to an 8 (eleven recordings).
+                    double margin=digit=='8' && ranked[1].digit=='0'?.004:.01;
+                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<margin){
                         // There is no 7 in the HUD calibration set. Require a
                         // separate strong glyph match before accepting it.
                         if(ranked[0].score>=.92 || Digit(g,false)!='7')return null;
@@ -901,12 +934,12 @@ namespace EveOS {
             internal CaptionState Caption;
             internal bool Stopping;
         }
-        internal static Measurement ReadFull(Bitmap full){
+        internal static Measurement ReadFull(Bitmap full,bool observer=false){
             var result=new Measurement{Issue="calibration_missing"};
             if(!Ready)return result;
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
-                result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
+                result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm,observer:observer);
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 if(result.Mode=="E" && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);

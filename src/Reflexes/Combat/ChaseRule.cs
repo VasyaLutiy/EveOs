@@ -237,9 +237,9 @@ namespace EveOS
             intent=order;autoRepeat=order.MwdAutoRepeat;
         }
 
-        // Module icon brightness of the recordings: 68 idle, 79 under the mouse,
-        // from 82 lit. The pulse of a lit icon never went down to 79.
-        internal static bool? Lit(double glow){return glow<=74?false:glow>=82?true:(bool?)null;}
+        // Module icon brightness of the recordings: 75 idle, 86 under the mouse,
+        // from 89 lit. A darker icon is covered by a menu or a tooltip.
+        internal static bool? Lit(double glow){return glow<70?(bool?)null:glow<=79?false:glow>=88?true:(bool?)null;}
 
         // The caller has seen its own Keep gesture confirmed. From one Keep to
         // another the caption does not change, so frames alone cannot tell.
