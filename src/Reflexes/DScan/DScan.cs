@@ -357,7 +357,11 @@ namespace EveOS
                         }
                     }
                 } catch(Exception ex) {
-                    session.NoteGuardFailure(ex.Message,press==null && ex is FocusUnavailable);
+                    // Before V or after its release nothing is half done. Same rule as Session.
+                    bool pressed=press!=null && press.Attempted;
+                    bool whole=!pressed || (press.InputCompleted && !press.ReleaseFailed);
+                    session.NoteGuardFailure(ex.Message,whole && (ex is FocusUnavailable ||
+                        ex is PointerFault || ex.Message=="cursor_outside_client"));
                     bool release=press!=null && press.ReleaseFailed;
 #if DIRECT_PILOT
                     var fault=ex as PointerFault;

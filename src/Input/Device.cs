@@ -20,6 +20,8 @@ namespace EveOS
     {
         internal string Stage;
         readonly int? x,y,ax,ay;
+        internal int? ActualX { get { return ax; } }
+        internal int? ActualY { get { return ay; } }
         internal PointerFault(CallTrace trace,string reason,string stage,int? x=null,int? y=null,
             int? ax=null,int? ay=null) : base(reason)
         {
@@ -167,6 +169,16 @@ namespace EveOS
         public abstract void Wheel(int ticks);
         public abstract void Key(int code, bool down);
         public abstract bool Held(int code);
+#if DIRECT_PILOT
+        // Works while another window is in front. Reads the mouse, never moves it.
+        internal virtual Point ScreenCursor()
+        {
+            var now=ReadCursor();
+            return new Point((int)now["x"],(int)now["y"]);
+        }
+        // Time without any keyboard or mouse input in the whole desktop session.
+        internal virtual long IdleMs() { return long.MaxValue; }
+#endif
         public abstract void VerifyPointer(int x, int y);
         public virtual void CheckDestination(int x,int y) { Check(); }
     }
@@ -176,13 +188,30 @@ namespace EveOS
     {
 #if AUTHORITY_TESTS || DIRECT_GUARD_TESTS
         internal Action<string,int> AfterEffect { get; set; }
+        internal bool FailRelease { get; set; }
+        // Geometry, DPI or client change. Never a plain focus loss.
+        internal bool LoseFocus { get; set; }
+#endif
+#if DIRECT_PILOT && DIRECT_GUARD_TESTS
+        // The operator's hand. Bypasses Emit, so it never counts as our input.
+        internal Action AfterMove { get; set; }
+        internal Action OnQuietPoll { get; set; }
+        internal Action OnCapture { get; set; }
+        internal Action OnVerify { get; set; }
+        internal long TestIdleMs=long.MaxValue;
+        internal void Nudge(int dx,int dy) { x+=dx; y+=dy; }
+        internal Point Cursor { get { return new Point(x,y); } }
+        internal override long IdleMs() { return TestIdleMs; }
+        internal override Point ScreenCursor()
+        {
+            if(OnQuietPoll!=null)OnQuietPoll();
+            return Cursor;
+        }
 #endif
 #if AUTHORITY_TESTS
         internal int TestDpi { get; set; }
         public override int Dpi { get { return TestDpi>0?TestDpi:base.Dpi; } }
-        internal bool FailRelease { get; set; }
         internal bool StuckButton { get; set; }
-        internal bool LoseFocus { get; set; }
 #endif
 #if CAPTURE_ONLY || MANAGED_FLIGHT
         internal Bitmap TestBoard { get; set; }
@@ -240,7 +269,7 @@ namespace EveOS
 #if DIRECT_GUARD_TESTS
             if(InBackground)throw new FocusUnavailable("focus_or_geometry_changed");
 #endif
-#if AUTHORITY_TESTS
+#if AUTHORITY_TESTS || DIRECT_GUARD_TESTS
             if(LoseFocus) throw new InvalidOperationException("focus_or_geometry_changed");
 #endif
         }
@@ -249,18 +278,24 @@ namespace EveOS
         {
             if (beforeMove!=null) beforeMove();
             Emit("move",0,delegate { x = px; y = py; });
+#if DIRECT_PILOT && DIRECT_GUARD_TESTS
+            // Same order as the native backend: SetCursorPos, then an exact check.
+            if(AfterMove!=null) { AfterMove(); PointerFault.Check(Trace,"after_set_cursor",px,py,x,y,false); }
+#endif
         }
         public override void Button(int button, bool down)
         {
             Emit(down?"button.down":"button.up",button,delegate { ChangeButton(button,down); });
-#if AUTHORITY_TESTS
+#if AUTHORITY_TESTS || DIRECT_GUARD_TESTS
             if(AfterEffect!=null) AfterEffect(down?"button.down":"button.up",button);
 #endif
         }
         void ChangeButton(int button,bool down)
         {
-#if AUTHORITY_TESTS
+#if AUTHORITY_TESTS || DIRECT_GUARD_TESTS
             if(!down && FailRelease) throw new InvalidOperationException("simulated_release_failed");
+#endif
+#if AUTHORITY_TESTS
             if(!down && StuckButton) return;
 #endif
             if (down)
@@ -294,10 +329,16 @@ namespace EveOS
         public override void Wheel(int ticks) { Emit("wheel",0,delegate { wheel += ticks; }); }
         public override void VerifyPointer(int px, int py)
         {
+#if DIRECT_PILOT && DIRECT_GUARD_TESTS
+            if(OnVerify!=null)OnVerify();
+#endif
             PointerFault.Check(Trace,"verify",px,py,x,y,false);
         }
         public override Bitmap Capture()
         {
+#if DIRECT_PILOT && DIRECT_GUARD_TESTS
+            if(OnCapture!=null)OnCapture();
+#endif
             Bitmap frame = new Bitmap(Width, Height, PixelFormat.Format32bppRgb);
             using (Graphics g = Graphics.FromImage(frame))
             using (Font font = new Font(FontFamily.GenericSansSerif, 19f))
@@ -364,6 +405,23 @@ namespace EveOS
         [DllImport(User)] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
         [DllImport(User)] static extern bool ClientToScreen(IntPtr hwnd, ref PointXY p);
         [DllImport(User)] static extern bool GetCursorPos(out PointXY p);
+#if DIRECT_PILOT
+        [StructLayout(LayoutKind.Sequential)]
+        struct LastInput { public uint Size, Tick; }
+        [DllImport(User)] static extern bool GetLastInputInfo(ref LastInput info);
+        internal override long IdleMs()
+        {
+            var info=new LastInput{Size=8};
+            // Unknown means recent. The caller then watches the mouse itself.
+            return GetLastInputInfo(ref info)?unchecked((uint)Environment.TickCount-info.Tick):0;
+        }
+        internal override Point ScreenCursor()
+        {
+            PointXY p;
+            if(!GetCursorPos(out p)) throw new PointerFault(Trace,"cursor_unavailable","quiet");
+            return new Point(p.X,p.Y);
+        }
+#endif
         [DllImport(User)] static extern bool IsIconic(IntPtr hwnd);
         [DllImport(User)] static extern short GetAsyncKeyState(int code);
         [DllImport(User)] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
