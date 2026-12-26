@@ -184,8 +184,11 @@ namespace EveOS
             Verify(p.Direction=="away" && p.OrderOn=="nobody" && p.DistanceM>30000,"before the limit "+Json.Encode(p.Report()));
             b.Run(9000);
             Verify(b.Made.Count==1 && b.Made.All(x=>x.Act!=Act.Keep),"one press, never Keep");
+            // Pressed. For a moment he still seems to gain on us.
+            b.Mwd=true;foe.Closing=300;b.Run(3000);
+            Verify(b.Made.Count==1 && b.Seen.Reason=="mwd_running","picking up speed "+b.Seen.Reason);
             // Across his way or towards him MWD does not help. The pilot decides.
-            foreach(int closing in new[]{1600,2000}){
+            foreach(int closing in new[]{1600,2000,400}){
                 b=new ChaseBench{Mode=null,Caption=none,Own=425};
                 b.Add(30,closing,1680,0);b.Run(6000);
                 Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="manual_course","closing "+closing+" "+Json.Encode(b.Made.Select(x=>x.Report())));

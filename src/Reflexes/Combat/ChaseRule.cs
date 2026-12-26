@@ -329,6 +329,8 @@ namespace EveOS
             if(p.Act==Act.Mwd){
                 if(o.At-issuedAt<TickMs)return Hold(p,"course_correcting");
                 pressedAt=o.At;
+                // The pilot knows of him now.
+                tracks.First(t=>t.Ref==p.Enemy).Said.Add("manual_course");
                 return p;
             }
             if(news=="mwd_auto_repeat"){saidRepeat=true;return p;}
@@ -474,11 +476,14 @@ namespace EveOS
         // The operator holds the course. Nothing here may take it away, so Keep
         // is out. MWD only makes the same course faster, which helps if it leads
         // away: whoever chases flies at us, and what is missing of his speed in
-        // the closing speed is our flight.
+        // the closing speed is our flight. More than our whole speed missing
+        // means that he does not fly at us, and nothing follows from it.
         Proposal Steer(Proposal p,Observation o,Track threat,bool fast){
             if(!fast)return Hold(p,p.EnemyMps.HasValue?"slow_enemy":"speed_unread");
-            bool away=2*own>=intent.CruiseMps && threat.Row.Velocity.HasValue && threat.Row.Radial.HasValue &&
-                2*(threat.Row.Velocity+threat.Row.Radial)>=own;
+            // Both speeds are late while the ship picks up speed.
+            if(o.MwdOn==true && o.At-cycleAt<TurnMs)return Hold(p,"mwd_running");
+            int? ours=threat.Row.Velocity+threat.Row.Radial;
+            bool away=2*own>=intent.CruiseMps && 2*ours>=own && ours<=own+OwnShareMps;
             if(!away)return Say(p,"manual_course");
             p.Direction="away";
             if(tracks.Any(t=>t!=threat && t.Row.Radial.HasValue && t.Row.Velocity.HasValue &&
