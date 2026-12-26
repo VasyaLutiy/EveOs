@@ -439,10 +439,13 @@ namespace EveOS
                     if (mode=="mouse") speed=MouseTiming.Resolve(tool,ref args,DefaultSpeed);
                     targetX=args.Num("x",0,device.Width-1);
                     targetY=args.Num("y",0,device.Height-1);
-                    if(mode=="mouse" && tool=="click" && !shortcut)
+                    if(mode=="mouse" && tool=="click")
                     {
-                        bool plain=args.Str("kind")=="left" && !args.ContainsKey("modifier");
-                        bool enabled=plain && AutoMoveAway;
+                        bool left=args.Str("kind")=="left",plain=left && !args.ContainsKey("modifier");
+                        bool table=device.Width==1920 && device.Height==1008 && OverviewTable.Contains(targetX,targetY);
+                        // A click under a key, such as a lock, leaves only the table.
+                        // The gesture has released the button and the key by then.
+                        bool enabled=AutoMoveAway && (plain || left && table);
                         if(args.ContainsKey("moveAway"))
                         {
                             if(!(args["moveAway"] is bool)) throw new ArgumentException("invalid_moveAway");
@@ -452,7 +455,7 @@ namespace EveOS
                         }
                         if(enabled)
                         {
-                            if(device.Width==1920 && device.Height==1008 && OverviewTable.Contains(targetX,targetY))away=OpenSpace;
+                            if(table)away=OpenSpace;
                             else foreach(var offset in AwayOffsets)
                             {
                                 var candidate=new Point(targetX+offset.X,targetY+offset.Y);

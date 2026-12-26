@@ -769,7 +769,7 @@ namespace EveOS
             Point row=new Point(1500,248),stay;
             Func<Demo,PilotChannel,Point,Map,Map> act=(panel,channel,at,extra)=>{
                 var args=new Map{{"sessionId",channel.SessionId},{"operationId",Guid.NewGuid().ToString("N")},{"x",at.X},{"y",at.Y},{"waitAfterMs",0}};
-                string tool=extra.ContainsKey("toX")?"drag":"click";
+                string tool=extra.ContainsKey("toX")?"drag":extra.ContainsKey("command")?"shortcut":"click";
                 if(tool=="click")args["kind"]="left";
                 var source=new Map{{"format","png"}};
                 foreach(var e in extra)if(e.Key=="regions")source["regions"]=e.Value;else args[e.Key]=e.Value;
@@ -785,7 +785,12 @@ namespace EveOS
                 new {Name="moveAway=false",At=row,Extra=new Map{{"moveAway",false}},End=row},
                 new {Name="right",At=row,Extra=new Map{{"kind","right"}},End=row},
                 new {Name="double",At=row,Extra=new Map{{"kind","double"}},End=row},
-                new {Name="Ctrl",At=row,Extra=new Map{{"modifier","Ctrl"}},End=row},
+                new {Name="Ctrl",At=row,Extra=new Map{{"modifier","Ctrl"}},End=Session.OpenSpace},
+                new {Name="Ctrl moveAway=false",At=row,Extra=new Map{{"modifier","Ctrl"},{"moveAway",false}},End=row},
+                new {Name="lock",At=row,Extra=new Map{{"command","lock_target"}},End=Session.OpenSpace},
+                new {Name="unlock, two keys",At=row,Extra=new Map{{"command","unlock_target"}},End=Session.OpenSpace},
+                new {Name="lock in space",At=new Point(400,400),Extra=new Map{{"command","lock_target"}},End=new Point(400,400)},
+                new {Name="orbit on a card",At=new Point(1469,38),Extra=new Map{{"command","orbit"}},End=new Point(1469,38)},
                 new {Name="drag",At=row,Extra=new Map{{"toX",1600},{"toY",248}},End=new Point(1600,248)},
                 new {Name="title bar menu",At=new Point(1861,158),Extra=new Map(),End=new Point(1861,206)},
                 new {Name="Selected Item",At=new Point(1600,60),Extra=new Map(),End=new Point(1600,108)},
@@ -795,24 +800,38 @@ namespace EveOS
                 using(var owner=new InputAuthority(5000)){
                     var panel=new Demo{Width=1920,Height=height,TestDpi=120};
                     var channel=owner.Grant("demo",1,"cursor","test",panel);
-                    var end=height!=1008 && c.End==Session.OpenSpace?new Point(c.At.X,c.At.Y+48):c.End;
+                    var end=height!=1008 && c.End==Session.OpenSpace?
+                        new Point(c.At.X,c.At.Y+(c.Extra.ContainsKey("modifier") || c.Extra.ContainsKey("command")?0:48)):c.End;
+                    // Demo reports every release. The cursor must still be there.
+                    int ups=0;
+                    panel.AfterEffect=(kind,code)=>{
+                        if(!kind.EndsWith(".up"))return;
+                        ups++;
+                        if(!c.Extra.ContainsKey("toX"))Verify(At(panel)==c.At,c.Name+" moved before "+kind);
+                    };
                     var done=act(panel,channel,c.At,c.Extra);
                     Verify(Equals(done.Get("inputCompleted"),true) && At(panel)==end,
                         c.Name+" "+height+" ended at "+At(panel)+" "+Json.Encode(done));
+                    Verify(ups==(c.Name=="double" || c.Name=="lock" || c.Name=="lock in space" || c.Name=="orbit on a card" ||
+                        c.Name.StartsWith("Ctrl")?2:c.Name.StartsWith("unlock")?3:1) && !panel.Held(1) && !panel.Held(16) && !panel.Held(17),
+                        c.Name+" releases "+ups);
                     // One jump. A path across the screen would hover other panels.
                     if(end==Session.OpenSpace)Verify(Equals(done["movedAway"],true) &&
                         Equals(done["moveAwayMotion"].AsMap()["completedMoves"],1),"one jump "+Json.Encode(done));
                 }
             }
-            Console.WriteLine("PASS "+Host+" cursor: left click leaves Overview, right, double, modified, drag, moveAway=false and other panels unchanged");
+            Console.WriteLine("PASS "+Host+" cursor: left click and lock leave Overview after every release, right, double, drag, moveAway=false and other panels unchanged");
+            // A lock can be interrupted under its key or right after it.
+            foreach(string moment in new[]{"click button.up","lock button.up","lock key.up"})
             foreach(string why in new[]{"operator","focus","revoked"}){
+                bool locks=moment.StartsWith("lock");
                 using(var owner=new InputAuthority(5000)){
                     var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
                     var channel=owner.Grant("demo",1,"cursor","test",panel);
                     Thread other=null;
                     stay=why=="operator"?new Point(1510,250):row;
                     panel.AfterEffect=(kind,code)=>{
-                        if(kind!="button.up")return;
+                        if(!moment.EndsWith(kind))return;
                         if(why=="operator")Hand(panel,stay);
                         if(why=="focus")panel.InBackground=true;
                         if(why=="revoked"){
@@ -821,15 +840,15 @@ namespace EveOS
                         }
                     };
                     long before=owner.Effects;
-                    var done=act(panel,channel,row,new Map());
+                    var done=act(panel,channel,row,locks?new Map{{"command","lock_target"}}:new Map());
                     if(other!=null)other.Join();
                     string reason=why=="operator"?"pointer_moved":why=="focus"?"focus_or_geometry_changed":"cancelled";
-                    // Move and button down. A retreat would be the third effect.
+                    // Move, the key of a lock and button down. A retreat would be one more.
                     Verify(done.Str("reason")==reason && Equals(done["completedClicks"],1) && Equals(done["releaseSucceeded"],true) &&
-                        At(panel)==stay && owner.Effects-before==2 && !panel.Held(1),
-                        "retreat after "+why+" at "+At(panel)+" effects="+(owner.Effects-before)+" "+Json.Encode(done));
+                        At(panel)==stay && owner.Effects-before==(locks?3:2) && !panel.Held(1) && !panel.Held(17),
+                        moment+" retreat after "+why+" at "+At(panel)+" effects="+(owner.Effects-before)+" "+Json.Encode(done));
                 }
-                Console.WriteLine("PASS "+Host+" cursor: "+why+" during the retreat, cursor not moved");
+                Console.WriteLine("PASS "+Host+" cursor: "+moment+", "+why+" stops the retreat, nothing held");
             }
         }
 
