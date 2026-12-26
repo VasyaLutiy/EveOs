@@ -119,6 +119,7 @@ namespace EveOS
         internal bool ExpectCloak,ExpectMwdOff;
         int watchActive;
         internal ShipHud Last;
+        internal readonly HugeFit Fit=new HugeFit();
         internal long At { get { return previous; } }
         internal int Samples,Gaps;
         internal const int FreshMs=800;
@@ -156,6 +157,7 @@ namespace EveOS
                 if(watchActive>0)watchActive=2;
             }
             previous=at;Last=h;Samples++;
+            Fit.Add(h.Huge,at);
             string masking=huge?HugeCloakSample(h.Huge,at):h.Cloak;
             cloak.Read(masking,(a,b)=>{
                 if(a==null)return;
@@ -199,7 +201,7 @@ namespace EveOS
                 data["confidence"]="partial";why="transition_pending";
             }
             if(why!=null)data["reason"]=why;
-            if(h.Huge!=null)data["hugeHud"]=h.Huge.Report();
+            if(h.Huge!=null)data["hugeHud"]=h.Huge.Report(Fit);
             if(cloakGaps>0)data["cloakGaps"]=cloakGaps;
             if(h.Visible)data["hudScalePct"]=(int)Math.Round(h.Scale*100);
             if(h.Propulsion!=null)data["mwdOffsetX"]=h.Propulsion.X;

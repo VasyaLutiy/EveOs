@@ -901,7 +901,7 @@ namespace EveOS
         // Repaint one arc of the reference dial from the given angle to its end,
         // 6 x 6 samples per pixel, the way the client draws the lost part: red
         // ring and dark red inside it, 51/4/4 on every recorded loss.
-        static void LoseArc(Bitmap b,double middle,double angle,bool fill=true){
+        static void LoseArc(Bitmap b,double middle,double angle,bool fill=true,double limit=47){
             const double x0=844.95,y0=888.87;
             for(int y=800;y<970;y++)for(int x=760;x<930;x++){
                 int inside=0,under=0;
@@ -909,14 +909,15 @@ namespace EveOS
                     double dx=x+(i+.5)/6-x0,dy=y+(j+.5)/6-y0,r=Math.Sqrt(dx*dx+dy*dy);
                     double a=Math.Atan2(dx,-dy)*180/Math.PI-middle;
                     a-=360*Math.Floor((a+180)/360);
-                    if(a<=angle || a>=47)continue;
+                    if(a<=angle || a>=limit)continue;
                     if(r>(fill?68:64) && r<79)inside++;
                     else if(fill && r>58 && r<=68)under++;
                 }
                 if(inside+under==0)continue;
                 var c=b.GetPixel(x,y);
                 if(under>0){
-                    double u=under/36.0;
+                    // The dividers stay black.
+                    double u=under/36.0*Math.Min(1,c.R/51.0);
                     c=Color.FromArgb((int)(c.R+u*(51-c.R)),(int)(c.G+u*(4-c.G)),(int)(c.B+u*(4-c.B)));
                     b.SetPixel(x,y,c);
                 }
@@ -925,10 +926,55 @@ namespace EveOS
                 b.SetPixel(x,y,Color.FromArgb((int)(c.R+k*(125-255)*c.R/255),(int)(c.G+k*(41-255)*c.G/255),(int)(c.B+k*(44-255)*c.B/255)));
             }
         }
+        // Another fit: the same picture with its two dividers moved. The old ones
+        // are filled from the band beside them, the new ones are rotated copies.
+        static void Refit(Bitmap b,double first,double second){
+            const double x0=844.95,y0=888.87;
+            double[] old={223.24,316.77},now={first,second};
+            Action<Bitmap,double,double> turn=(copy,at,from)=>{
+                for(int y=800;y<975;y++)for(int x=760;x<930;x++){
+                    double dx=x+.5-x0,dy=y+.5-y0,r=Math.Sqrt(dx*dx+dy*dy),a=Math.Atan2(dx,-dy)*180/Math.PI-at;
+                    a-=360*Math.Floor((a+180)/360);
+                    if(r<54 || r>82 || Math.Abs(a)>3)continue;
+                    double t=(from+a)*Math.PI/180,u=x0+r*Math.Sin(t)-.5,v=y0-r*Math.Cos(t)-.5;
+                    int i=(int)Math.Floor(u),j=(int)Math.Floor(v);
+                    u-=i;v-=j;
+                    Color c=copy.GetPixel(i,j),n=copy.GetPixel(i+1,j),d=copy.GetPixel(i,j+1),e=copy.GetPixel(i+1,j+1);
+                    Func<int,int,int,int,int> mix=(k,l,m,o)=>(int)Math.Round((1-v)*((1-u)*k+u*l)+v*((1-u)*m+u*o));
+                    b.SetPixel(x,y,Color.FromArgb(mix(c.R,n.R,d.R,e.R),mix(c.G,n.G,d.G,e.G),mix(c.B,n.B,d.B,e.B)));
+                }
+            };
+            using(var copy=(Bitmap)b.Clone()){
+                foreach(double at in old)turn(copy,at,at+8);
+                for(int k=0;k<2;k++)turn(copy,now[k],old[k]);
+            }
+        }
+        // Where the first fit shows its texts, measured on the recordings.
+        static readonly PointF ShieldText=new PointF(945.5f,738.5f),ArmorText=new PointF(888.9f,761.25f);
+        // Another capacitor: turned copies of the top spoke, and of the grid
+        // between two spokes everywhere else.
+        static void Respoke(Bitmap b,params double[] at){
+            const double x0=844.95,y0=888.87;
+            using(var copy=(Bitmap)b.Clone())for(int y=850;y<928;y++)for(int x=806;x<885;x++){
+                double dx=x+.5-x0,dy=y+.5-y0,r=Math.Sqrt(dx*dx+dy*dy),a=Math.Atan2(dx,-dy)*180/Math.PI;
+                if(r<4 || r>34)continue;
+                double off=at.Select(v=>a-v-360*Math.Floor((a-v+180)/360)).OrderBy(v=>Math.Abs(v)).First();
+                // The grid repeats: a dark line half way between two spokes of eight.
+                double far=Math.Abs(off)%45,grid=Math.Min(far,45-far);
+                double t=(Math.Abs(off)<20?off:grid<12?Math.Min(19,24-grid):grid)*Math.PI/180,u=x0+r*Math.Sin(t)-.5,q=y0-r*Math.Cos(t)-.5;
+                int i=(int)Math.Floor(u),j=(int)Math.Floor(q);
+                u-=i;q-=j;
+                Color c=copy.GetPixel(i,j),n=copy.GetPixel(i+1,j),d=copy.GetPixel(i,j+1),e=copy.GetPixel(i+1,j+1);
+                Func<int,int,int,int,int> mix=(k,l,m,o)=>(int)Math.Round((1-q)*((1-u)*k+u*l)+q*((1-u)*m+u*o));
+                b.SetPixel(x,y,Color.FromArgb(mix(c.R,n.R,d.R,e.R),mix(c.G,n.G,d.G,e.G),mix(c.B,n.B,d.B,e.B)));
+            }
+        }
+        static double[] Even(int spokes){return Enumerable.Range(0,spokes).Select(k=>k*360.0/spokes).ToArray();}
         static void WriteTooltip(Bitmap b,PointF anchor,string text){
             using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,HugeTooltip.Area(anchor));
             double x=anchor.X;
             for(int i=text.Length-1;i>=0;i--){
+                if(text[i]==','){x-=2.3;continue;}
                 int glyph=text[i]=='/'?10:text[i]-'0';
                 var shape=Convert.FromBase64String(HugeTooltip.Shapes[glyph]);
                 int left=(int)Math.Round(x-3.5),top=(int)Math.Round(anchor.Y);
@@ -941,16 +987,17 @@ namespace EveOS
         }
         // Put out cells of the full wheel: clockwise from the top spoke, from
         // the rim to the hub. first and last count the cells in that order.
-        static void LoseCells(Bitmap b,int first,int last){
+        static void LoseCells(Bitmap b,int first,int last,int spokes=8){
             const double x0=844.95,y0=888.87;
             for(int y=850;y<928;y++)for(int x=806;x<885;x++){
-                double dx=x+.5-x0,dy=y+.5-y0,a=Math.Atan2(dx,-dy)*4/Math.PI;
-                int spoke=((int)Math.Round(a)+8)%8;
-                double t=spoke*Math.PI/4,along=dx*Math.Sin(t)-dy*Math.Cos(t);
+                double dx=x+.5-x0,dy=y+.5-y0,a=Math.Atan2(dx,-dy)*spokes/2/Math.PI;
+                int spoke=((int)Math.Round(a)+spokes)%spokes;
+                double t=spoke*2*Math.PI/spokes,along=dx*Math.Sin(t)-dy*Math.Cos(t);
                 if(along<4 || along>33 || Math.Abs(dx*Math.Cos(t)+dy*Math.Sin(t))>4.5)continue;
                 int cell=along<13.7?0:Math.Min(6,1+(int)((along-13.7)/3)),order=spoke*7+6-cell;
                 if(order<first || order>last)continue;
-                int grey=(int)(b.GetPixel(x,y).R*.27);
+                // The grid beside the cell stays as it is.
+                int red=b.GetPixel(x,y).R,grey=Math.Max((int)(red*.27),Math.Min(red,20));
                 b.SetPixel(x,y,Color.FromArgb(grey,grey,grey));
             }
         }
@@ -969,17 +1016,63 @@ namespace EveOS
             };
             var full=read(b=>{});
             Assert(full.Charge.Cells==56 && full.Charge.Pct==100 && full.Lit==64,"Huge full capacitor");
-            for(int lost=1;lost<=20;lost++){
+            for(int lost=1;lost<=25;lost++){
                 var h=read(b=>LoseCells(b,0,lost-1));
                 int cells=56-lost;
                 // The blink hides one lit cell, so the charge may be a cell higher.
                 Assert(h.Charge.Cells==cells && h.Charge.Reason==null &&
-                    h.Charge.Pct-h.Charge.Precision<=100*(cells-.5)/56 && h.Charge.Pct+h.Charge.Precision>=100*(cells+2.0)/56,
+                    h.Charge.Pct-h.Charge.Precision<=100*(cells-.5)/56+1e-6 && h.Charge.Pct+h.Charge.Precision>=Math.Min(100,100*(cells+2.0)/56),
                     "Huge capacitor "+cells+" cells");
                 int spokes=lost/7,part=lost%7;
                 Assert(h.Lit==64-8*spokes-part,"Huge capacitor "+cells+" cells in points");
             }
-            foreach(int lost in new[]{21,30,55,56}){
+            // The widest pairs of cells and tooltip on one recording, GJ of 413.
+            foreach(var seen in new[]{new[]{41,314},new[]{48,370},new[]{49,378},new[]{50,370},new[]{50,381},new[]{52,383},new[]{56,411}}){
+                var h=read(b=>LoseCells(b,0,55-seen[0]));
+                Assert(h.Charge.Cells==seen[0] && Math.Abs(h.Charge.Pct.Value-100*seen[1]/413.0)<=h.Charge.Precision.Value,"Huge capacitor against its tooltip "+seen[0]+" "+seen[1]);
+            }
+            // Other wheels: the spokes are counted, the total follows from them.
+            foreach(int spokes in new[]{3,4,5,6,8,10}){
+                int total=7*spokes;
+                // Ten spokes overlap the painter's strip at the hub.
+                foreach(int lost in spokes<=8?new[]{0,1,total/4}:new[]{0,1}){
+                    var h=read(b=>{Respoke(b,Even(spokes));if(lost>0)LoseCells(b,0,lost-1,spokes);});
+                    Assert(h.Charge.Spokes==spokes && h.Charge.Cells==total-lost && h.Charge.Total==total && h.Charge.Pct.HasValue &&
+                        Math.Abs(h.Charge.Pct.Value-100.0*(total-lost)/total)<=h.Charge.Precision.Value && (spokes==8 || !h.Lit.HasValue),
+                        "Huge wheel of "+spokes+" spokes, "+lost+" cells lost, read "+h.Charge.Cells+" "+h.Charge.Reason);
+                }
+            }
+            Assert(Math.Abs(read(b=>{Respoke(b,Even(4));LoseCells(b,0,2,4);}).Charge.Precision.Value-5.36)<.01,"Huge precision of 28 cells");
+            foreach(var odd in new[]{new double[]{0,90,180},new double[]{0,45,90,180,270},new double[]{0,180},new double[]{45,135,225,315}}){
+                var h=read(b=>Respoke(b,odd));
+                Assert(h.Charge.Spokes==0 && !h.Charge.Cells.HasValue && !h.Charge.Pct.HasValue && h.Charge.Reason=="uneven_spokes" && !h.Lit.HasValue,"Huge uneven spokes "+odd.Length);
+            }
+            // A cruiser fills the wheel with 24 spokes, no dark grid is left between
+            // them. The number is counted here too, not taken from the ship.
+            foreach(int spokes in new[]{13,16,18,20,23,24}){
+                int total=spokes*7;
+                foreach(int lost in new[]{0,1,3,6,7,8,20,total/3}){
+                    var h=read(b=>{Respoke(b,Even(spokes));if(lost>0)LoseCells(b,0,lost-1,spokes);});
+                    string name=" "+spokes+"/"+lost+" read "+h.Charge.Spokes+" "+h.Charge.Cells+" "+h.Charge.Reason;
+                    Assert(h.Charge.Spokes==spokes && h.Charge.Cells==total-lost && !h.Lit.HasValue,"Huge dense wheel"+name);
+                }
+                Assert(Math.Abs(read(b=>{Respoke(b,Even(spokes));LoseCells(b,0,2,spokes);}).Charge.Precision.Value-150.0/total)<.01,"Huge precision of a dense wheel "+spokes);
+            }
+            foreach(var ink in new[]{Color.Black,Color.FromArgb(17,17,17),Color.FromArgb(38,38,38),Color.FromArgb(51,51,51),Color.White}){
+                var h=read(b=>{Respoke(b,Even(24));using(var g=Graphics.FromImage(b))using(var brush=new SolidBrush(ink))g.FillRectangle(brush,836,852,20,28);});
+                Assert(!h.Charge.Cells.HasValue && !h.Charge.Pct.HasValue && h.Charge.Reason!=null,"Huge window on a dense wheel "+ink.R+" read "+h.Charge.Cells);
+                var all=read(b=>{using(var g=Graphics.FromImage(b))using(var brush=new SolidBrush(ink))g.FillEllipse(brush,811,855,68,68);});
+                Assert(!all.Charge.Cells.HasValue && all.Charge.Spokes==0,"Huge plain disc is not a dense wheel "+ink.R);
+            }
+            // The same pairs for a cruiser, GJ of 1500.
+            foreach(var seen in new[]{new[]{91,824},new[]{94,837},new[]{119,1081},new[]{128,1160},new[]{131,1182},new[]{136,1213}}){
+                var h=read(b=>{Respoke(b,Even(24));LoseCells(b,0,167-seen[0],24);});
+                Assert(h.Charge.Cells==seen[0] && h.Charge.Pct.HasValue && Math.Abs(h.Charge.Pct.Value-seen[1]/15.0)<=h.Charge.Precision.Value,"Huge cruiser capacitor against its tooltip "+seen[0]+" "+seen[1]);
+            }
+            var hollow=read(b=>{Respoke(b,Even(24));LoseCells(b,30,40,24);});
+            Assert(!hollow.Charge.Cells.HasValue && hollow.Charge.Spokes==24,"Huge gap inside a dense wheel "+hollow.Charge.Cells);
+            Assert(read(b=>Respoke(b,new[]{22.5,22.5})).Charge.Spokes==0,"Huge single spoke is not a wheel");
+            foreach(int lost in new[]{26,30,55,56}){
                 var h=read(b=>LoseCells(b,0,lost-1));
                 Assert(h.Charge.Cells==56-lost && !h.Charge.Pct.HasValue && h.Charge.CellsPct.HasValue &&
                     h.Charge.Reason=="capacitor_scale_unverified","Huge capacitor "+(56-lost)+" cells has no proven percent");
@@ -1077,13 +1170,13 @@ namespace EveOS
             });
             Assert(Math.Abs(moved.ShieldGauge.Pct.Value-80)<=.5 && moved.ArmorGauge.Pct==100,"Huge dial moved by a third of a pixel");
             // The game's own numbers take precedence, unless they contradict the arc.
-            var shown=read(b=>{LoseArc(b,0,angle(93.9));WriteTooltip(b,HugeTooltip.Shield,"583/621");});
+            var shown=read(b=>{LoseArc(b,0,angle(93.9));WriteTooltip(b,ShieldText,"583/621");});
             Assert(shown.ShieldGauge.Source=="tooltip" && shown.ShieldGauge.Current==583 && shown.ShieldGauge.Maximum==621 &&
                 Math.Abs(shown.ShieldGauge.Pct.Value-93.88)<.01 && !shown.ArmorGauge.Current.HasValue,"Huge shield tooltip");
-            var longer=read(b=>WriteTooltip(b,HugeTooltip.Armor,"1648/1648"));
+            var longer=read(b=>WriteTooltip(b,ArmorText,"1,648/1,648"));
             Assert(longer.ArmorGauge.Current==1648 && longer.ArmorGauge.Maximum==1648 && longer.ArmorGauge.Pct==100,"Huge four digit armour tooltip");
             foreach(string text in new[]{"583/621","700/621","83"}){
-                var h=read(b=>WriteTooltip(b,HugeTooltip.Shield,text));
+                var h=read(b=>WriteTooltip(b,ShieldText,text));
                 Assert(text=="583/621"?!h.ShieldGauge.Pct.HasValue && h.ShieldGauge.Reason=="arc_and_tooltip_disagree":
                     h.ShieldGauge.Pct==100 && h.ShieldGauge.Source=="arc" && h.ShieldGauge.TooltipReason=="tooltip_unreadable","Huge tooltip rejects "+text);
             }
@@ -1115,6 +1208,14 @@ namespace EveOS
                     Math.Abs(h.HullGauge.Pct.Value-g.Value[1])<=.5 && h.Charge.Cells==(int)g.Value[2],
                     "Huge dying ship "+g.Key+" "+(h==null?"unseen":h.ArmorGauge.Pct+" "+h.HullGauge.Pct+" "+h.Charge.Cells));
             }
+            // The scene behind the capsule does not look like a module.
+            var bright=read("dying/0158",b=>{for(int y=805;y<970;y++)for(int x=950;x<1210;x++)b.SetPixel(x,y,Color.FromArgb(150-(x+y)%40,140-(x+y)%40,120));});
+            Assert(bright.Vessel=="capsule","Huge capsule on a bright scene");
+            // A capsule behind a window must not pass for a healthy ship.
+            foreach(var box in new[]{new Rectangle(774,886,82,84),new Rectangle(795,870,90,100)}){
+                var pod=read("dying/0157",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,box);});
+                Assert(pod==null || new[]{pod.ShieldGauge,pod.ArmorGauge,pod.HullGauge}.All(v=>!v.Pct.HasValue),"Huge covered capsule");
+            }
             var icons=read("dying/0150",null);
             Assert(icons.CompleteBank && icons.CloakSlot.Name=="upper-2","Huge modules of a dying ship");
             // The capsule has other gaps in the ring and four spokes.
@@ -1125,7 +1226,7 @@ namespace EveOS
                     !pod.Charge.Cells.HasValue && pod.Charge.Reason=="capsule","Huge capsule is not a repaired ship "+name);
             }
             Assert(read("G-hud",null).Vessel=="ship","Huge ship is named");
-            Assert(read("dying/0158",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.White,838,810,14,10);}).Vessel==null,"Huge capsule needs every gap");
+            Assert(read("dying/0158",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.White,838,810,14,10);}).Vessel=="capsule","Huge capsule is named by its wheel");
             // Not a HUD, or not enough of it: no reading at all.
             Action<Bitmap,double> dim=(b,k)=>{
                 for(int y=790;y<985;y++)for(int x=750;x<940;x++){Color c=b.GetPixel(x,y);b.SetPixel(x,y,Color.FromArgb((int)(k*c.R),(int)(k*c.G),(int)(k*c.B)));}
@@ -1145,8 +1246,144 @@ namespace EveOS
             var patch=read("dying/0156",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.White,843,940,60,40);});
             Assert(patch==null || !patch.HullGauge.Pct.HasValue || Math.Abs(patch.HullGauge.Pct.Value-14.4)<1,"Huge white patch is not hull");
         }
+        // The dividers between the layers move with the fit, so no length of an
+        // arc is a constant. Only one fit was compared with the game's numbers.
+        static void HugeFits(){
+            Func<Action<Bitmap>,HugeHud> read=draw=>{
+                using(var frame=HugeFrame(HugeDir+"samples/G-hud.png")){
+                    draw(frame);
+                    var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                    var box=Server.HudRegion(1920,1008,p,120);
+                    using(var part=frame.Clone(box,frame.PixelFormat)){
+                        var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size).Huge;
+                        Assert(h!=null && crop!=null && Json.Encode(h.Report())==Json.Encode(crop.Report()),"Huge fit equal on both capture paths");
+                    }
+                    return h;
+                }
+            };
+            Action<Bitmap,Rectangle,Color> cover=(b,box,ink)=>{using(var g=Graphics.FromImage(b))using(var brush=new SolidBrush(ink))g.FillRectangle(brush,box);};
+            var known=read(b=>{});
+            Assert(known.Ring.Checked && Math.Abs(known.Ring.Hull.Value-86.8)<.3 && Math.Abs(known.Ring.Armor.Value-90.4)<.3 && Math.Abs(known.Ring.Shield.Value-86.5)<.3,"Huge known fit");
+            foreach(var at in new[]{new[]{169.8,221.5},new[]{190.0,290.0},new[]{241.9,340.0}}){
+                string name=" "+at[0]+"/"+at[1];
+                var full=read(b=>Refit(b,at[0],at[1]));
+                Assert(full.Vessel=="ship" && full.Ring!=null && !full.Ring.Checked && Math.Abs(full.Ring.Hull.Value-(at[0]-136.45))<.3 &&
+                    Math.Abs(full.Ring.Shield.Value-(403.25-at[1]))<.3,"Huge other fit measured"+name);
+                // Turning the divider blurs the painted ends by a tenth of a degree.
+                Assert(new[]{full.ShieldGauge,full.ArmorGauge,full.HullGauge}.All(v=>v.Pct>=99.5) && full.ShieldArc>=99.5 && full.Lit==64,"Huge other fit, full"+name);
+                double start=at[1]+1.55,span=404.81-start;
+                foreach(double left in new[]{.88,.5,.3}){
+                    var h=read(b=>{Refit(b,at[0],at[1]);LoseArc(b,0,start+left*span-360);});
+                    Assert(h.ShieldGauge.Pct.HasValue && Math.Abs(h.ShieldGauge.Pct.Value-100*left)<=h.ShieldGauge.Precision.Value+.7 &&
+                        Math.Abs(h.ShieldArc.Value-100*left)<.7 && h.ArmorGauge.Pct>=99.5 && h.HullGauge.Pct>=99.5,
+                        "Huge other fit shield "+left+name+" read "+h.ShieldGauge.Pct);
+                }
+                double from=at[0]+1.55,to=at[1]-1.55;
+                var worn=read(b=>{Refit(b,at[0],at[1]);LoseArc(b,-90,from+.6*(to-from)-270,true,at[1]-270);});
+                Assert(Math.Abs(worn.ArmorGauge.Pct.Value-60)<=worn.ArmorGauge.Precision.Value && worn.ArmorGauge.Precision>known.ArmorGauge.Precision &&
+                    worn.ShieldGauge.Pct>=99.5 && worn.HullGauge.Pct>=99.5 && worn.Arcs[1]=="red_visible","Huge other fit armour"+name+" read "+worn.ArmorGauge.Pct);
+            }
+            // A hidden divider leaves only the layer on the far side of the other
+            // one, and only when that layer is in sight from end to end.
+            Func<HugeGauge,bool> blind=v=>!v.Pct.HasValue && !v.ArcPct.HasValue && v.Reason=="dividers_unseen";
+            foreach(var ink in new[]{Color.Black,Color.White,Color.FromArgb(51,51,51)}){
+                var low=read(b=>{Refit(b,169.8,221.5);cover(b,new Rectangle(845,945,30,30),ink);});
+                Assert(low.Ring!=null && !low.Ring.Whole && low.ShieldGauge.Pct>=99.5 && blind(low.ArmorGauge) && blind(low.HullGauge),"Huge first divider hidden "+ink.R);
+                var high=read(b=>{Refit(b,169.8,221.5);cover(b,new Rectangle(780,925,30,30),ink);});
+                Assert(high.Ring!=null && !high.Ring.Whole && high.HullGauge.Pct>=99.5 && blind(high.ArmorGauge) && blind(high.ShieldGauge) &&
+                    !high.ShieldArc.HasValue && high.Arcs[0]=="unknown","Huge second divider hidden "+ink.R);
+                var both=read(b=>{Refit(b,169.8,221.5);cover(b,new Rectangle(845,945,30,30),ink);cover(b,new Rectangle(780,925,30,30),ink);});
+                Assert(both.Ring==null && blind(both.ShieldGauge) && blind(both.ArmorGauge) && blind(both.HullGauge) && both.Arcs.All(a=>a=="unknown"),"Huge both dividers hidden "+ink.R);
+            }
+            // The place of a tooltip follows its layer. The numbers are the client's.
+            var places=new[]{HugeTooltip.Place(223.01,404.81,false),HugeTooltip.Place(171.25,220.03,false),HugeTooltip.Place(134.9,168.28,true)};
+            Assert(Math.Abs(places[0].X-932.1)<1.5 && Math.Abs(places[0].Y-738.5)<1 && Math.Abs(places[1].X-925.5)<1.5 && Math.Abs(places[1].Y-851.3)<1 &&
+                Math.Abs(places[2].X-976.5)<1.5 && places.All(q=>HugeTooltip.Places.Contains(HugeTooltip.Area(q))),"Huge tooltip places of the second fit");
+            // One tooltip gives the maximum of the other layers, until a refit.
+            var fit=new HugeFit();
+            var hovered=read(b=>{Refit(b,169.8,221.5);WriteTooltip(b,new PointF(932.1f,738.5f),"2,415/2,415");});
+            var plain=read(b=>Refit(b,169.8,221.5));
+            Assert(hovered.ShieldGauge.Maximum==2415 && hovered.ShieldGauge.Current==2415 && hovered.ArmorGauge.Current==null && hovered.HullGauge.Current==null,"Huge thousands in a tooltip");
+            fit.Add(plain,0);
+            Assert(!fit.Estimate(0).HasValue,"Huge arcs alone are not HP");
+            fit.Add(hovered,500);fit.Add(plain,1000);fit.Add(null,5000);fit.Add(plain,6000);
+            Assert(fit.Exact(0)==2415 && !fit.Exact(1).HasValue && Math.Abs(fit.Estimate(1).Value-648)<=5 && Math.Abs(fit.Estimate(2).Value-442)<=5,
+                "Huge maximum HP by arc length "+fit.Estimate(1)+" "+fit.Estimate(2));
+            Assert(Json.Encode(plain.Report(fit)).Contains("arc_length") && !Json.Encode(plain.Report()).Contains("arc_length"),"Huge maximum HP reported");
+            var hidden=read(b=>{Refit(b,169.8,221.5);cover(b,new Rectangle(845,945,30,30),Color.Black);});
+            fit.Add(hidden,6500);
+            Assert(fit.Exact(0)==2415,"Huge covered divider is not a refit");
+            fit.Add(known,7000);
+            Assert(!fit.Exact(0).HasValue && !fit.Estimate(1).HasValue,"Huge refit drops the maximum");
+            fit.Add(hovered,7500);fit.Add(plain,7500+HugeFit.Absent+1);
+            Assert(!fit.Exact(0).HasValue,"Huge long absence drops the maximum");
+            fit.Add(hovered,20000);
+            using(var frame=HugeFrame(HugeDir+"samples/dying/0158.png"))fit.Add(ShipHud.Read(frame,p,960,907,120).Huge,20500);
+            Assert(!fit.Exact(0).HasValue,"Huge capsule drops the maximum");
+            // Numbers of the fitting window, given before undocking: 621, 648 and
+            // 552 HP. The third fit measures 90.0, 94.1 and 80.2 degrees, its
+            // dividers are a third of a degree narrower than the painted ones.
+            var third=read(b=>Refit(b,216.6,313.2));
+            Assert(Math.Abs(third.Ring.Shield.Value-90.04)<.5 && Math.Abs(third.Ring.Armor.Value-94.13)<.5 && Math.Abs(third.Ring.Hull.Value-80.22)<.5 &&
+                !third.Ring.Checked && third.Vessel=="ship","Huge third fit measured "+third.Ring.Shield+" "+third.Ring.Armor+" "+third.Ring.Hull);
+            var plan=new HugeFit();
+            plan.Give(621,648,552);
+            Assert(!plan.Exact(0).HasValue && Json.Encode(third.Report(plan)).Contains("waiting"),"Huge given numbers wait for the HUD");
+            plan.Add(third,60000);
+            Assert(plan.Exact(0)==621 && plan.Exact(1)==648 && plan.Exact(2)==552 && !plan.OutOfDate,"Huge given numbers fit the dividers");
+            plan.Add(hidden,60500);
+            Assert(plan.Exact(2)==552,"Huge covered divider keeps the given numbers");
+            foreach(var other in new[]{known,plain}){
+                var late=new HugeFit();
+                late.Give(621,648,552);late.Add(other,0);
+                Assert(late.OutOfDate && Enumerable.Range(0,3).All(i=>!late.Exact(i).HasValue) &&
+                    Json.Encode(other.Report(late)).Contains("out_of_date"),"Huge given numbers out of date");
+                late.Add(third,500);
+                Assert(late.OutOfDate,"Huge out of date stays so");
+                late.Give(621,648,552);late.Add(third,1000);
+                Assert(late.Exact(2)==552,"Huge numbers given again");
+            }
+            plan.Give(2415,648,442);plan.Add(hovered,70000);
+            Assert(plan.Exact(0)==2415 && !plan.OutOfDate && plan.Exact(2)==442,"Huge given numbers agree with a tooltip");
+            plan.Give(4830,1296,884);plan.Add(hovered,70500);
+            Assert(plan.OutOfDate && plan.Exact(0)==2415,"Huge tooltip outweighs given numbers of the same proportion");
+            // Another hull: 607, 379 and 232 HP, and a capacitor of four spokes for
+            // 210 GJ. The capsule has four spokes too. This is no capsule.
+            var small=read(b=>{Refit(b,186.9,272.0);Respoke(b,Even(4));});
+            Assert(small.Vessel=="ship" && small.Charge.Spokes==4 && small.Charge.Cells==28 && small.Charge.Total==28 && small.Charge.Pct==100 && !small.Lit.HasValue &&
+                new[]{small.ShieldGauge,small.ArmorGauge,small.HullGauge}.All(v=>v.Pct>=99.5) && small.Arcs.All(a=>a!="unknown"),"Huge ship with four spokes "+small.Charge.Spokes+" "+small.Vessel+" "+small.Charge.Cells+" "+small.Charge.Reason);
+            plan.Give(607,379,232);plan.Add(small,80000);
+            Assert(plan.Exact(1)==379 && !plan.OutOfDate,"Huge arc law on another hull");
+            // A cruiser: 7935, 1440 and 1610 HP, two short layers and a full wheel.
+            var cruiser=read(b=>{Refit(b,175.25,212.75);Respoke(b,Even(24));});
+            Assert(cruiser.Vessel=="ship" && cruiser.Charge.Cells==168 && Math.Abs(cruiser.Ring.Shield.Value-190.5)<.5 && Math.Abs(cruiser.Ring.Armor.Value-34.6)<.5 &&
+                Math.Abs(cruiser.Ring.Hull.Value-38.8)<.5 && new[]{cruiser.ShieldGauge,cruiser.ArmorGauge,cruiser.HullGauge}.All(v=>v.Pct>=99.5),
+                "Huge cruiser "+cruiser.Vessel+" "+cruiser.Charge.Cells+" "+cruiser.Ring.Shield+" "+cruiser.Ring.Armor+" "+cruiser.Ring.Hull);
+            plan.Give(7935,1440,1610);plan.Add(cruiser,90000);
+            Assert(plan.Exact(0)==7935 && !plan.OutOfDate,"Huge arc law on a cruiser");
+            var hit=read(b=>{Refit(b,175.25,212.75);LoseArc(b,0,214.3+.7*190.51-360);});
+            Assert(Math.Abs(hit.ShieldGauge.Pct.Value-70)<=hit.ShieldGauge.Precision.Value+.7,"Huge cruiser shield read "+hit.ShieldGauge.Pct);
+            // Not even the arcs of the capsule make one while a module is in sight.
+            var twin=read(b=>{Refit(b,241.9,359.1);Respoke(b,Even(4));});
+            Assert(twin.Ring.Pod && twin.Vessel=="ship" && twin.ShieldGauge.Pct>=99.5,"Huge ship with the arcs of a capsule");
+            // Without wheel, slots and known arcs nobody can tell. The layers stay.
+            var bare=read(b=>{Refit(b,186.9,272.0);Respoke(b,Even(4));cover(b,new Rectangle(950,805,260,165),Color.Black);});
+            Assert(bare.Vessel==null && bare.ShieldGauge.Pct>=99.5 && bare.Charge.Cells==28,"Huge unnamed vessel keeps its layers");
+            // Tooltips that break the proportion leave no estimate.
+            fit.Add(hovered,21000);
+            fit.Add(read(b=>{Refit(b,169.8,221.5);WriteTooltip(b,new PointF(925.5f,851.3f),"900/900");}),21500);
+            Assert(fit.Exact(0)==2415 && fit.Exact(1)==900 && !fit.Estimate(2).HasValue,"Huge broken proportion gives no estimate");
+            // The scene around the dial is not part of it.
+            var nebula=read(b=>{
+                Refit(b,169.8,221.5);
+                for(int y=790;y<985;y++)for(int x=750;x<890;x++)if(Math.Sqrt(Square(x-844.5)+Square(y-888.4))>84)b.SetPixel(x,y,Color.FromArgb(150-(x+y)%40,140-(x+y)%40,120));
+            });
+            Assert(nebula.ShieldGauge.Pct>=99.5 && nebula.Ring!=null && nebula.Vessel=="ship","Huge other fit on a bright scene");
+        }
+        static double Square(double v){return v*v;}
         static void HugeTelemetry(){
             HugeShield();
+            HugeFits();
             HugeDying();
             HugeCapacitorCells();
             HugeSlots();
@@ -2180,6 +2417,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--huge-shield"){HugeShield();return 0;}
                 if(args.Length==1 && args[0]=="--huge-capacitor"){HugeCapacitorCells();return 0;}
                 if(args.Length==1 && args[0]=="--huge-dying"){HugeDying();return 0;}
+                if(args.Length==1 && args[0]=="--huge-fits"){HugeFits();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}
