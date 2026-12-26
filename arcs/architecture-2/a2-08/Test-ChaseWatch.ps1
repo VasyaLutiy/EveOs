@@ -1,6 +1,6 @@
 # Offline. The observer must not contain any input class, whatever is added later.
 # -Replay compares the live path with --chase-replay on local recordings.
-param([string[]]$Replay=@(),[int]$Km=30)
+param([string[]]$Replay=@(),[int]$Km=30,[int]$Cruise=0,[ValidateSet('','mwd','ab')][string]$Module='')
 $ErrorActionPreference='Stop'
 $Replay=@($Replay|ForEach-Object{(Resolve-Path -LiteralPath $_).ProviderPath})
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -34,17 +34,27 @@ try {
     if($LASTEXITCODE){throw 'Test build failed'}
     & .\bin\ChaseWatchTests.exe src\Reflexes\Combat\ChaseRule.cs
     if($LASTEXITCODE){throw 'Chase watch test failed'}
+    # A wrong option must not start an observation.
+    foreach($bad in @('--cruise','0'),@('--cruise','fast'),@('--module','warp'),@('--cruise')){
+        $ErrorActionPreference='Continue'
+        & ".\$exe" @bad 2>$null | Out-Null
+        $ErrorActionPreference='Stop'
+        if($LASTEXITCODE -ne 2){throw "Accepted $bad"}
+    }
     if(!$Replay.Count){return}
 
     $pilot=@($targets | Where-Object {$_.Entry -eq 'cmd_runners\build\build-pilot.cmd'})[0].Args | Where-Object {$_ -notmatch '^/(main|out):'}
     & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests /out:bin\ChaseReplay.exe @pilot "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" "$PSScriptRoot\ChaseRuleTests.cs" src\Reflexes\Combat\ChaseSight.cs
     if($LASTEXITCODE){throw 'Replay build failed'}
+    $known=@();$told=@()
+    if($Cruise){$known+="cruise=$Cruise";$told+='--cruise',$Cruise}
+    if($Module){$known+=$Module;$told+='--module',$Module}
     foreach($dir in $Replay){
         # Every proposal with all its numbers, and every change of the reason.
         # A native program writes to stderr, which is no error here.
         $ErrorActionPreference='Continue'
-        $old=@(& .\bin\ChaseReplay.exe --chase-replay $dir $Km all 2>$null | Where-Object {$_ -match '^[\d.]+s #\d+ ' -and $_ -notmatch '  operator: '})
-        $run=@(& ".\$exe" --replay $dir --km $Km --no-frames 2>$null)
+        $old=@(& .\bin\ChaseReplay.exe --chase-replay $dir $Km all @known 2>$null | Where-Object {$_ -match '^[\d.]+s #\d+ ' -and $_ -notmatch '  operator: '})
+        $run=@(& ".\$exe" --replay $dir --km $Km --no-frames @told 2>$null)
         $code=$LASTEXITCODE
         $ErrorActionPreference='Stop'
         if($code){throw "Live path failed on $dir"}
@@ -52,7 +62,7 @@ try {
         $new=@(foreach($line in [IO.File]::ReadLines("$folder\decisions.jsonl")){
             if($line -notmatch '^\{"type":"frame","n":(\d+)'){continue}
             $n=$Matches[1];$frames++
-            if($line -notmatch '"decision":(\{[^{}]*\})'){throw "No decision in frame $n"}
+            if($line -notmatch '"decision":(\{(?:[^{}]|\{[^{}]*\})*\})'){throw "No decision in frame $n"}
             $json=$Matches[1];$p=$json|ConvertFrom-Json
             $head=($p.atMs/1000).ToString('0.0',[Globalization.CultureInfo]::InvariantCulture)+"s #$n "
             $now="$($p.reason) enemy=$($p.enemyRef) on=$($p.orderOn)"

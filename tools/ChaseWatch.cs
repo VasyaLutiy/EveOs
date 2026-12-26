@@ -307,11 +307,13 @@ namespace EveOS
     sealed class ChaseWatch
     {
         // The pace of the recordings the rule was written on.
-        internal const int PeriodMs=240,WholeMs=1200,PatienceMs=600000;
+        internal const int PeriodMs=240,WholeMs=1200,PatienceMs=600000,LostLimit=90;
         internal readonly ManualResetEvent Stop=new ManualResetEvent(false);
         internal string StopFile;
         internal int PatientMs=PatienceMs;
         internal Action<string> Say=Console.WriteLine;
+        // The tests break a decision with it.
+        internal Action<ChaseFrame> Before=null;
 
         internal int Frames,Failed,Nothing;
         internal readonly List<long> Intervals=new List<long>(),Ages=new List<long>();
@@ -319,7 +321,8 @@ namespace EveOS
         internal readonly SortedDictionary<string,int> Made=new SortedDictionary<string,int>(StringComparer.Ordinal),
             Unread=new SortedDictionary<string,int>(StringComparer.Ordinal),Why=new SortedDictionary<string,int>(StringComparer.Ordinal);
         readonly ChaseRule rule;
-        readonly int limitKm;
+        readonly ChaseRule.Intent intent;
+        readonly bool afterburner;
         int latest;
         // Two captures at once may slow each other. The log shows which frames.
         volatile bool wholeNow;
@@ -328,7 +331,9 @@ namespace EveOS
         internal static void Warm(){
             using(var a=new Bitmap(580,140))using(var b=new Bitmap(544,610))using(var c=new Bitmap(640,406))ChaseSight.Read(a,b,c,0);
         }
-        internal ChaseWatch(int km){limitKm=km;rule=new ChaseRule(ChaseSight.Intent(km));}
+        internal ChaseWatch(ChaseRule.Intent order){
+            intent=order;rule=new ChaseRule(order);afterburner=order.Propulsion==ChaseRule.Propulsion.Afterburner;
+        }
 
         static void Count(IDictionary<string,int> to,string key){int old;to.TryGetValue(key,out old);to[key]=old+1;}
         static string Clock(DateTime utc){return utc.ToLocalTime().ToString("HH:mm:ss.f",CultureInfo.InvariantCulture);}
@@ -336,10 +341,10 @@ namespace EveOS
         static object Facts(ChaseSight.Reading r){
             var o=r.Seen;
             // A null stays null. All rows, also those without an enemy icon.
-            return new {mode=o.Mode,caption=o.Caption.ToString(),issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
+            return new {mode=o.Mode,caption=o.Caption.ToString(),stopping=o.Stopping,issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
                 mwdOn=o.MwdOn,mwdGlow=Math.Round(r.Glow,1),scrambled=o.Scrambled,capacitorPct=o.CapacitorPct,
                 rows=r.Panel.Contacts==null?null:r.Panel.Contacts.Select(c=>new {y=c.Row,icon=c.Icon.ToString(),
-                    enemy=c.Icon!=NpcIcon.Unknown,selected=c.Selected,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
+                    enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,inCaption=c.InCaption,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
                 cards=o.Cards==null?null:o.Cards.Select(c=>new {slot=c.Slot,active=c.Active,distanceM=c.Distance,covered=c.Covered}).ToArray()};
         }
         // What could not be read, and on frames without anything at all why.
@@ -361,36 +366,41 @@ namespace EveOS
             image.Dispose();
             throw new InvalidDataException("region_size");
         }
+        // Whatever breaks on one frame, the recording goes on with the next.
+        // Keep the frame and the place of the error, they are the evidence.
         void Decide(ChaseFrame f,ChaseWriter files){
+            bool? saved=null;
+            try{Decide(f,files,ref saved);}
+            catch(Exception e){
+                Failed++;
+                files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,error=Name(e),stack=e.StackTrace,saved=saved??files.Frame(f)});
+                Say(Clock(f.Utc)+"  кадр "+f.N+" не разобран, наблюдаю дальше: "+Name(e));
+            }
+        }
+        static string Name(Exception e){return e.GetType().Name+": "+e.Message;}
+        void Decide(ChaseFrame f,ChaseWriter files,ref bool? kept){
             var watch=Stopwatch.StartNew();
             ChaseSight.Reading r;
-            ChaseRule.Proposal p;
-            try{
-                using(var cards=Decode(f.Png[0],HugePanelReader.CardArea.Size))
-                using(var panel=Decode(f.Png[1],ChaseSight.PanelArea.Size))
-                using(var ship=Decode(f.Png[2],HugePanelReader.ShipArea.Size))
-                    r=ChaseSight.Read(cards,panel,ship,f.At);
-                p=rule.Observe(r.Seen);
-            }catch(Exception e){
-                // One broken picture. Keep it, it is what has to be looked at.
-                if(!(e is ArgumentException) && !(e is InvalidDataException) && !(e is System.Runtime.InteropServices.ExternalException))throw;
-                Failed++;
-                files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,error=e.GetType().Name+": "+e.Message,saved=files.Frame(f)});
-                return;
-            }
+            if(Before!=null)Before(f);
+            using(var cards=Decode(f.Png[0],HugePanelReader.CardArea.Size))
+            using(var panel=Decode(f.Png[1],ChaseSight.PanelArea.Size))
+            using(var ship=Decode(f.Png[2],HugePanelReader.ShipArea.Size))
+                r=ChaseSight.Read(cards,panel,ship,f.At);
+            var p=rule.Observe(r.Seen);
             double spent=watch.Elapsed.TotalMilliseconds;
             long? age=f.Age==null?(long?)null:f.Age.ElapsedMilliseconds;
             // The decision is made. Everything below is bookkeeping.
             Decisions.Add(spent);
             if(age.HasValue)Ages.Add(age.Value);
             bool saved=files.Frame(f);
+            kept=saved;
             files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,ageMs=age,decisionMs=Math.Round(spent,1),wholeBeside=f.Beside,saved,
                 read=Facts(r),decision=p.Report(),
                 threat=rule.TakeRecords().Where(x=>x.Kind==ChaseRule.Kind.Threat).Select(x=>new {enemyRef=x.Enemy,before=x.Before}).ToArray()});
             Missing(r);
             if(p.Act==ChaseRule.Act.None)return;
             Count(Made,p.Act+" "+p.Reason);
-            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(p)+"  (кадр "+f.N+")");
+            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(p,afterburner)+"  (кадр "+f.N+")");
         }
 
         // Pictures of the whole client, never on the way of a decision.
@@ -402,7 +412,11 @@ namespace EveOS
                 last=n;
                 wholeNow=true;
                 byte[] jpeg;
-                try{jpeg=source.Whole();}finally{wholeNow=false;}
+                try{jpeg=source.Whole();}
+                catch(Exception e){
+                    files.Line(new {type="whole_error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                    continue;
+                }finally{wholeNow=false;}
                 if(jpeg!=null)files.Whole(n,jpeg);
             }
         }
@@ -410,12 +424,16 @@ namespace EveOS
         // Returns why it ended. seconds counts observation, not waiting.
         internal string Run(ChaseFrames source,ChaseWriter files,int seconds,bool live){
             string reason="error";
-            files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),limitKm,cruiseMps=ChaseSight.CruiseMps,
+            files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),limitKm=intent.LimitM/1000,
+                cruiseMps=intent.CruiseMps,cruiseGiven=intent.CruiseKnown,propulsion=intent.Propulsion.ToString(),
                 reader=HugePanelReader.MotionReaderVersion,periodMs=live?PeriodMs:0,live,input="none"});
             using(var end=new ManualResetEvent(false)){
                 Task wholes=live?Task.Factory.StartNew(()=>Wholes(source,files,end),TaskCreationOptions.LongRunning):null;
                 try{reason=Loop(source,files,seconds,live);}
-                catch(Exception e){reason="error "+e.GetType().Name+": "+e.Message;}
+                catch(Exception e){
+                    reason="error "+Name(e);
+                    files.Line(new {type="error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                }
                 finally{
                     end.Set();
                     if(wholes!=null)try{wholes.Wait();}catch(AggregateException e){files.Trouble=files.Trouble??e.GetBaseException().Message;}
@@ -434,13 +452,24 @@ namespace EveOS
             var idle=Stopwatch.StartNew();
             var pace=new Stopwatch();
             long? before=null;
+            int lost=0;
             while(true){
                 if(Stop.WaitOne(0))return "ctrl_c";
                 if(StopFile!=null && File.Exists(StopFile))return "stop_file";
                 if(live && watched.ElapsedMilliseconds>=seconds*1000L)return "time_limit";
                 pace.Restart();
                 bool beside=wholeNow;
-                var f=source.Next();
+                ChaseFrame f;
+                try{f=source.Next();lost=0;}
+                catch(Exception e){
+                    // A server that offers more than looking ends the run, and
+                    // so does an error that does not pass for about a minute.
+                    if(!live || e is InvalidDataException || ++lost>=LostLimit)throw;
+                    Failed++;before=null;
+                    files.Line(new {type="capture_error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                    Stop.WaitOne(source.PollMs);
+                    continue;
+                }
                 if(f!=null)f.Beside=beside || wholeNow;
                 if(f==null){
                     if(source.Ended)return "recording_end";
@@ -498,14 +527,16 @@ namespace EveOS
         }
 
         static int Usage(){
-            Console.Error.WriteLine(@"Watch-Chase.cmd [--seconds 1..3600] [--km 1..500] [--no-whole] [--no-frames] [--check] [--replay <папка записи>]");
+            Console.Error.WriteLine(@"Watch-Chase.cmd [--seconds 1..3600] [--km 1..500] [--cruise 20..3000] [--module mwd|ab] [--no-whole] [--no-frames] [--check] [--replay <папка записи>]");
             return 2;
         }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
-            int seconds=300,km=30;
+            int seconds=300,km=30,number;
             bool check=false,save=true,whole=true;
             string replay=null;
+            int? cruise=null;
+            var propulsion=ChaseRule.Propulsion.Unknown;
             for(int i=0;i<args.Length;i++){
                 bool value=i+1<args.Length;
                 if(args[i]=="--check")check=true;
@@ -513,6 +544,8 @@ namespace EveOS
                 else if(args[i]=="--no-whole")whole=false;
                 else if(args[i]=="--seconds" && value && int.TryParse(args[++i],out seconds) && seconds>=1 && seconds<=3600){}
                 else if(args[i]=="--km" && value && int.TryParse(args[++i],out km) && km>=1 && km<=500){}
+                else if(args[i]=="--cruise" && value && int.TryParse(args[++i],out number) && number>=ChaseSight.MinCruise && number<=ChaseSight.MaxCruise)cruise=number;
+                else if(args[i]=="--module" && value && ChaseSight.Propulsion(args[++i]).HasValue)propulsion=ChaseSight.Propulsion(args[i]).Value;
                 else if(args[i]=="--replay" && value && Directory.Exists(args[++i]))replay=args[i];
                 else return Usage();
             }
@@ -531,7 +564,7 @@ namespace EveOS
                 }
                 Directory.CreateDirectory(root);
                 Warm();
-                var watch=new ChaseWatch(km){StopFile=Path.Combine(root,"stop")};
+                var watch=new ChaseWatch(ChaseSight.Intent(km,cruise,propulsion)){StopFile=Path.Combine(root,"stop")};
                 // Left over from the last run.
                 File.Delete(watch.StopFile);
                 ConsoleCancelEventHandler stop=(sender,e)=>{e.Cancel=true;watch.Stop.Set();};
@@ -539,7 +572,8 @@ namespace EveOS
                 using(var source=replay!=null?(ChaseFrames)new SavedFrames(replay):
                     new LiveFrames(new CaptureLink(capture),save && whole?new CaptureLink(capture,true):null))
                 using(var files=new ChaseWriter(Path.Combine(root,(replay==null?"watch-":"replay-")+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)),save)){
-                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без MWD "+ChaseSight.CruiseMps+" м/с. Только наблюдение, ввода в игру нет.");
+                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без ускорения "+(cruise??ChaseSight.CruiseMps)+" м/с"+
+                        (cruise.HasValue?"":", пока не измерено другое")+". Модуль ускорения: "+(propulsion==ChaseRule.Propulsion.Afterburner?"форсаж":propulsion==ChaseRule.Propulsion.Mwd?"MWD":"не указан")+". Только наблюдение, ввода в игру нет.");
                     if(replay==null)Console.WriteLine("Открой окно EVE. Запись "+seconds+" с полёта. Остановка: Ctrl+C или файл "+watch.StopFile);
                     string reason=watch.Run(source,files,seconds,replay==null);
                     watch.Summary(reason,files);
@@ -560,7 +594,7 @@ namespace EveOS
             {"no_keep_order","он догоняет, а Keep at Range не задан"},
             {"order_on_other","приказ стоит на другом враге"},
             {"keep_target_unknown","неясно, на ком стоит Keep at Range"},
-            {"outrun","Keep at Range на нём, но без MWD не уйти"},
+            {"outrun","курс от него, но без MWD не уйти"},
             {"next_cycle","цикл MWD закончился, он всё ещё близко"},
             {"not_locked","он догоняет, но не захвачен"},
             {"between_enemies","уход от одного ведёт к другому"},
@@ -570,14 +604,30 @@ namespace EveOS
             {"scrambled","MWD заблокирован врагом"},
             {"capacitor_low","мало энергии для MWD"},
             {"mwd_auto_repeat","MWD горит дольше цикла, похоже включён Auto Repeat"},
-            {"mwd_keeps_running","все далеко, а MWD продолжает гореть"}};
+            {"mwd_keeps_running","все далеко, а MWD продолжает гореть"},
+            {"manual_course","он догоняет, а корабль ведут вручную. Keep at Range сбросил бы курс"},
+            {"threat_present","в Overview враги"}};
         static string Text(IDictionary<string,string> words,string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
         internal static bool Knows(string reason){return why.ContainsKey(reason);}
         static string Km(int m){return (m/1000.0).ToString(m>=10000?"0":"0.0",ru)+" км";}
-        internal static string Proposal(ChaseRule.Proposal p){
+        // The rule calls every module MWD. The operator sees the own one.
+        internal static string Proposal(ChaseRule.Proposal p,bool afterburner=false){
+            string words=Words(p);
+            return afterburner?words.Replace("MWD","форсаж"):words;
+        }
+        static string Words(ChaseRule.Proposal p){
             string act=p.Act==ChaseRule.Act.Keep?"KEEP по карточке "+(p.Slot+1)+" справа":
                 p.Act==ChaseRule.Act.Mwd?"MWD":"СКАЗАТЬ ПИЛОТУ";
             var facts=new List<string>();
+            var all=p.Reason=="threat_present"?p.Threats:null;
+            if(all!=null){
+                facts.Add("всего "+all.Seen);
+                if(all.Structures>0)facts.Add("сооружений "+all.Structures);
+                if(all.NearestM.HasValue)facts.Add("ближний "+Km(all.NearestM.Value));
+                if(all.DistanceUnread>0)facts.Add("без дистанции "+all.DistanceUnread);
+                if(all.Targeting+all.Aggressing>0)facts.Add("целятся или стреляют "+(all.Targeting+all.Aggressing));
+                return act+": "+Text(why,p.Reason)+", "+String.Join(", ",facts);
+            }
             if(p.DistanceM.HasValue)facts.Add("враг "+Km(p.DistanceM.Value));
             if(p.ClosingMps>0)facts.Add("сближение "+p.ClosingMps+" м/с");
             else if(p.ClosingMps<0)facts.Add("отходит "+-p.ClosingMps+" м/с");

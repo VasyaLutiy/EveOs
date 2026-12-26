@@ -233,7 +233,7 @@ namespace EveOS {
                 if(unit==null || new Patch(b,edge/3,row,unit.Width,bg).Distance(unit.Ink)>GridSame)continue;
                 int? value=GridNumber(grid.Value,b,kind,index,edge,GridLeft,row,bg,false);
                 if(!value.HasValue || value<1)return null;
-                return kind==GridKind.Km?value<=500?value*1000:null:value<10000?value:null;
+                return kind==GridKind.Km?value<=FarKm?value*1000:null:value<10000?value:null;
             }
             return null;
         }
@@ -242,6 +242,8 @@ namespace EveOS {
         // row is within .04 px of this. Three sampled rows and the first one a
         // whole pixel lower enclose every fraction.
         const double RowPitch=19.185;
+        // Enemies are listed from the far end of a warp, 1,091 km was recorded.
+        const int FarKm=9999;
         static readonly double[] knots={0,RowPitch-19,2*RowPitch-38,1};
         static int TextRow(int first,int index,out double phase){
             double at=index*RowPitch;
@@ -400,7 +402,7 @@ namespace EveOS {
                 if(unit==null || new Patch(b,from,row,width,bg).Distance(unit)>GridSame)continue;
                 int? value=DrawnNumber(b,kind==GridKind.Km?kmColumn:metreColumn,0,first,index,false,bg);
                 if(!value.HasValue || value<1)return null;
-                return kind==GridKind.Km?value<=500?value*1000:null:value<10000?value:null;
+                return kind==GridKind.Km?value<=FarKm?value*1000:null:value<10000?value:null;
             }
             return null;
         }

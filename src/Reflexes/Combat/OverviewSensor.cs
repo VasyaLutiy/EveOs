@@ -17,6 +17,14 @@ namespace EveOS {
         internal IncomingAggression Bracket;
         internal int? Distance,Velocity,Radial,Transversal;
         internal bool Selected,PlayerOutline;
+        // A red icon, a ship of any size or a structure, or red corners around
+        // any other. Icon names a shape, only the one older consumers rely on.
+        internal bool Hostile;
+        // True when the client prints a dash in place of both speeds, as it does
+        // for what cannot move. Null when neither column was read.
+        internal bool? Immobile;
+        // Its name stands under "Keeping at Range". Only read for that order.
+        internal bool? InCaption;
         internal byte[] TypeMark;
     }
 
@@ -67,6 +75,33 @@ namespace EveOS {
         }
         static bool Red(Color c){
             return c.R>=45 && c.R-c.G>=34 && c.R-c.B>=34;
+        }
+        // What the row is painted with, between the icon and the distance.
+        static Color Fill(Bitmap b,int row){
+            var near=Enumerable.Range(-5,11).SelectMany(y=>new[]{11,12,13}.Select(x=>b.GetPixel(IconX+x,row+y))).ToArray();
+            Func<Func<Color,int>,int> middle=channel=>near.Select(channel).OrderBy(v=>v).ElementAt(near.Length/2);
+            return Color.FromArgb(middle(c=>c.R),middle(c=>c.G),middle(c=>c.B));
+        }
+        // Red corners cannot be told from such a row.
+        internal static bool Flagged(Bitmap b,int row){return Red(Fill(b,row));}
+        // Hostile by colour and place, not by shape. The corners drawn around
+        // somebody who aims at us start outside this square, and a standing tag
+        // covers only its lower right, so both halves have to be red. On eight
+        // recordings no other icon had one red pixel here, while a red one that
+        // was fading out still had four and three. The client paints the whole
+        // row of a flagged player orange, so the icon has to be redder than it.
+        internal static bool RedIcon(Bitmap b,int row){
+            int left=0,right=0,all=0;
+            var fill=Fill(b,row);
+            int tint=Math.Max(0,fill.R-fill.G);
+            for(int y=-5;y<=5;y++)for(int x=-5;x<=5;x++){
+                var c=b.GetPixel(IconX+x,row+y);
+                if(!Red(c) || c.R-c.G-tint<34)continue;
+                all++;
+                if(x<0)left++;
+                else if(x>0)right++;
+            }
+            return left>=3 && right>=3 && all>=8;
         }
         // The filled NPC triangle widens downwards over a few scan lines.
         // Empty player outlines, crosses, solid squares and targeting corners

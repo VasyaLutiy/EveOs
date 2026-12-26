@@ -29,7 +29,10 @@ namespace EveOS
             if(cards==null || captured-seenAt>GapMs)old=new Track[0];
             if(cards==null){Tracks=old;return;}
             seenAt=captured;Count=cards.Length;
-            bool same=cards.Length>=old.Length && old.All(t=>{
+            // Cards without an identity are not in old, so its length alone does
+            // not tell that the place of a named one still exists.
+            bool same=old.All(t=>{
+                if(t.Card.Slot>=cards.Length)return false;
                 var c=cards[t.Card.Slot];
                 return c.Distance.HasValue?Math.Abs(c.Distance.Value-t.Distance)<=StepM:captured-t.ReadAt<=GapMs;
             });

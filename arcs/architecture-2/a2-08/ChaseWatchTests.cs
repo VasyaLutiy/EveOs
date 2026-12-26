@@ -76,7 +76,7 @@ namespace EveOS
             string root=Path.Combine(Path.GetTempPath(),"ChaseWatch-"+Guid.NewGuid().ToString("N"));
             int runs=0;
             Func<string> place=()=>Path.Combine(root,(++runs).ToString());
-            Func<List<string>,ChaseWatch> watch=said=>new ChaseWatch(30){Say=said.Add};
+            Func<List<string>,ChaseWatch> watch=said=>new ChaseWatch(ChaseSight.Intent(30)){Say=said.Add};
             try{
                 Verify(HugePanelReader.Ready,"local references");
                 ChaseWatch.Warm();
@@ -114,6 +114,28 @@ namespace EveOS
                     files.Dispose();
                     Verify(Lines(files.Folder).Count(l=>l.ContainsKey("error"))==1 && files.Saved==3,"broken picture is kept and named");
                     Pass("a broken picture is logged and the next frame is read");
+                }
+
+                // The live crash was no broken picture but an error in the rule.
+                w=watch(new List<string>());
+                w.Before=f=>{if(f.N==2)throw new IndexOutOfRangeException("made up");};
+                using(var files=new ChaseWriter(place(),true)){
+                    Verify(w.Run(new Fast(4),files,1,false)=="recording_end" && w.Frames==4 && w.Failed==1,"error in a decision "+w.Failed);
+                    files.Dispose();
+                    var lines=Lines(files.Folder);
+                    var bad=lines.Single(l=>l.ContainsKey("error"));
+                    Verify(Equals(bad["n"],2) && ((string)bad["stack"]).Contains("Decide") && Equals(bad["saved"],true),"where it broke "+Json.Encode(bad));
+                    Verify(files.Saved==4 && File.Exists(Path.Combine(files.Folder,"0002-3.png")) && ChaseSight.Recording(files.Folder).Count()==4,"the frame is kept once");
+                    Verify(lines.Count(l=>(string)l["type"]=="frame" && l.ContainsKey("decision"))==3,"the next frames are decided");
+                    Pass("an error on one frame is logged with its place, the frame is saved, the recording goes on");
+                }
+                // The same between frames, from a capture that answers nonsense.
+                var odd=new Client{Refuse=n=>{if(n==2)throw new KeyNotFoundException("made up");return null;}};
+                w=watch(new List<string>());
+                using(var files=new ChaseWriter(place(),true)){
+                    Verify(w.Run(new LiveFrames(odd,null),files,2,true)=="time_limit" && w.Frames>=2 && w.Failed==1,"error in a capture "+w.Failed);
+                    files.Dispose();
+                    Verify(Events(files.Folder,"capture_error","stack").Length==1,"capture error is logged");
                 }
 
                 // Somebody writes to a folder that is gone.
@@ -179,6 +201,8 @@ namespace EveOS
                 var codes=Regex.Matches(File.ReadAllText(args[0]),"Say\\(p,\"([a-z_]+)\"\\)").Cast<Match>().Select(m=>m.Groups[1].Value)
                     .Concat(new[]{"no_keep_order","order_on_other","keep_target_unknown","outrun","next_cycle"}).Distinct().ToArray();
                 Verify(codes.Length>=14 && codes.All(ChaseWords.Knows),"words for "+String.Join(",",codes.Where(c=>!ChaseWords.Knows(c))));
+                var outrun=new ChaseRule.Proposal{Act=ChaseRule.Act.Mwd,Reason="outrun"};
+                Verify(ChaseWords.Proposal(outrun).StartsWith("MWD") && !ChaseWords.Proposal(outrun,true).Contains("MWD"),"afterburner in words");
                 Pass("no tool with input can be asked for, "+codes.Length+" reasons have plain words");
                 return 0;
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}

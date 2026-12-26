@@ -294,6 +294,12 @@ namespace EveOS {
             Header layout;
             return Rows(panel,out selectedKm,out velocityDx,readerVersion,out layout);
         }
+        // A dash in place of a speed, at the right edge of its column.
+        static bool Dash(Raster b,int dx,int row,bool radial){
+            var ink=Split(b,dx+(radial?370:319),row-7,radial?52:48,15);
+            return ink.Count==1 && ink[0].h<=2 && ink[0].w>=3 && ink[0].w<=7 && Math.Abs(ink[0].y-row)<=2 &&
+                Math.Abs(ink[0].x+ink[0].w-dx-(radial?418:363))<=2;
+        }
         static OverviewContact[] Rows(Bitmap panel,out int? selectedKm,out int? velocityDx,int readerVersion,
             out Header layout){
             layout=null;
@@ -316,17 +322,23 @@ namespace EveOS {
                     g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),
                         0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
                 var rows=new List<OverviewContact>();
-                for(int y=a.Row;y+9<panel.Height;y+=19){
+                // Rows are not a whole number of pixels apart. By the fifteenth
+                // a step of 19 is more than two pixels short.
+                for(int index=0,y=a.Row;y+9<panel.Height;index++,y=a.Row+(readerVersion>=12?(int)(index*RowPitch):index*19)){
                     var icon=ShadowShape(frame,y);
                     bool selected=CombatVision.Highlight(frame,y);
                     bool player=readerVersion>=8 && icon==NpcIcon.Unknown && OverviewSensor.PlayerTriangle(frame,y);
-                    if(icon==NpcIcon.Unknown && !selected && !player && !Red(b,0,y))continue;
-                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,
-                        Bracket=OverviewSensor.ReadBracket(frame,y)};
-                    if(icon!=NpcIcon.Unknown || player){
+                    var bracket=OverviewSensor.ReadBracket(frame,y);
+                    if(readerVersion>=12 && OverviewSensor.Flagged(frame,y))bracket=IncomingAggression.Unknown;
+                    // Red corners mean aggression, whatever the icon inside.
+                    bool hostile=icon!=NpcIcon.Unknown || readerVersion>=12 &&
+                        (bracket==IncomingAggression.Aggressing || OverviewSensor.RedIcon(frame,y));
+                    if(!hostile && !selected && !player && !Red(b,0,y))continue;
+                    var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,Hostile=hostile,Bracket=bracket};
+                    if(hostile || player){
                         if(readerVersion>=6)c.TypeMark=typed?OverviewSensor.ReadType(frame,y):new byte[0];
                         int? km=ReadInteger(Distance(b,0,y));
-                        if(km>0 && km<=500)c.Distance=km*1000;
+                        if(km>0 && km<=(readerVersion>=12?FarKm:500))c.Distance=km*1000;
                         else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
                         if(readerVersion>=8 && selected && !c.Distance.HasValue)
                             c.Distance=HighlightDistance(b,y);
@@ -347,6 +359,8 @@ namespace EveOS {
                             c.Radial=GridSpeed(b,dx,a.Row,y,true)??(Uncovered(b,dx+370,dx+422,y)?c.Radial:null);
                             c.Transversal=GridTransversal(b,dx,a.Row,y);
                         }
+                        if(c.Velocity.HasValue || c.Radial.HasValue)c.Immobile=false;
+                        else if(Dash(b,a.Left,y,false) && Dash(b,a.Left,y,true))c.Immobile=true;
                     }
                     rows.Add(c);
                 }
@@ -367,11 +381,72 @@ namespace EveOS {
             c.Transversal=(narrow?null:GridTransversal(b,dx,a.Row,y))??
                 DrawnNumber(b,narrow?narrowTransversal:wideTransversal,dx,a.Row,index,false);
         }
+        // The name under "Keeping at Range" is the name in the row, five quarters
+        // of its size and not cut. Compare the pixels, four parts of the name
+        // on their own, so that a common beginning does not carry a different
+        // end. The same name gave .90 and more, another one .75 at most.
+        const int NameWidth=72,NameHeight=14,NameParts=4;
+        const double NameScale=1.25,NameSame=.86,NameOther=.80;
+        static void NamesInCaption(Raster ship,Raster panel,OverviewContact[] rows){
+            int line=0;
+            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93))line=top+37;
+            // The first letter. A line of the tactical grid is thinner.
+            int left=0;
+            for(int x=60;line>0 && left==0 && x<300;x++){
+                int here=0,near=0;
+                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
+                if(here>=2 && near>=8)left=x;
+            }
+            if(left==0)return;
+            var hostile=rows.Where(r=>r.Hostile && r.Row+NameHeight/2<panel.h).ToArray();
+            var name=new double[hostile.Length][];
+            var best=new double[hostile.Length];
+            for(int i=0;i<name.Length;i++){
+                name[i]=new double[NameWidth*NameHeight];
+                for(int j=0;j<name[i].Length;j++)name[i][j]=panel.G(101+j%NameWidth,hostile[i].Row-NameHeight/2+j/NameWidth);
+            }
+            var seen=new double[NameWidth*NameHeight];
+            for(int right=-1;right<=3;right++)for(int down=-3;down<=2;down++){
+                for(int j=0;j<seen.Length;j++){
+                    double x=left+right*.5+(j%NameWidth-1)*NameScale,y=line+down*.5+(j/NameWidth-(NameHeight-1)/2.0)*NameScale;
+                    int px=(int)x,py=(int)y;
+                    x-=px;y-=py;
+                    seen[j]=(1-y)*((1-x)*ship.G(px,py)+x*ship.G(px+1,py))+y*((1-x)*ship.G(px,py+1)+x*ship.G(px+1,py+1));
+                }
+                for(int i=0;i<name.Length;i++){
+                    double worst=1;
+                    for(int part=0;part<NameParts && worst>best[i];part++)worst=Math.Min(worst,Alike(name[i],seen,part));
+                    best[i]=Math.Max(best[i],worst);
+                }
+            }
+            for(int i=0;i<name.Length;i++)hostile[i].InCaption=best[i]>=NameSame?true:best[i]<=NameOther && Legible(panel,hostile[i].Row)?false:(bool?)null;
+        }
+        // Under a tooltip the same name would look like another one. Every two
+        // letters have to be bright, and the free line above them even. A short
+        // name is left unread as well.
+        static bool Legible(Raster b,int row){
+            const int two=12;
+            Func<int,int,int,IEnumerable<int>> line=(y,x,width)=>Enumerable.Range(x,width).Select(i=>b.G(i,y));
+            if(line(row-NameHeight/2-1,101,NameWidth).Max()-line(row-NameHeight/2-1,101,NameWidth).Min()>GridDot)return false;
+            for(int x=101;x<101+NameWidth;x+=two)
+                if(Enumerable.Range(row-NameHeight/2,NameHeight).Max(y=>line(y,x,two).Max())<130)return false;
+            return true;
+        }
+        static double Alike(double[] a,double[] b,int part){
+            const int width=NameWidth/NameParts,count=width*NameHeight;
+            double sa=0,sb=0,aa=0,bb=0,ab=0;
+            for(int y=0;y<NameHeight;y++)for(int x=part*width;x<(part+1)*width;x++){
+                double u=a[y*NameWidth+x],v=b[y*NameWidth+x];
+                sa+=u;sb+=v;aa+=u*u;bb+=v*v;ab+=u*v;
+            }
+            double norm=(aa-sa*sa/count)*(bb-sb*sb/count);
+            return norm<1?0:(ab-sa*sb/count)/Math.Sqrt(norm);
+        }
         static void Require(bool ok,string check){
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=11;
+        internal const int MotionReaderVersion=12;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
@@ -554,11 +629,14 @@ namespace EveOS {
             return mode=="E"?Band.Keep:mode=="W"?Band.Orbit:(int?)null;
         }
         // An unknown caption never means idle and an unreadable range is not 30.
-        internal static string MotionCaption(Bitmap ship,out string mode,out int? km,int readerVersion=MotionReaderVersion){
+        // observer: a dial partly covered by a tooltip, or red from damage, is
+        // still in its place. Only for callers that never press a key.
+        internal static string MotionCaption(Bitmap ship,out string mode,out int? km,int readerVersion=MotionReaderVersion,bool observer=false){
             mode=null;km=null;
             if(ship.Size!=ShipArea.Size)return "ship_layout";
             var b=new Raster(ship);
             var c=Ring(b);
+            if(c.IsEmpty && observer && DialInPlace(b))c=new Point(224,286);
             if(c.IsEmpty || Math.Abs(c.X-225)>3 || Math.Abs(c.Y-286)>3)return "hud_position";
             var l=labels.Value;
             int line=0;
@@ -592,11 +670,32 @@ namespace EveOS {
             return km.Value*1000==ExpectedM(mode)?null:"hud_wrong_range";
         }
 
+        // More than half of the arcs at the calibrated place. Recorded: 54-76 of
+        // 94 points under a tooltip, a dying ship 36-72 before red counts too,
+        // and none on a black screen or while the HUD fades in.
+        static bool DialInPlace(Raster b){
+            for(int y=283;y<=289;y++)for(int x=222;x<=228;x++){
+                int ok=0;
+                for(int k=0;k<128;k++){
+                    double t=(k+.5)*Math.PI/64;
+                    if(t<.83 || t>Math.PI*2-.83)continue;
+                    double cos=Math.Cos(t),sin=Math.Sin(t);
+                    Func<double,int> at=r=>b.p[x+(int)Math.Round(cos*r)+(y+(int)Math.Round(sin*r))*b.w];
+                    int q=at(73),red=q>>16&255,green=q>>8&255,blue=q&255;
+                    int around=((at(66)>>8&255)+(at(80)>>8&255))/2;
+                    if(green>170 && green-around>90 || red>=90 && red-green>42 && red-blue>38)ok++;
+                }
+                if(ok>=50)return true;
+            }
+            return false;
+        }
+
         // What stands in the place of the order caption, for callers that must
         // tell another order from an unread one. Mode and Issue do not change.
         internal enum CaptionState {
             Unread,   // Something is there, or the dial was not found.
-            None,     // Nothing is written. The client hides an old caption, so
+            None,     // Nothing is written, and no window of the client is in
+                      // front. The client hides an old caption, so
                       // this does not prove that no order is active.
             Known,    // Mode names it.
             Other,    // A whole legible heading that is none of the known ones.
@@ -605,18 +704,28 @@ namespace EveOS {
         const int CaptionLeft=70,CaptionRight=360,CaptionTop=25,CaptionBottom=130;
         // A heading with its descenders and one free line on both sides.
         const int CaptionLine=24;
+        // Every menu and window of the client is filled with this colour.
+        const int WindowFill=0x0a0b0c;
         internal static CaptionState Caption(Bitmap ship,string mode,string issue){
+            bool stopping;
+            return Caption(ship,mode,issue,out stopping);
+        }
+        // Of the other headings only "Ship Stopping" means that the ship is not
+        // held on any course. It is told by its letters, four and eight.
+        internal static CaptionState Caption(Bitmap ship,string mode,string issue,out bool stopping){
+            stopping=false;
             if(ship.Size!=ShipArea.Size || issue=="hud_position" || issue=="ambiguous_mode")return CaptionState.Unread;
             if(mode!=null)return CaptionState.Known;
             var b=new Raster(ship);
             const int width=CaptionRight-CaptionLeft,height=CaptionBottom-CaptionTop;
             var ink=new bool[width,height];
-            int bright=0,faint=0;
+            int bright=0,faint=0,window=0;
             for(int i=0;i<width;i++){
                 bool grey=false;
                 for(int j=0;j<height;j++){
                     int p=b.p[(CaptionTop+j)*b.w+CaptionLeft+i],red=p>>16&255,green=p>>8&255,blue=p&255;
                     int low=Math.Min(red,Math.Min(green,blue)),high=Math.Max(red,Math.Max(green,blue));
+                    if((p&0xffffff)==WindowFill && Math.Abs(CaptionLeft+i-225)<=40)window++;
                     if(high-low>=40)continue;
                     ink[i,j]=low>=150;
                     // Every heading crosses the middle of the dial.
@@ -627,7 +736,7 @@ namespace EveOS {
                 if(grey)faint++;
             }
             // Lines of the tactical grid cross here, a fading text has more columns.
-            if(bright==0 && faint<=12)return CaptionState.None;
+            if(bright==0 && faint<=12)return window*10>81*height?CaptionState.Unread:CaptionState.None;
             for(int y=0;y+CaptionLine<=height;y++){
                 // Component columns of one text line: left, right, top, bottom.
                 var parts=new List<int[]>();
@@ -652,7 +761,10 @@ namespace EveOS {
                 // A known heading behind an overlay is unread, not another order.
                 bool known=l.nativeKeep.Near(b,126,56,2,20,.70) || l.nativeOrbit.Near(b,182,56,2,20,.70) ||
                     l.approach.Near(b,159,56,2,20,.70);
-                return known?CaptionState.Unread:CaptionState.Other;
+                if(known)return CaptionState.Unread;
+                var gaps=Enumerable.Range(1,parts.Count-1).Select(i=>parts[i][0]-parts[i-1][1]).ToArray();
+                stopping=parts.Count==12 && gaps.Where((g,i)=>i!=3).All(g=>2*g<=gaps[3]);
+                return CaptionState.Other;
             }
             return CaptionState.Unread;
         }
@@ -705,6 +817,9 @@ namespace EveOS {
                 if(!speedUnit.Near(b,100,364,1,1,.88))return null;
                 var run=Digits(b);
                 if(run.Count==0 || run.Count>5 || run.Last().x+run.Last().w!=125)return null;
+                // In warp the number is longer than its box: 28,190 is cut to
+                // 8,190 and the rest of the 2.
+                if(run.Count==5 && Enumerable.Range(340,16).Any(y=>b.G(84,y)>=48))return null;
                 // Below 100 the client adds one decimal: "0.0", "93.6". Its dot
                 // has one place. A wider gap without a dot means the dot is lost.
                 int dot=run.Count-2;
@@ -726,7 +841,10 @@ namespace EveOS {
                         score=group.Max(k=>k.Value.Similarity(g))}).OrderByDescending(x=>x.score).ToArray();
                     if(ranked.Length<2)return null;
                     char digit=ranked[0].digit;
-                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<.01){
+                    // An 8 is always this close to a 0, while a 0 never comes
+                    // closer than .007 to an 8 (eleven recordings).
+                    double margin=digit=='8' && ranked[1].digit=='0'?.004:.01;
+                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<margin){
                         // There is no 7 in the HUD calibration set. Require a
                         // separate strong glyph match before accepting it.
                         if(ranked[0].score>=.92 || Digit(g,false)!='7')return null;
@@ -815,15 +933,17 @@ namespace EveOS {
             internal int? SelectedKm,ColumnShift,RangeKm;
             internal string Mode,Issue;
             internal CaptionState Caption;
+            internal bool Stopping;
         }
-        internal static Measurement ReadFull(Bitmap full){
+        internal static Measurement ReadFull(Bitmap full,bool observer=false){
             var result=new Measurement{Issue="calibration_missing"};
             if(!Ready)return result;
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
-                result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
-                result.Caption=Caption(ship,result.Mode,result.Issue);
+                result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm,observer:observer);
+                result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
+                if(result.Mode=="E" && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }
