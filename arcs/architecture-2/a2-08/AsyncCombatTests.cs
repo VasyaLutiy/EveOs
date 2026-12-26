@@ -657,7 +657,9 @@ namespace EveOS
                 else if(args.Contains("--tracking"))Tracking();
                 else if(args.Contains("--chase"))ChaseRules();
                 else if(args.Length>=2 && args[0]=="--chase-replay")
-                    ChaseReplay(args[1],args.Length>2?int.Parse(args[2]):30,args.Contains("all"));
+                    ChaseReplay(args[1],args.Length>2?int.Parse(args[2]):30,args.Contains("all"),
+                        args.Where(a=>a.StartsWith("cruise=")).Select(a=>(int?)int.Parse(a.Substring(7))).FirstOrDefault(),
+                        args.Select(ChaseSight.Propulsion).FirstOrDefault(p=>p.HasValue)??ChaseRule.Propulsion.Unknown);
                 else if(args.Contains("--contact"))ContactManeuvers();
                 else Trials(args.Contains("--long"));
 #endif

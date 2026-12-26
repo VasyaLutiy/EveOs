@@ -161,7 +161,7 @@ namespace EveOS
         // The mouse is on the HUD: tooltips and menus cover parts of it.
         static void HudUnderMouse(){
             foreach(var g in new Dictionary<string,string>{{"covered","Q Known 478 off"},{"hover","- None 0 -"},{"menu","- Unread 478 off"},
-                {"dying","E Known 410 on"},{"warp","- Unread - off"}})
+                {"dying","E Known 410 on"},{"warp","- Unread - off"},{"ab-idle","E Known 286 -"},{"ab-hover","- None 204 -"},{"ab-lit","- None 367 on"}})
             using(var panel=new Bitmap(RowRoot+"hostile.png"))using(var ship=new Bitmap(RowRoot+"ship-"+g.Key+".png"))
             using(var cards=new Bitmap(580,140))using(var full=new Bitmap(1920,1008)){
                 var o=ChaseSight.Read(cards,panel,ship,0).Seen;
@@ -186,6 +186,13 @@ namespace EveOS
             var c=new ChaseBench{Mwd=false,Own=300};
             for(int i=0;i<20;i++){c.Own+=6;c.Step();}
             Verify(c.Seen.CruiseMps==423,"still gaining speed "+c.Seen.CruiseMps);
+            // What the caller knows about the ship is not learned away.
+            Verify(fly(480,false,new ChaseBench(ChaseSight.Intent(30,287))).Seen.CruiseMps==287,"a given speed stays");
+            foreach(int wrong in new[]{0,-5,19,3001}){
+                bool refused=false;
+                try{ChaseSight.Intent(30,wrong);}catch(ArgumentOutOfRangeException){refused=true;}
+                Verify(refused,"cruise speed "+wrong);
+            }
             // 450 m/s catches a ship of 423, not one of 480.
             foreach(int own in new[]{423,480}){
                 c=fly(own,false,null);
@@ -653,15 +660,23 @@ namespace EveOS
                 b.Made.Clear();b.Foes[0].At=31000;b.Run(6000);
                 Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="mwd_keeps_running","somebody has to switch it off "+b.Seen.Reason);
             }
+            // An afterburner on a stable capacitor is meant to stay on.
+            Verify(ChaseSight.Intent(30,null,ChaseRule.Propulsion.Afterburner).StaysOn && !ChaseSight.Intent(30).StaysOn,"which module stays on");
+            var steady=order();steady.StaysOn=true;
+            b=burnt(15,400,steady);b.Run(6000);b.Foes[0].At=31000;b.Run(6000);
+            Verify(b.Made.Count==0 && b.Seen.Mwd=="on" && b.Seen.MwdAutoRepeat==true,"a module that stays on is no news "+b.Seen.Reason);
             // Two cycles with an unwatched moment between them.
             b=burnt(15,400,order());b.Step(1300);b.Run(6000);
             Verify(b.Made.Count==0 && !b.Seen.MwdAutoRepeat.HasValue,"a press may hide in a gap");
             ChasePass("a burn longer than one cycle is auto-repeat, the pilot hears it once and again beyond the limit, nothing presses while lit");
 
-            Verify(ChaseRule.Lit(75)==false && ChaseRule.Lit(86)==null && ChaseRule.Lit(89)==true && ChaseRule.Lit(35)==null,"glow");
+            Verify(ChaseSight.Lit(75,221,0)==false && ChaseSight.Lit(86,238,0)==null && ChaseSight.Lit(91,239,0)==true && ChaseSight.Lit(96,243,17)==true,"MWD icon");
+            Verify(ChaseSight.Lit(63,180,0)==null && ChaseSight.Lit(76.2,179,0)==null && ChaseSight.Lit(89,180,22)==true,"another icon tells only that it is lit");
+            // A menu, a tooltip, a countdown, a drawing nobody has recorded.
+            Verify(ChaseSight.Lit(21,16,0)==null && ChaseSight.Lit(68.7,220,0)==null && ChaseSight.Lit(77,60,20)==null && ChaseSight.Lit(75,150,0)==null,"no known icon");
             b=new ChaseBench();
             near=b.Add(31,1000,1600,0);
-            b.Step();b.Keep(near);b.Mwd=ChaseRule.Lit(86);b.Run(3000);
+            b.Step();b.Keep(near);b.Mwd=null;b.Run(3000);
             Verify(b.Made.Count==0 && b.Seen.Reason=="mwd_unread","hover "+b.Seen.Reason);
             // Hover is no edge: the cycle has not started, the press is free.
             b.Mwd=false;
@@ -770,8 +785,8 @@ namespace EveOS
         // A local recording of the operator's own flight. It shows what the rule
         // would have proposed, never what would have followed. Per frame: 1 cards,
         // 2 Selected Item and Overview, 3 ship HUD.
-        static void ChaseReplay(string dir,int limitKm,bool all){
-            var rule=new ChaseRule(ChaseSight.Intent(limitKm));
+        static void ChaseReplay(string dir,int limitKm,bool all,int? cruise,ChaseRule.Propulsion propulsion){
+            var rule=new ChaseRule(ChaseSight.Intent(limitKm,cruise,propulsion));
             string mode="",reason="";
             bool? mwd=false;
             int frames=0,made=0;

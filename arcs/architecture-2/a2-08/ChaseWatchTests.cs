@@ -76,7 +76,7 @@ namespace EveOS
             string root=Path.Combine(Path.GetTempPath(),"ChaseWatch-"+Guid.NewGuid().ToString("N"));
             int runs=0;
             Func<string> place=()=>Path.Combine(root,(++runs).ToString());
-            Func<List<string>,ChaseWatch> watch=said=>new ChaseWatch(30){Say=said.Add};
+            Func<List<string>,ChaseWatch> watch=said=>new ChaseWatch(ChaseSight.Intent(30)){Say=said.Add};
             try{
                 Verify(HugePanelReader.Ready,"local references");
                 ChaseWatch.Warm();
@@ -201,6 +201,8 @@ namespace EveOS
                 var codes=Regex.Matches(File.ReadAllText(args[0]),"Say\\(p,\"([a-z_]+)\"\\)").Cast<Match>().Select(m=>m.Groups[1].Value)
                     .Concat(new[]{"no_keep_order","order_on_other","keep_target_unknown","outrun","next_cycle"}).Distinct().ToArray();
                 Verify(codes.Length>=14 && codes.All(ChaseWords.Knows),"words for "+String.Join(",",codes.Where(c=>!ChaseWords.Knows(c))));
+                var outrun=new ChaseRule.Proposal{Act=ChaseRule.Act.Mwd,Reason="outrun"};
+                Verify(ChaseWords.Proposal(outrun).StartsWith("MWD") && !ChaseWords.Proposal(outrun,true).Contains("MWD"),"afterburner in words");
                 Pass("no tool with input can be asked for, "+codes.Length+" reasons have plain words");
                 return 0;
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}

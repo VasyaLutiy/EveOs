@@ -107,6 +107,10 @@ namespace EveOS
             internal bool AllowMwd {get;set;}
             // What this ship does without MWD, until the screen tells better.
             internal int CruiseMps {get;set;}
+            // Told by the caller for this ship and fit. Nothing is learned then.
+            internal bool CruiseKnown {get;set;}
+            // The module is meant to stay on, so a long burn is no news.
+            internal bool StaysOn {get;set;}
             // A scrambler switches an MWD off, not an afterburner.
             internal Propulsion Propulsion {get;set;}
             // A setting of the module in the client, null when nobody told. The
@@ -247,10 +251,6 @@ namespace EveOS
             intent=order;autoRepeat=order.MwdAutoRepeat;cruise=order.CruiseMps;
         }
 
-        // Module icon brightness of the recordings: 75 idle, 86 under the mouse,
-        // from 89 lit. A darker icon is covered by a menu or a tooltip.
-        internal static bool? Lit(double glow){return glow<70?(bool?)null:glow<=79?false:glow>=88?true:(bool?)null;}
-
         // The caller has seen its own Keep gesture confirmed. From one Keep to
         // another the caption does not change, so frames alone cannot tell.
         // at is the end of the gesture on the clock of the captures.
@@ -300,7 +300,7 @@ namespace EveOS
                 records.Last().Enemy=threatRef;
             }
             // Never instead of a proposal. Nobody but the pilot may switch it off.
-            if(p.Act==Act.None && seen!=null && o.MwdOn==true && autoRepeat==true){
+            if(!intent.StaysOn && p.Act==Act.None && seen!=null && o.MwdOn==true && autoRepeat==true){
                 if(intent.MwdAutoRepeat!=true && !saidRepeat)Say(p,"mwd_auto_repeat");
                 else if(!saidBurning && seen.Length>0 && !p.IsThreat && seen.All(t=>t!=null && t.ReadAt==o.At && t.Distance>=intent.LimitM))
                     Say(p,"mwd_keeps_running");
@@ -566,6 +566,7 @@ namespace EveOS
         // A lower speed may be a web or a lowered throttle, so the highest one
         // counts. Beyond half and twice the given speed it is no cruise speed.
         void LearnCruise(Observation o,bool gap){
+            if(intent.CruiseKnown)return;
             if(gap || o.MwdOn!=false){steadyAt=null;return;}
             if(!o.OwnMps.HasValue)return;
             if(!steadyAt.HasValue || Math.Abs(o.OwnMps.Value-steady)*100>steady){steadyAt=o.At;steady=o.OwnMps.Value;return;}

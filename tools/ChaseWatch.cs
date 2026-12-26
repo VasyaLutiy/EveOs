@@ -321,7 +321,8 @@ namespace EveOS
         internal readonly SortedDictionary<string,int> Made=new SortedDictionary<string,int>(StringComparer.Ordinal),
             Unread=new SortedDictionary<string,int>(StringComparer.Ordinal),Why=new SortedDictionary<string,int>(StringComparer.Ordinal);
         readonly ChaseRule rule;
-        readonly int limitKm;
+        readonly ChaseRule.Intent intent;
+        readonly bool afterburner;
         int latest;
         // Two captures at once may slow each other. The log shows which frames.
         volatile bool wholeNow;
@@ -330,7 +331,9 @@ namespace EveOS
         internal static void Warm(){
             using(var a=new Bitmap(580,140))using(var b=new Bitmap(544,610))using(var c=new Bitmap(640,406))ChaseSight.Read(a,b,c,0);
         }
-        internal ChaseWatch(int km){limitKm=km;rule=new ChaseRule(ChaseSight.Intent(km));}
+        internal ChaseWatch(ChaseRule.Intent order){
+            intent=order;rule=new ChaseRule(order);afterburner=order.Propulsion==ChaseRule.Propulsion.Afterburner;
+        }
 
         static void Count(IDictionary<string,int> to,string key){int old;to.TryGetValue(key,out old);to[key]=old+1;}
         static string Clock(DateTime utc){return utc.ToLocalTime().ToString("HH:mm:ss.f",CultureInfo.InvariantCulture);}
@@ -397,7 +400,7 @@ namespace EveOS
             Missing(r);
             if(p.Act==ChaseRule.Act.None)return;
             Count(Made,p.Act+" "+p.Reason);
-            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(p)+"  (кадр "+f.N+")");
+            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(p,afterburner)+"  (кадр "+f.N+")");
         }
 
         // Pictures of the whole client, never on the way of a decision.
@@ -421,7 +424,8 @@ namespace EveOS
         // Returns why it ended. seconds counts observation, not waiting.
         internal string Run(ChaseFrames source,ChaseWriter files,int seconds,bool live){
             string reason="error";
-            files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),limitKm,cruiseMps=ChaseSight.CruiseMps,
+            files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),limitKm=intent.LimitM/1000,
+                cruiseMps=intent.CruiseMps,cruiseGiven=intent.CruiseKnown,propulsion=intent.Propulsion.ToString(),
                 reader=HugePanelReader.MotionReaderVersion,periodMs=live?PeriodMs:0,live,input="none"});
             using(var end=new ManualResetEvent(false)){
                 Task wholes=live?Task.Factory.StartNew(()=>Wholes(source,files,end),TaskCreationOptions.LongRunning):null;
@@ -523,14 +527,16 @@ namespace EveOS
         }
 
         static int Usage(){
-            Console.Error.WriteLine(@"Watch-Chase.cmd [--seconds 1..3600] [--km 1..500] [--no-whole] [--no-frames] [--check] [--replay <папка записи>]");
+            Console.Error.WriteLine(@"Watch-Chase.cmd [--seconds 1..3600] [--km 1..500] [--cruise 20..3000] [--module mwd|ab] [--no-whole] [--no-frames] [--check] [--replay <папка записи>]");
             return 2;
         }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
-            int seconds=300,km=30;
+            int seconds=300,km=30,number;
             bool check=false,save=true,whole=true;
             string replay=null;
+            int? cruise=null;
+            var propulsion=ChaseRule.Propulsion.Unknown;
             for(int i=0;i<args.Length;i++){
                 bool value=i+1<args.Length;
                 if(args[i]=="--check")check=true;
@@ -538,6 +544,8 @@ namespace EveOS
                 else if(args[i]=="--no-whole")whole=false;
                 else if(args[i]=="--seconds" && value && int.TryParse(args[++i],out seconds) && seconds>=1 && seconds<=3600){}
                 else if(args[i]=="--km" && value && int.TryParse(args[++i],out km) && km>=1 && km<=500){}
+                else if(args[i]=="--cruise" && value && int.TryParse(args[++i],out number) && number>=ChaseSight.MinCruise && number<=ChaseSight.MaxCruise)cruise=number;
+                else if(args[i]=="--module" && value && ChaseSight.Propulsion(args[++i]).HasValue)propulsion=ChaseSight.Propulsion(args[i]).Value;
                 else if(args[i]=="--replay" && value && Directory.Exists(args[++i]))replay=args[i];
                 else return Usage();
             }
@@ -556,7 +564,7 @@ namespace EveOS
                 }
                 Directory.CreateDirectory(root);
                 Warm();
-                var watch=new ChaseWatch(km){StopFile=Path.Combine(root,"stop")};
+                var watch=new ChaseWatch(ChaseSight.Intent(km,cruise,propulsion)){StopFile=Path.Combine(root,"stop")};
                 // Left over from the last run.
                 File.Delete(watch.StopFile);
                 ConsoleCancelEventHandler stop=(sender,e)=>{e.Cancel=true;watch.Stop.Set();};
@@ -564,7 +572,8 @@ namespace EveOS
                 using(var source=replay!=null?(ChaseFrames)new SavedFrames(replay):
                     new LiveFrames(new CaptureLink(capture),save && whole?new CaptureLink(capture,true):null))
                 using(var files=new ChaseWriter(Path.Combine(root,(replay==null?"watch-":"replay-")+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)),save)){
-                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без MWD "+ChaseSight.CruiseMps+" м/с, пока не измерено другое. Только наблюдение, ввода в игру нет.");
+                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без ускорения "+(cruise??ChaseSight.CruiseMps)+" м/с"+
+                        (cruise.HasValue?"":", пока не измерено другое")+". Модуль ускорения: "+(propulsion==ChaseRule.Propulsion.Afterburner?"форсаж":propulsion==ChaseRule.Propulsion.Mwd?"MWD":"не указан")+". Только наблюдение, ввода в игру нет.");
                     if(replay==null)Console.WriteLine("Открой окно EVE. Запись "+seconds+" с полёта. Остановка: Ctrl+C или файл "+watch.StopFile);
                     string reason=watch.Run(source,files,seconds,replay==null);
                     watch.Summary(reason,files);
@@ -601,7 +610,12 @@ namespace EveOS
         static string Text(IDictionary<string,string> words,string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
         internal static bool Knows(string reason){return why.ContainsKey(reason);}
         static string Km(int m){return (m/1000.0).ToString(m>=10000?"0":"0.0",ru)+" км";}
-        internal static string Proposal(ChaseRule.Proposal p){
+        // The rule calls every module MWD. The operator sees the own one.
+        internal static string Proposal(ChaseRule.Proposal p,bool afterburner=false){
+            string words=Words(p);
+            return afterburner?words.Replace("MWD","форсаж"):words;
+        }
+        static string Words(ChaseRule.Proposal p){
             string act=p.Act==ChaseRule.Act.Keep?"KEEP по карточке "+(p.Slot+1)+" справа":
                 p.Act==ChaseRule.Act.Mwd?"MWD":"СКАЗАТЬ ПИЛОТУ";
             var facts=new List<string>();
