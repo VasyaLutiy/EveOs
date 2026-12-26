@@ -562,9 +562,74 @@ namespace EveOS {
             return km.Value*1000==ExpectedM(mode)?null:"hud_wrong_range";
         }
 
+        // What stands in the place of the order caption, for callers that must
+        // tell another order from an unread one. Mode and Issue do not change.
+        internal enum CaptionState {
+            Unread,   // Something is there, or the dial was not found.
+            None,     // Nothing is written. The client hides an old caption, so
+                      // this does not prove that no order is active.
+            Known,    // Mode names it.
+            Other,    // A whole legible heading that is none of the known ones.
+            Prompt    // An icon and a heading: the client waits for a target.
+        }
+        const int CaptionLeft=70,CaptionRight=360,CaptionTop=25,CaptionBottom=130;
+        // A heading with its descenders and one free line on both sides.
+        const int CaptionLine=24;
+        internal static CaptionState Caption(Bitmap ship,string mode,string issue){
+            if(ship.Size!=ShipArea.Size || issue=="hud_position" || issue=="ambiguous_mode")return CaptionState.Unread;
+            if(mode!=null)return CaptionState.Known;
+            var b=new Raster(ship);
+            const int width=CaptionRight-CaptionLeft,height=CaptionBottom-CaptionTop;
+            var ink=new bool[width,height];
+            int bright=0,faint=0;
+            for(int i=0;i<width;i++){
+                bool grey=false;
+                for(int j=0;j<height;j++){
+                    int p=b.p[(CaptionTop+j)*b.w+CaptionLeft+i],red=p>>16&255,green=p>>8&255,blue=p&255;
+                    int low=Math.Min(red,Math.Min(green,blue)),high=Math.Max(red,Math.Max(green,blue));
+                    if(high-low>=40)continue;
+                    ink[i,j]=low>=150;
+                    // Every heading crosses the middle of the dial.
+                    if(Math.Abs(CaptionLeft+i-225)>40)continue;
+                    if(low>=130)bright++;
+                    if(low>=80)grey=true;
+                }
+                if(grey)faint++;
+            }
+            // Lines of the tactical grid cross here, a fading text has more columns.
+            if(bright==0 && faint<=12)return CaptionState.None;
+            for(int y=0;y+CaptionLine<=height;y++){
+                // Component columns of one text line: left, right, top, bottom.
+                var parts=new List<int[]>();
+                int[] part=null;
+                for(int i=0;i<width;i++){
+                    int top=-1,bottom=-1;
+                    for(int j=0;j<CaptionLine;j++)if(ink[i,y+j]){if(top<0)top=j;bottom=j;}
+                    if(top<0){part=null;continue;}
+                    if(part==null)parts.Add(part=new[]{i,i,top,bottom});
+                    part[1]=i;part[2]=Math.Min(part[2],top);part[3]=Math.Max(part[3],bottom);
+                }
+                if(parts.Count<4 || Math.Abs(2*CaptionLeft+parts[0][0]+parts.Last()[1]-450)>6 ||
+                    parts.Any(q=>q[2]==0 || q[3]==CaptionLine-1))continue;
+                // Letters of the heading font are 13, 17 or 18 px high. A
+                // prompt starts with an icon of one or two other parts.
+                Func<int[],bool> letter=q=>q[1]-q[0]<=10 && q[3]-q[2]>=11 && q[3]-q[2]<=18;
+                int icon=parts.TakeWhile(q=>!letter(q)).Count();
+                if(icon>2 || parts.Count-icon<4 || !parts.Skip(icon).All(letter) ||
+                    Enumerable.Range(1,parts.Count-1).Any(i=>parts[i][0]-parts[i-1][1]>19))continue;
+                if(icon>0)return CaptionState.Prompt;
+                var l=labels.Value;
+                // A known heading behind an overlay is unread, not another order.
+                bool known=l.nativeKeep.Near(b,126,56,2,20,.70) || l.nativeOrbit.Near(b,182,56,2,20,.70) ||
+                    l.approach.Near(b,159,56,2,20,.70);
+                return known?CaptionState.Unread:CaptionState.Other;
+            }
+            return CaptionState.Unread;
+        }
+
         static readonly Lazy<bool> ready=new Lazy<bool>(()=> {
             Root=Path.Combine(ProjectDirectory,"arcs/architecture-2/a2-08/ar-00/huge-hud");
-            try{Prepare();PrepareMotion();return true;}
+            try{Prepare();PrepareMotion();PrepareGrid();return true;}
             catch(IOException){return false;}
             catch(InvalidDataException){return false;}
             catch(ArgumentException){return false;}
@@ -710,6 +775,7 @@ namespace EveOS {
             internal OverviewContact[] Contacts;
             internal int? SelectedKm,ColumnShift,RangeKm;
             internal string Mode,Issue;
+            internal CaptionState Caption;
         }
         internal static Measurement ReadFull(Bitmap full){
             var result=new Measurement{Issue="calibration_missing"};
@@ -717,6 +783,7 @@ namespace EveOS {
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
+                result.Caption=Caption(ship,result.Mode,result.Issue);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
