@@ -35,8 +35,8 @@ namespace EveOS
                 fields.Add("targetEpoch",new {type="integer",minimum=1});
                 fields.Add("basedOnFrame",new {type="integer",minimum=1});
                 fields.Add("change",new {type="object",required=new[]{"objective","allowed"},
-                    additionalProperties=false,properties=new {objective=new {type="string",@enum=new[]{"keep"}},
-                        allowed=new {type="string",@enum=new[]{"E"}}}});
+                    additionalProperties=false,properties=new {objective=new {type="string",@enum=new[]{"keep","band"}},
+                        allowed=new {type="string",@enum=new[]{"E","WE"}},contactRef=new {type="integer",minimum=1}}});
             }
             return new {name,description=(shadow?
 #if MOTION_11D
@@ -54,8 +54,10 @@ namespace EveOS
                     "The required WE field grants no input. No change, drone command or extra screenshot. "+
                     "Otherwise use only for authorized combat tasks. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
-                "Astero 317 only. Huge never grants movement. "+
-                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. ")+
+                "Astero 317 only. On Huge a contact alone never grants movement. shieldPct is always null on Huge, expected and not a reason to stop. The operator watches shield. shieldArcWhitePct is approximate. "+
+                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. "+
+                    "Within an authorized combat task, to request one W or E on a tracked hostile contact, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame and change {objective:band,allowed:WE,contactRef}. Use contactRef from latest.overview.contacts, never a row or name. "+
+                    "Then read maneuver. confirmed needs an observed mode change. On unconfirmed, contact_lost or inherited_mode_unverified reassess, never repeat automatically. input_closed means the live client accepts no reflex input yet. ")+
                 "Use objective band, allowed WE, mwd false. D-scan idle. "+
                 "For maneuver on classic HUD verify both defaults 30 km and specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
                 "During combat delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
@@ -92,7 +94,8 @@ namespace EveOS
                     return current.Read(0,false);
                 }
                 if(op!="exchange")return Server.AsyncDenied("invalid_op");
-                if(args.ContainsKey("change"))return current.Change(args);
+                if(args.ContainsKey("change"))return args["change"].AsMap().ContainsKey("contactRef")?
+                    current.Engage(args):current.Change(args);
                 args.Only("op run after");
                 return current.Read(args.Num("after",0,int.MaxValue));
             } catch(ArgumentException ex){return Server.AsyncDenied(ex.Message);}
@@ -425,7 +428,7 @@ namespace EveOS
                     exchanges,distinctFramesRead=distinct,
                     changePending=pending,elapsedMs=Done?finished:Now,limitMs=limit,frameSeq=frame,
                     capturedMs=captured<0?(long?)null:captured,ageMs=captured<0?(long?)null:Now-captured,
-                    samples=count,maxGapMs=maxGap,latest,after,through=seq,lost=Math.Max(0,oldest-after),
+                    samples=count,maxGapMs=maxGap,latest,maneuver,after,through=seq,lost=Math.Max(0,oldest-after),
                     events=events.Skip(Math.Max(0,after-oldest)).ToArray(),result};
             }
             return Session.Report(snapshot,false);
@@ -454,6 +457,69 @@ namespace EveOS
                 changeUntil=basis.Value+10000;changeFrame=source;changeId=id;pending=true;
                 Event("change_queued",new {requestId=id,basedOnFrame=source});
                 return changeReceipt=Session.Report(new {state="queued",run=Id,requestId=id,ifRevision=expected},false);
+            }
+        }
+        internal sealed class ManeuverOrder {
+            internal string RequestId;
+            internal int Contact,Frame,Revision;
+            internal object Receipt;
+        }
+        readonly Dictionary<string,ManeuverOrder> maneuvers=new Dictionary<string,ManeuverOrder>();
+        ManeuverOrder engage;
+        object maneuver;
+        string maneuverState;
+        // One order, at most one key. A repeated requestId returns the first
+        // receipt and can never produce another gesture.
+        internal object Engage(Map args){
+            args.Only("op run requestId after change ifRevision targetEpoch basedOnFrame");
+            var next=args.Get("change").AsMap();
+            next.Only("objective allowed contactRef");
+            if(next.Str("objective")!="band" || next.Str("allowed")!="WE")return Server.AsyncDenied("combat_scope");
+            var order=new ManeuverOrder{RequestId=args.Str("requestId"),Contact=next.Num("contactRef",1,int.MaxValue),
+                Frame=args.Num("basedOnFrame",1,int.MaxValue),Revision=args.Num("ifRevision",1,int.MaxValue)};
+            int epoch=args.Num("targetEpoch",1,int.MaxValue);
+            lock(sync){
+                // Only a run started without a target processes these orders.
+                if(shadow || !tracking || timing==null)return Server.AsyncDenied("observation_only");
+                ManeuverOrder prior;
+                if(maneuvers.TryGetValue(order.RequestId,out prior))
+                    return prior.Contact==order.Contact && prior.Frame==order.Frame && prior.Revision==order.Revision && epoch==1?
+                        prior.Receipt:Server.AsyncDenied("request_conflict");
+                if(order.RequestId==start.Str("requestId"))return Server.AsyncDenied("request_conflict");
+                if(Done || stop!=null || Remaining==0)return Server.AsyncDenied("not_running");
+                if(epoch!=1 || revision!=order.Revision || pending)return Server.AsyncDenied("wrong_revision");
+                if(args.Num("after",0,int.MaxValue,0)>seq)return Server.AsyncDenied("future_cursor");
+                if(maneuvers.Count>=16)return Server.AsyncDenied("session_limit");
+                var basis=frames.FirstOrDefault(f=>f.Key==order.Frame);
+                if(basis.Key==0 || Now-basis.Value>=10000)return Server.AsyncDenied("stale_basis");
+                changeUntil=basis.Value+10000;engage=order;pending=true;
+                maneuvers.Add(order.RequestId,order);
+                Event("change_queued",new {requestId=order.RequestId,basedOnFrame=order.Frame,contactRef=order.Contact});
+                return order.Receipt=Session.Report(new {state="queued",run=Id,requestId=order.RequestId,
+                    ifRevision=order.Revision,contactRef=order.Contact},false);
+            }
+        }
+        internal ManeuverOrder TakeManeuver(Func<bool> free){
+            lock(sync){
+                if(!pending || engage==null || stop!=null || Done || Remaining==0)return null;
+                var order=engage;
+                engage=null;pending=false;
+                string reason=Now>=changeUntil?"stale_basis":!free()?"await_feedback":null;
+                if(reason!=null){
+                    Event("change_rejected",new {requestId=order.RequestId,reason});
+                    return null;
+                }
+                revision++;
+                Event("change_applied",new {requestId=order.RequestId,contactRef=order.Contact});
+                return order;
+            }
+        }
+        internal void Maneuver(object report,string state){
+            lock(sync){
+                maneuver=report;
+                if(state==maneuverState)return;
+                maneuverState=state;
+                Event("maneuver",report);
             }
         }
         // Only the owner thread mutates the executor, before the next capture.

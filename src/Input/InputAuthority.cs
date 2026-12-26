@@ -21,6 +21,8 @@ namespace EveOS
         internal readonly string Mission,Run,Turn;
         internal readonly int Revision;
         internal string SessionId { get { return session.Id; } }
+        // The device type decides this, never an order, a flag or a build define.
+        internal bool Simulation { get { return session.MouseSimulation; } }
         internal void HidePressKeys(){session.ShowPressKeys=false;}
         internal bool Failed { get { return session.Halted || session.ReleaseFailed; } }
         internal bool LostControl { get { return session.LostControl; } }

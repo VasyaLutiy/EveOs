@@ -144,18 +144,27 @@ namespace EveOS {
                 frame.Any(c=>c!=current && Residual(closest,c,ms)<=min+500))return null;
             return closest;
         }
+        // Our own gesture and the capture inside its tool delay the next frame.
+        // Extend one correspondence by that time only, never the frame's age.
+        int excused;
+        internal void Excuse(int ms){excused=Math.Max(0,Math.Min(ms,600));}
         internal void Reset(){
             previous=new Candidate[0];previousBest=null;last=-1;
         }
         internal Decision Observe(OverviewContact[] rows,int captured,int age=0){
-            if(rows==null || captured<0 || captured<=last || age<0 || age>FreshMs){
+            // A late frame is still a true picture of its own capture time. Keep
+            // the track through it, but offer no choice, signal or evidence.
+            bool late=tracks && rows!=null && captured>=0 && captured>last && age>FreshMs;
+            int bound=700+excused;
+            excused=0;
+            if(!late && (rows==null || captured<0 || captured<=last || age<0 || age>FreshMs)){
                 Reset();
                 return new Decision{Reason=rows==null?"layout":"invalid_capture"};
             }
             int ms=captured-last;
             // A 2 Hz panel on a 5 Hz stream alternates 400 and 600 ms.
             // This bound controls correspondence only. FreshMs still limits age.
-            if(ms>700)Reset();
+            if(ms>bound)Reset();
             last=captured;
             var eligible=rows.Where(c=>c.Icon!=NpcIcon.Unknown && c.Bracket!=IncomingAggression.Unknown &&
                 c.Distance>0 && c.Distance<=500000 && !(c.Radial < -10000 || c.Radial>10000) &&
@@ -163,6 +172,14 @@ namespace EveOS {
             var result=new Decision{Candidates=eligible};
             foreach(var c in eligible)c.Prior=Match(c,eligible,ms);
             if(tracks)Identify(result,rows,captured,age,ms);
+            if(late){
+                bool broken=rows.Count(c=>c.Selected)>1 || rows.Any(c=>c.Icon!=NpcIcon.Unknown &&
+                    c.Bracket>=IncomingAggression.Locked && !(c.Distance>0 && c.Distance<=500000));
+                foreach(var c in eligible)c.Prior=null;
+                previous=broken?new Candidate[0]:eligible;
+                previousBest=null;
+                return new Decision{Reason="invalid_capture"};
+            }
             // Carry a disappeared bracket for just one fresh frame. A positive
             // red -> yellow transition is immediate. Never carry mixed pixels.
             foreach(var c in eligible)if(c.State==IncomingAggression.NoneObserved){

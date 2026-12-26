@@ -1,7 +1,8 @@
 # Offline only. Reuse the exact production compiler inputs with a Demo device.
-param([switch]$Long,[switch]$Readiness,[string]$PanelLog,[string]$Replay54,[switch]$Step0)
+param([switch]$Long,[switch]$Readiness,[string]$PanelLog,[string]$Replay54,[switch]$Step0,[switch]$Contact)
 $ErrorActionPreference='Stop'
 if(($Long -and $Readiness) -or ($Replay54 -and ($Long -or $Readiness))){throw 'Run -Long, -Readiness and -Replay54 separately'}
+if($Contact -and ($Long -or $Readiness -or $Replay54 -or $PanelLog -or $Step0)){throw 'Run -Contact separately'}
 if($Step0 -and ($Long -or $Readiness -or $Replay54 -or $PanelLog)){throw 'Run -Step0 separately'}
 if($Replay54){$Replay54=(Resolve-Path -LiteralPath $Replay54).ProviderPath}
 if($PanelLog){
@@ -21,11 +22,12 @@ try {
             $out=$out.Replace('Async-','Readiness-')
             $extra=@('/define:COMBAT_READINESS',"$PSScriptRoot\CombatReadiness.cs")
         }
-        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests "/out:$out" @options "$PSScriptRoot\AsyncCombatTests.cs" @extra
+        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests "/out:$out" @options "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" @extra
         if($LASTEXITCODE){throw "Compilation failed for $entry"}
         if($Replay54){& ".\$out" --replay54 $Replay54}
         elseif($Readiness -and $PanelLog){& ".\$out" $PanelLog}
         elseif($Step0){& ".\$out" --step0}
+        elseif($Contact){& ".\$out" --contact}
         elseif($Long){& ".\$out" --long}
         else{& ".\$out"}
         if($LASTEXITCODE){throw "Async test failed for $entry"}
