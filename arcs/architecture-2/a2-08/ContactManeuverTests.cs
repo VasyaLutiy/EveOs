@@ -352,13 +352,13 @@ namespace EveOS
             Console.WriteLine("PASS "+Host+" contact: overview rows, "+gold.Count+" live samples, cursor on the table, fast speeds, covered digits");
         }
         // The General tab: up to twenty rows, a narrow Transversal column that
-        // cuts "1,073" to "1,07". Read by eye.
+        // cuts "1,073" to "1,07". Structures show dashes for speeds. Read by eye.
         static void GeneralRows(Func<Bitmap,string> across){
-            const string none="? ? ?; ",head=none+"13000 1090 -525; 13000 1246 -1138; 14000 1090 -1089; 15000 1074 -33; "+
-                "16000 1288 62; 19000 1344 -824; 20000 1348 -826; 21000 ",tail="; ? ? ?; ? ? ?; ? ? ?; ? ? ?";
+            const string head="12000 ? ?; 13000 1090 -525; 13000 1246 -1138; 14000 1090 -1089; 15000 1074 -33; "+
+                "16000 1288 62; 19000 1344 -824; 20000 1348 -826; 21000 ",tail="; 24000 ? ?; 29000 ? ?; 32000 ? ?; 36000 ? ?";
             Covered("general",head+"1090 -1038"+tail,"General, eight enemies");
             Covered("general-far","76000 1349 1497; 91000 943 1847; 93000 1099 1713; 98000 947 1829; 110000 1099 3044; "+
-                none+none+none+"115000 1099 2579; 116000 1099 2592; ? ? ?","General, selected row and a menu below");
+                "110000 ? ?; 113000 ? ?; 113000 ? ?; 115000 1099 2579; 116000 1099 2592; ? ? ?","General, selected row and a menu below");
             Action<string,string,string,Rectangle> transversal=(file,expected,name,hide)=>{
                 using(var panel=new Bitmap(RowRoot+file+".png")){
                     using(var g=Graphics.FromImage(panel))using(var brush=new SolidBrush(Color.FromArgb(1,1,1)))g.FillRectangle(brush,hide);
@@ -379,7 +379,7 @@ namespace EveOS
             Covered("general",head+"1090 ?"+tail,"tooltip on a leading digit in the tenth row",new Rectangle(386,395,10,14),1);
             Covered("general",head+"? -1038"+tail,"menu edge in the tenth row",new Rectangle(322,395,17,14),11,new Rectangle(339,395,2,14),20);
             Covered("general",head+"? -1038"+tail,"damaged digit in the tenth row",new Rectangle(350,400,3,3),41);
-            Console.WriteLine("PASS "+Host+" contact: General tab, enemies down to the eleventh row, cut and covered numbers unread");
+            Console.WriteLine("PASS "+Host+" contact: General tab, enemies and structures down to the fourteenth row, cut and covered numbers unread");
         }
         static void Captions(){
             Func<Bitmap,string> read=ship=>{
