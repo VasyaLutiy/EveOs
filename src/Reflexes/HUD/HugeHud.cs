@@ -22,12 +22,16 @@ namespace EveOS {
         internal readonly Slot MwdSlot, CloakSlot;
         internal readonly bool CompleteBank;
         internal readonly HugeGauge ShieldGauge,ArmorGauge,HullGauge;
+        internal readonly HugeCapacitor Charge;
         readonly Rectangle visibleBank;
 
         HugeHud(Point center,int[] pixels,HugeDial dial,HugeTooltip shield,HugeTooltip armor,Slot mwd,Slot cloak,Rectangle visible){
             Center=center;
             MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
-            Lit=Read(pixels,out Arcs);
+            Charge=HugeCapacitor.Read(pixels,W,dial);
+            // The pinned probes read only the sessions with the dial at one
+            // place. Where both see the wheel they give the same number.
+            Lit=Read(pixels,out Arcs)??Charge.Points;
             ShieldGauge=HugeGauge.Shield(pixels,W,dial,shield);
             ArmorGauge=HugeGauge.Armor(pixels,W,dial,armor);
             HullGauge=HugeGauge.Hull(pixels,W,dial);
@@ -42,6 +46,7 @@ namespace EveOS {
                 shieldArcWhitePct=ShieldArc.HasValue?(int?)Math.Round(ShieldArc.Value):null,
                 capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2],
                 defence=new {shield=ShieldGauge.Report(),armor=ArmorGauge.Report(),hull=HullGauge.Report()},
+                capacitor=Charge.Report(),
                 modules=new {completeBank=CompleteBank,mwd=MwdSlot.Report(),cloak=CloakSlot.Report()}};
         }
 

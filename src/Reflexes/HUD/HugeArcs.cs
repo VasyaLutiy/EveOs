@@ -268,5 +268,71 @@ namespace EveOS {
                 arcPct=Round(ArcPct),currentHp=Current,maximumHp=Maximum,tooltip=TooltipReason??"read"};
         }
     }
+
+    // The capacitor wheel: eight spokes of seven cells. Cells go out clockwise
+    // from the top spoke, in each spoke from the rim to the hub. The cells are
+    // found from the measured centre: a third of a pixel, the difference between
+    // two sessions, puts a pinned sample into the dark gap between two cells.
+    internal sealed class HugeCapacitor {
+        internal const int Spokes=8,PerSpoke=7,Total=Spokes*PerSpoke;
+        // The outermost lit cell blinks, half of every .77 s, unless all are lit.
+        // One frame may therefore show one cell less than the charge deserves.
+        internal readonly int? Cells;
+        internal readonly string Reason;
+        HugeCapacitor(int? cells,string reason){Cells=cells;Reason=reason;}
+        // The fewest cells on any recording. Below it the count is still a fact,
+        // the percent is not: nobody has seen how the client draws less.
+        internal const int Verified=36;
+        // One cell for the blink, one and a half for the unknown rounding.
+        const double Blur=2.7;
+        internal double? CellsPct {get{return Cells.HasValue?(double?)(Cells==Total?100:100*(Cells.Value+.75)/Total):null;}}
+        internal double? Pct {get{return Cells>=Verified?CellsPct:null;}}
+        internal double? Precision {get{return Pct.HasValue?(double?)(Cells==Total?1:Blur):null;}}
+        // Eight probes 9..30 px along each spoke. The two inner ones lie in the
+        // long cell at the hub, so this is the number the pinned probes gave.
+        internal int? Points {get{
+            if(!Cells.HasValue || Cells==0)return null;
+            return Cells.Value+(Cells.Value+PerSpoke-1)/PerSpoke;
+        }}
+        // Red minus blue of a lit cell grows from the hub to the rim.
+        static readonly int[] warmFrom={3,14,36,52,80,82,80,95},warmTo={12,30,60,90,115,128,130,145};
+        static int State(int[] p,int w,double x,double y,double s,double c,int probe){
+            double r=0,g=0,b=0,radius=9.2+3*probe;
+            for(int u=-2;u<=2;u++)for(int v=-2;v<=2;v++){
+                double px=x+(radius+u*.5)*s-v*.5*c,py=y+(radius+u*.5)*c+v*.5*s;
+                r+=HugeDial.Sample(p,w,px,py,16);g+=HugeDial.Sample(p,w,px,py,8);b+=HugeDial.Sample(p,w,px,py,0);
+            }
+            r/=25;g/=25;b/=25;
+            // An unlit cell is grey, not black. Black is something on top of it.
+            if(r>=28 && r<=58 && g>=28 && b>=28 && Math.Abs(r-g)<=6 && Math.Abs(r-b)<=8)return 0;
+            return r>=110 && r<=190 && r>=g && g>=b && r-b>=warmFrom[probe] && r-b<=warmTo[probe]?1:-1;
+        }
+        internal static HugeCapacitor Read(int[] p,int w,HugeDial dial){
+            if(dial==null)return new HugeCapacitor(null,"dial_unresolved");
+            int cells=0;
+            bool started=false;
+            for(int spoke=0;spoke<Spokes;spoke++){
+                double t=spoke*Math.PI/4,s=Math.Sin(t),c=-Math.Cos(t);
+                int lit=0;
+                bool ended=false;
+                for(int probe=0;probe<=PerSpoke;probe++){
+                    int state=State(p,w,dial.X,dial.Y,s,c,probe);
+                    if(state<0)return new HugeCapacitor(null,"covered");
+                    if(state==0)ended=true;
+                    else if(ended)return new HugeCapacitor(null,"uneven_cells");
+                    else lit++;
+                }
+                // One probe of the long cell cannot differ from the other.
+                if(lit==1 || (started && lit<=PerSpoke))return new HugeCapacitor(null,"uneven_cells");
+                if(lit>0){started=true;cells+=lit-1;}
+            }
+            return new HugeCapacitor(cells,cells<Verified?"capacitor_scale_unverified":null);
+        }
+        static double? Round(double? v){return v.HasValue?(double?)Math.Round(v.Value,1):null;}
+        internal object Report(){
+            return new {pct=Round(Pct),plusMinus=Round(Precision),reason=Reason,
+                cellsPct=Round(CellsPct),cells=Cells,cellsTotal=Total};
+        }
+    }
 }
 #endif

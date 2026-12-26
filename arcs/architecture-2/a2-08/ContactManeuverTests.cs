@@ -348,7 +348,38 @@ namespace EveOS
             Covered("fast","25000 ? 3793; 17000 1076 3719","one damaged digit",new Rectangle(345,226,3,3),41);
             foreach(int x in new[]{34,322,370})
                 Covered("fast","none","heading "+x+" hidden",new Rectangle(x,204,44,12),0);
+            GeneralRows(across);
             Console.WriteLine("PASS "+Host+" contact: overview rows, "+gold.Count+" live samples, cursor on the table, fast speeds, covered digits");
+        }
+        // The General tab: up to twenty rows, a narrow Transversal column that
+        // cuts "1,073" to "1,07". Read by eye.
+        static void GeneralRows(Func<Bitmap,string> across){
+            const string none="? ? ?; ",head=none+"13000 1090 -525; 13000 1246 -1138; 14000 1090 -1089; 15000 1074 -33; "+
+                "16000 1288 62; 19000 1344 -824; 20000 1348 -826; 21000 ",tail="; ? ? ?; ? ? ?; ? ? ?; ? ? ?";
+            Covered("general",head+"1090 -1038"+tail,"General, eight enemies");
+            Covered("general-far","76000 1349 1497; 91000 943 1847; 93000 1099 1713; 98000 947 1829; 110000 1099 3044; "+
+                none+none+none+"115000 1099 2579; 116000 1099 2592; ? ? ?","General, selected row and a menu below");
+            Action<string,string,string,Rectangle> transversal=(file,expected,name,hide)=>{
+                using(var panel=new Bitmap(RowRoot+file+".png")){
+                    using(var g=Graphics.FromImage(panel))using(var brush=new SolidBrush(Color.FromArgb(1,1,1)))g.FillRectangle(brush,hide);
+                    string seen=across(panel);
+                    Verify(seen==expected,"transversal "+name+": "+seen+" expected "+expected);
+                }
+            };
+            // Four cut numbers stay unread, 107 or 128 must never appear.
+            transversal("general","? 957 509 71 ? ? ? ? 335 ? ? ? ?","General, four cut numbers",Rectangle.Empty);
+            transversal("general-far","270 550 393 372 368 ? ? ? 606 585 ?","General, all whole",Rectangle.Empty);
+            transversal("general","? 957 509 71 ? ? ? ? ? ? ? ? ?","leading digit in the tenth row",new Rectangle(433,395,8,14));
+            // The wide table: a comma between two pixels, its tail on the next digit.
+            transversal("across","84 1758","four digits",Rectangle.Empty);
+            transversal("across","84 ?","four digits, the first one covered",new Rectangle(431,239,10,14));
+            // The tenth row: a tooltip on the minus and on the leading digit, the
+            // edge of a menu with the fill of the row, and a damaged digit.
+            Covered("general",head+"1090 ?"+tail,"tooltip on a minus",new Rectangle(380,395,7,14),1);
+            Covered("general",head+"1090 ?"+tail,"tooltip on a leading digit in the tenth row",new Rectangle(386,395,10,14),1);
+            Covered("general",head+"? -1038"+tail,"menu edge in the tenth row",new Rectangle(322,395,17,14),11,new Rectangle(339,395,2,14),20);
+            Covered("general",head+"? -1038"+tail,"damaged digit in the tenth row",new Rectangle(350,400,3,3),41);
+            Console.WriteLine("PASS "+Host+" contact: General tab, enemies down to the eleventh row, cut and covered numbers unread");
         }
         static void Captions(){
             Func<Bitmap,string> read=ship=>{
