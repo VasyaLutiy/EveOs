@@ -12,7 +12,7 @@ if($rows.Count -ne $summary.frames -or ($rows | Measure-Object bytes -Sum).Sum -
 Push-Location (Join-Path $PSScriptRoot '..\..\..\..\..\..')
 try{
     New-Item -ItemType Directory -Force -Path bin\huge-hud | Out-Null
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /define:DSCAN /r:System.Drawing.dll /optimize+ /warnaserror+ /out:bin\EveOS.HugeGauges.exe "$PSScriptRoot\HugeGauges.cs" src\Reflexes\HUD\HudLocator.cs src\Reflexes\HUD\HugeHud.cs
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /define:DSCAN /r:System.Drawing.dll /optimize+ /warnaserror+ /out:bin\EveOS.HugeGauges.exe "$PSScriptRoot\HugeGauges.cs" src\Reflexes\HUD\HudLocator.cs src\Reflexes\HUD\HugeArcs.cs src\Reflexes\HUD\HugeHud.cs
     if($LASTEXITCODE){throw 'Build failed'}
     $output=Join-Path $pwd "bin\huge-hud\$Id-gauges.csv"
     & .\bin\EveOS.HugeGauges.exe $recording $output "$PSScriptRoot\..\samples\G-hud.png"

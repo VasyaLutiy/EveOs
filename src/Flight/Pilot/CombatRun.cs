@@ -54,7 +54,7 @@ namespace EveOS
                     "The required WE field grants no input. No change, drone command or extra screenshot. "+
                     "Otherwise use only for authorized combat tasks. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
-                "Astero 317 only. On Huge a contact alone never grants movement. shieldPct is always null on Huge, expected and not a reason to stop. The operator watches shield. shieldArcWhitePct is approximate. "+
+                "Astero 317 only. On Huge a contact alone never grants movement. shieldPct is always null on Huge, expected and not a reason to stop. The operator watches shield. Read latest.huge.defence.shield.pct (plusMinus, reason if null). shieldArcWhitePct is approximate. "+
                 (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. "+
                     "Within an authorized combat task, to request one W or E on a tracked hostile contact, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame and change {objective:band,allowed:WE,contactRef}. Use contactRef from latest.overview.contacts, never a row or name. "+
                     "Then read maneuver. confirmed needs an observed mode change. On unconfirmed, contact_lost or inherited_mode_unverified reassess, never repeat automatically. input_closed means the live client accepts no reflex input yet. ")+
