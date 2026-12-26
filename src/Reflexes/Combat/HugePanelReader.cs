@@ -329,6 +329,7 @@ namespace EveOS {
                     bool selected=CombatVision.Highlight(frame,y);
                     bool player=readerVersion>=8 && icon==NpcIcon.Unknown && OverviewSensor.PlayerTriangle(frame,y);
                     var bracket=OverviewSensor.ReadBracket(frame,y);
+                    if(readerVersion>=12 && OverviewSensor.Flagged(frame,y))bracket=IncomingAggression.Unknown;
                     // Red corners mean aggression, whatever the icon inside.
                     bool hostile=icon!=NpcIcon.Unknown || readerVersion>=12 &&
                         (bracket==IncomingAggression.Aggressing || OverviewSensor.RedIcon(frame,y));

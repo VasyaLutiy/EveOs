@@ -99,6 +99,25 @@ namespace EveOS
                 for(int x=17;x<28;x++)for(int y=224;y<235;y++){int r=panel.GetPixel(x,y).R;panel.SetPixel(x,y,Color.FromArgb(r,r,r));}
                 Verify(table(panel,HugePanelReader.MotionReaderVersion).StartsWith("H 13000 180 213; H 13000 249"),"red corners around another icon");
             }
+            // The orange row of a flagged player, painted with its recorded
+            // colour. A grey icon stays grey, a red one stays red.
+            using(var panel=new Bitmap(RowRoot+"general.png")){
+                string before=table(panel,HugePanelReader.MotionReaderVersion);
+                Action<int> flag=row=>{
+                    for(int x=13;x<519;x++)for(int y=row-9;y<row+10;y++){
+                        var c=panel.GetPixel(x,y);
+                        double ink=Math.Max(c.R,Math.Max(c.G,c.B))/255.0;
+                        Func<int,int,int> mix=(fill,v)=>(int)(fill*(1-ink)+v);
+                        panel.SetPixel(x,y,Color.FromArgb(Math.Min(255,mix(133,c.R)),Math.Min(255,mix(50,c.G)),Math.Min(255,mix(5,c.B))));
+                    }
+                };
+                flag(229);flag(229+(int)(16*19.185));
+                string after=table(panel,HugePanelReader.MotionReaderVersion);
+                Verify(after.Replace(". ? ? ?; ","").Replace("; . ? ? ?","")==before && before.StartsWith("S 12000"),"a flagged row is no enemy: "+after);
+                int enemies=after.Count(c=>c=='H');
+                flag(229+(int)(2*19.185));
+                Verify(table(panel,HugePanelReader.MotionReaderVersion).Count(c=>c=='H')==enemies,"a red icon on such a row");
+            }
             using(var panel=new Bitmap(RowRoot+"hostile.png")){
                 same("archive reader",table(panel,11),String.Join("; ",Enumerable.Repeat(". ? ? ?",5)));
                 // The same picture in the colours of everything that is no enemy.
