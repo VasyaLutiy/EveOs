@@ -135,7 +135,8 @@ namespace EveOS
             }
             var box=Rectangle.FromLTRB(x+left,y+top,x+right+1,y+bottom+1+p.Bottom/2);
             if(width==1920 && height==1008 && dpi==120)
-                box=Rectangle.Union(box,Rectangle.Union(HugeHud.Region,HugeHud.Bank));
+                foreach(var part in new[]{HugeHud.Region,HugeHud.Bank,HugeTooltip.Area(HugeTooltip.Shield),HugeTooltip.Area(HugeTooltip.Armor)})
+                    box=Rectangle.Union(box,part);
             return Rectangle.Intersect(new Rectangle(0,0,width,height),box);
         }
         // Called under deviceGate inside the verified Session, never rebind the window.
