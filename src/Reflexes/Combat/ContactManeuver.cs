@@ -219,7 +219,7 @@ namespace EveOS
             clickAt=at;
             captureToClick=(int)(at-captured);
             string failure=Send(frame,captured,"click",new Map{
-                {"kind","left"},{"x",TypeX},{"y",row},{"moveAway",true},{"waitAfterMs",0},
+                {"kind","left"},{"x",TypeX},{"y",row},{"moveAway",false},{"waitAfterMs",0},
                 {"regions",new object[]{new Map{{"name","Type"},{"x",1570},{"y",row-8},{"width",76},{"height",16}}}}});
             if(failure!=null)return Finish("rejected",failure);
             key=wanted;modeBefore=mode;clickedRow=row;

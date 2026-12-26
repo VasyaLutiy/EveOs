@@ -34,7 +34,6 @@ namespace EveOS
         // What the client writes instead of the caption while E is held.
         internal bool Hint,HintStays;
         readonly List<Bitmap> frames=new List<Bitmap>();
-        internal bool Frozen;
 
         // The client highlights a selected row. Remove only that uniform
         // background for the unselected copy, glyphs and icon stay intact.
@@ -59,9 +58,6 @@ namespace EveOS
                 g.FillRectangle(Brushes.Black,1376,220,544,95);
                 for(int i=0;i<Rows.Count;i++)
                     using(var panel=new Bitmap(Root+Rows[i].Source+"-panel.png"))Row(board,panel,229+19*i,Rows[i]==Selected);
-                // Live headings of a table frozen by the cursor, with its padlock.
-                if(Frozen)using(var under=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/rows/padlock.png"))
-                    g.DrawImage(under,new Rectangle(1376,200,544,18),0,200,544,18,GraphicsUnit.Pixel);
                 if(!Headings)g.FillRectangle(Brushes.Black,1376,204,544,12);
             }
             if(Hint)using(var g=Graphics.FromImage(board))using(var keep=new Bitmap(Root+"N120-hud.png")){
@@ -93,7 +89,7 @@ namespace EveOS
         internal readonly TargetSelector Tracker=new TargetSelector();
         readonly PilotChannel channel;
         internal ContactManeuver Order;
-        internal int Clicks,GestureMs=450,FrozenFrames;
+        internal int Clicks,GestureMs=450;
         internal long Now=1000;
         internal bool Current=true;
         internal Action BeforePress,AfterClick;
@@ -123,10 +119,6 @@ namespace EveOS
         internal string Step(int age=330,int idle=5){
             Now+=idle;
             long captured=Now;
-            var at=Panel.ReadCursor();
-            bool frozen=Session.OverviewTable.Contains((int)at["x"],(int)at["y"]);
-            if(frozen)FrozenFrames++;
-            if(frozen!=Scene.Frozen){Scene.Frozen=frozen;dirty=true;}
             if(dirty){Panel.TestBoard=Scene.Draw();dirty=false;}
             var shot=AsyncCombatTests.Meta(channel.Call("screenshot",new Map{{"format","png"}}));
             Seen=HugePanelReader.ReadFull(Panel.TestBoard);
@@ -683,7 +675,6 @@ namespace EveOS
                 Is(b,"expired",0,"","wrong inherited setpoint, order expires without input");
             }
             ClosedClient();
-            CursorRetreat();
             ContactDial();
             ContactProtocol();
             CardProtocol();
@@ -725,130 +716,6 @@ namespace EveOS
                         "closed card "+Json.Encode(card.Report()));
                 }
                 Console.WriteLine("PASS "+Host+" contact: a real device stays closed, proposal only");
-            }
-        }
-
-        // Put the operator's hand on the mouse without passing the input lease.
-        static void Hand(Demo panel,Point to){
-            const BindingFlags f=BindingFlags.Instance|BindingFlags.NonPublic;
-            typeof(Demo).GetField("x",f).SetValue(panel,to.X);
-            typeof(Demo).GetField("y",f).SetValue(panel,to.Y);
-        }
-        static Point At(Demo panel){
-            var c=panel.ReadCursor();
-            return new Point((int)c["x"],(int)c["y"]);
-        }
-        // The client stops sorting Overview under the cursor.
-        static void CursorRetreat(){
-            ContactScene.Npc a;
-            Verify(Session.OpenSpace==CardManeuver.Space,"one open space for both gestures");
-            using(var b=new ContactBench("Approach",a=ContactScene.Far(),ContactScene.Near())){
-                Hand(b.Panel,new Point(1700,400));
-                b.Idle(2);
-                Verify(b.FrozenFrames==2 && b.Seen.Contacts!=null && b.Seen.Contacts.Length==2 &&
-                    b.Seen.Contacts.All(c=>c.Distance.HasValue && c.Radial.HasValue),"numbers of a frozen table");
-                Hand(b.Panel,new Point(900,400));
-                b.Assign(a);
-                b.Until("selecting");
-                Verify(At(b.Panel)==Session.OpenSpace,"cursor after the click "+At(b.Panel));
-                b.Until("confirmed");
-                Verify(b.FrozenFrames==2,"table frozen by our own click");
-                Is(b,"confirmed",1,"W","own click leaves Overview, the table never freezes");
-            }
-            using(var b=new ContactBench("Approach",a=ContactScene.Far())){
-                b.Assign(a);
-                b.AfterClick=()=>Hand(b.Panel,new Point(700,500));
-                b.Until("rejected");
-                Verify(b.Order.Detail=="pointer_moved" && At(b.Panel)==new Point(700,500),"operator's mouse "+At(b.Panel));
-                Is(b,"rejected",1,"","operator takes the mouse after the click, cursor untouched, no key");
-            }
-            PilotClicks();
-        }
-        // The same tool for the pilot's own clicks.
-        static void PilotClicks(){
-            Point row=new Point(1500,248),stay;
-            Func<Demo,PilotChannel,Point,Map,Map> act=(panel,channel,at,extra)=>{
-                var args=new Map{{"sessionId",channel.SessionId},{"operationId",Guid.NewGuid().ToString("N")},{"x",at.X},{"y",at.Y},{"waitAfterMs",0}};
-                string tool=extra.ContainsKey("toX")?"drag":extra.ContainsKey("command")?"shortcut":"click";
-                if(tool=="click")args["kind"]="left";
-                var source=new Map{{"format","png"}};
-                foreach(var e in extra)if(e.Key=="regions")source["regions"]=e.Value;else args[e.Key]=e.Value;
-                args["sourceFrameId"]=Meta(channel.Call("screenshot",source))["frameId"];
-                return Meta(channel.Call(tool,args));
-            };
-            var crop=new object[]{new Map{{"name","Row"},{"x",1376},{"y",220},{"width",544},{"height",60}}};
-            var cases=new[]{
-                new {Name="row",At=row,Extra=new Map(),End=Session.OpenSpace},
-                new {Name="row from a crop",At=row,Extra=new Map{{"regions",crop}},End=Session.OpenSpace},
-                new {Name="tab",At=new Point(1693,180),Extra=new Map(),End=Session.OpenSpace},
-                new {Name="moveAway=true",At=row,Extra=new Map{{"moveAway",true}},End=Session.OpenSpace},
-                new {Name="moveAway=false",At=row,Extra=new Map{{"moveAway",false}},End=row},
-                new {Name="right",At=row,Extra=new Map{{"kind","right"}},End=row},
-                new {Name="double",At=row,Extra=new Map{{"kind","double"}},End=row},
-                new {Name="Ctrl",At=row,Extra=new Map{{"modifier","Ctrl"}},End=Session.OpenSpace},
-                new {Name="Ctrl moveAway=false",At=row,Extra=new Map{{"modifier","Ctrl"},{"moveAway",false}},End=row},
-                new {Name="lock",At=row,Extra=new Map{{"command","lock_target"}},End=Session.OpenSpace},
-                new {Name="unlock, two keys",At=row,Extra=new Map{{"command","unlock_target"}},End=Session.OpenSpace},
-                new {Name="lock in space",At=new Point(400,400),Extra=new Map{{"command","lock_target"}},End=new Point(400,400)},
-                new {Name="orbit on a card",At=new Point(1469,38),Extra=new Map{{"command","orbit"}},End=new Point(1469,38)},
-                new {Name="drag",At=row,Extra=new Map{{"toX",1600},{"toY",248}},End=new Point(1600,248)},
-                new {Name="title bar menu",At=new Point(1861,158),Extra=new Map(),End=new Point(1861,206)},
-                new {Name="Selected Item",At=new Point(1600,60),Extra=new Map(),End=new Point(1600,108)},
-                new {Name="space",At=new Point(400,400),Extra=new Map(),End=new Point(400,448)}};
-            foreach(int height in new[]{1008,1040})foreach(var c in cases){
-                if(height!=1008 && c.Extra.ContainsKey("regions"))continue;
-                using(var owner=new InputAuthority(5000)){
-                    var panel=new Demo{Width=1920,Height=height,TestDpi=120};
-                    var channel=owner.Grant("demo",1,"cursor","test",panel);
-                    var end=height!=1008 && c.End==Session.OpenSpace?
-                        new Point(c.At.X,c.At.Y+(c.Extra.ContainsKey("modifier") || c.Extra.ContainsKey("command")?0:48)):c.End;
-                    // Demo reports every release. The cursor must still be there.
-                    int ups=0;
-                    panel.AfterEffect=(kind,code)=>{
-                        if(!kind.EndsWith(".up"))return;
-                        ups++;
-                        if(!c.Extra.ContainsKey("toX"))Verify(At(panel)==c.At,c.Name+" moved before "+kind);
-                    };
-                    var done=act(panel,channel,c.At,c.Extra);
-                    Verify(Equals(done.Get("inputCompleted"),true) && At(panel)==end,
-                        c.Name+" "+height+" ended at "+At(panel)+" "+Json.Encode(done));
-                    Verify(ups==(c.Name=="double" || c.Name=="lock" || c.Name=="lock in space" || c.Name=="orbit on a card" ||
-                        c.Name.StartsWith("Ctrl")?2:c.Name.StartsWith("unlock")?3:1) && !panel.Held(1) && !panel.Held(16) && !panel.Held(17),
-                        c.Name+" releases "+ups);
-                    // One jump. A path across the screen would hover other panels.
-                    if(end==Session.OpenSpace)Verify(Equals(done["movedAway"],true) &&
-                        Equals(done["moveAwayMotion"].AsMap()["completedMoves"],1),"one jump "+Json.Encode(done));
-                }
-            }
-            Console.WriteLine("PASS "+Host+" cursor: left click and lock leave Overview after every release, right, double, drag, moveAway=false and other panels unchanged");
-            // A lock can be interrupted under its key or right after it.
-            foreach(string moment in new[]{"click button.up","lock button.up","lock key.up"})
-            foreach(string why in new[]{"operator","focus","revoked"}){
-                bool locks=moment.StartsWith("lock");
-                using(var owner=new InputAuthority(5000)){
-                    var panel=new Demo{Width=1920,Height=1008,TestDpi=120};
-                    var channel=owner.Grant("demo",1,"cursor","test",panel);
-                    Thread other=null;
-                    stay=why=="operator"?new Point(1510,250):row;
-                    panel.AfterEffect=(kind,code)=>{
-                        if(!moment.EndsWith(kind))return;
-                        if(why=="operator")Hand(panel,stay);
-                        if(why=="focus")panel.InBackground=true;
-                        if(why=="revoked"){
-                            other=new Thread(owner.TakeOver);other.Start();
-                            SpinWait.SpinUntil(()=>owner.Mode!=ControlMode.Pilot,2000);
-                        }
-                    };
-                    long before=owner.Effects;
-                    var done=act(panel,channel,row,locks?new Map{{"command","lock_target"}}:new Map());
-                    if(other!=null)other.Join();
-                    string reason=why=="operator"?"pointer_moved":why=="focus"?"focus_or_geometry_changed":"cancelled";
-                    // Move, the key of a lock and button down. A retreat would be one more.
-                    Verify(done.Str("reason")==reason && Equals(done["completedClicks"],1) && Equals(done["releaseSucceeded"],true) &&
-                        At(panel)==stay && owner.Effects-before==(locks?3:2) && !panel.Held(1) && !panel.Held(17),
-                        moment+" retreat after "+why+" at "+At(panel)+" effects="+(owner.Effects-before)+" "+Json.Encode(done));
-                }
-                Console.WriteLine("PASS "+Host+" cursor: "+moment+", "+why+" stops the retreat, nothing held");
             }
         }
 
@@ -994,7 +861,7 @@ namespace EveOS
             return state.Get("maneuver")==null?null:state["maneuver"].AsMap().Str("status");
         }
         static void ContactProtocol(){
-            foreach(string action in new[]{"none","slow","stop","focus","mouse"}){
+            foreach(string action in new[]{"none","stop","focus"}){
                 using(var scene=new ContactScene())
                 using(var t=new AsyncCombatTests(false,true)){
                     scene.Rows.Add(ContactScene.Far());
@@ -1002,9 +869,6 @@ namespace EveOS
                     int y=0;
                     t.panel.AfterEffect=(kind,code)=>{
                         if(kind=="button.down"){y=(int)t.panel.ReadCursor()["y"];scene.Click(y);t.panel.TestBoard=scene.Draw();}
-                        // The source frame grows too old for a press, not for the retreat.
-                        if(kind=="button.down" && action=="slow")Thread.Sleep(500);
-                        if(kind=="button.up" && action=="mouse")Hand(t.panel,new Point(700,500));
                         if(kind=="button.up" && action=="stop")t.jobs.Current.Stop("requested");
                         if(kind=="button.up" && action=="focus")t.panel.InBackground=true;
                         if(kind=="key.down"){t.keys.Add(code);if(code==87){scene.Hud="Orbit";t.panel.TestBoard=scene.Draw();}}
@@ -1030,18 +894,12 @@ namespace EveOS
                         Verify(t.Engage(s,999,"lost",2).Str("state")=="queued","second order");
                         t.Wait(x=>Maneuver(x)=="contact_lost");
                         Verify(t.keys.Count==1 && t.Read().Str("state")=="running","unknown contact must not stop tracking");
-                        Verify(At(t.panel)==Session.OpenSpace,"host retreat");
-                    }else if(action=="slow"){
-                        t.Wait(x=>Maneuver(x)=="confirmed");
-                        Verify(At(t.panel)==Session.OpenSpace && t.keys.SequenceEqual(new[]{87}),"slow retreat");
                     }else t.jobs.Current.Join();
                     var end=t.End();
                     var result=end["result"].AsMap();
-                    if(action=="stop" || action=="focus" || action=="mouse")
-                        Verify(At(t.panel)==(action=="mouse"?new Point(700,500):new Point(1608,y)),action+" moved the cursor to "+At(t.panel));
-                    Verify(action=="none" || action=="slow"?result.Get("timing")!=null && Equals(result["shadowOnly"],false):t.keys.Count==0,
+                    Verify(action=="none"?result.Get("timing")!=null && Equals(result["shadowOnly"],false):t.keys.Count==0,
                         action+" "+Json.Encode(end.Get("maneuver")));
-                    Console.WriteLine("PASS "+Host+" contact: host run, "+(action=="none"?"one W, idempotent orders":action=="slow"?"slow click, cursor still leaves":action+" after click, no key, cursor stays"));
+                    Console.WriteLine("PASS "+Host+" contact: host run, "+(action=="none"?"one W, idempotent orders":action+" after click, no key"));
                 }
             }
         }
