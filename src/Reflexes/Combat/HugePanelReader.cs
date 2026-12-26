@@ -303,7 +303,12 @@ namespace EveOS {
                 Require(panel.Width==544 && panel.Height==610,"Expected Panel (1376,0,544,610)");
                 var b=new Raster(panel);
                 var a=Locate(b);
-                if(a==null || a.Row<178 || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0))return null;
+                bool typed=true;
+                if(a==null || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0)){
+                    a=readerVersion>=10?HugeOverview.LocateColumns(refs,b.View()):null;
+                    typed=a!=null && a.TypeSeen(b.View());
+                }
+                if(a==null || a.Row<178)return null;
                 layout=a;velocityDx=a.Left;
                 selectedKm=ReadInteger(Selected(b,0,a.Row));
                 // The PNG may carry 120 dpi while the reconstruction uses 96 dpi.
@@ -319,7 +324,7 @@ namespace EveOS {
                     var c=new OverviewContact{Row=y,Icon=icon,Selected=selected,PlayerOutline=player,
                         Bracket=OverviewSensor.ReadBracket(frame,y)};
                     if(icon!=NpcIcon.Unknown || player){
-                        if(readerVersion>=6)c.TypeMark=OverviewSensor.ReadType(frame,y);
+                        if(readerVersion>=6)c.TypeMark=typed?OverviewSensor.ReadType(frame,y):new byte[0];
                         int? km=ReadInteger(Distance(b,0,y));
                         if(km>0 && km<=500)c.Distance=km*1000;
                         else if(readerVersion>=5 && !km.HasValue)c.Distance=readerVersion>=6?Metres6(b,y):Metres(b,y);
@@ -331,6 +336,16 @@ namespace EveOS {
                             c.Radial=c.Radial??JoinedThousands(b,a.Left,y,true);
                             c.Velocity=c.Velocity??JoinedThousands(b,a.Left,y,false);
                         }
+                        if(readerVersion>=10){
+                            // A whole cell matched pixel by pixel outranks a reading
+                            // of its separate silhouettes. Without that match a
+                            // silhouette counts only on an uncovered cell.
+                            int dx=a.Left;
+                            c.Distance=GridDistance(b,a.Row,y)??(Uncovered(b,GridLeft,95,y)?c.Distance:null);
+                            c.Velocity=GridSpeed(b,dx,a.Row,y,false)??(Uncovered(b,dx+319,dx+366,y)?c.Velocity:null);
+                            c.Radial=GridSpeed(b,dx,a.Row,y,true)??(Uncovered(b,dx+370,dx+422,y)?c.Radial:null);
+                            c.Transversal=GridTransversal(b,dx,a.Row,y);
+                        }
                     }
                     rows.Add(c);
                 }
@@ -341,7 +356,7 @@ namespace EveOS {
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=9;
+        internal const int MotionReaderVersion=10;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
