@@ -6,15 +6,20 @@ namespace EveOS
 {
     // "Do not let anyone closer than N km", rule one: being chased. Decision
     // only: no pixels, no clock, no input. It is not wired into any mission.
-    // Every Overview row given here counts as an enemy, the caller filters.
+    // Every Overview row given here counts as an enemy, the caller filters with
+    // Enemies. A tab shows only what its filter lists, so an empty table never
+    // means that nobody is there.
     //
     // Names repeat, so identity is run-local:
     // - An enemy is its distance carried forward by radial speed. The selection
     //   highlight decides between two that pass within 500 m. Otherwise the
     //   identity ends instead of being guessed.
-    // - A maneuver is addressed to the row selected when its caption appears,
-    //   both for a bare key and for a click on a card. A selection that changes
-    //   later may or may not be a new order, so the addressee becomes unknown.
+    // - A click on a row or a card gives the order and moves the selection. An
+    //   order from the menu of a card leaves another row selected (recorded).
+    //   So the selected row is the addressee only if the client asked for a
+    //   target before, if the selection moved there with the order, or if the
+    //   only locked card is its. A selection that changes later may be a new
+    //   order, so the addressee becomes unknown.
     // - A card belongs to an enemy when its late distance fits only that one.
     sealed class ChaseRule
     {
@@ -25,8 +30,10 @@ namespace EveOS
         internal const int TickMs=1000;
         // Activation was confirmed 1,922 ms after the key (#31).
         internal const int MwdStartMs=2000;
-        // One cycle. It ends by itself (operator, 9.9-11.7 s of glow recorded).
-        internal const int CycleMs=10000;
+        // One cycle. With auto-repeat off it ends by itself, and the icon glowed
+        // for 9.9-11.7 s. A longer glow without a gap is auto-repeat, where a
+        // second press switches the MWD off. A short glow proves nothing.
+        internal const int CycleMs=10000,RepeatMs=12500;
         // Below the 219 m/s of a cruising NPC, above radial noise around zero.
         internal const int MinClosing=150;
         // One capacitor limit for every MWD press, as in CombatExecutor.
@@ -44,10 +51,6 @@ namespace EveOS
         internal const int CardLagMs=2500;
         // Advantage before another enemy becomes the threat, as in PveManeuver.
         internal const int SwitchM=2000;
-        // CardManeuver waits 2.5 s for the HUD, then two more frames.
-        internal const int KeepRepeatMs=4000;
-        // The pilot needs 5-8 s to think. Do not repeat the same news sooner.
-        internal const int TellRepeatMs=10000;
         // Closing faster than the enemy flies is our own speed. Radial and
         // Velocity repaint apart, so it has to last two radial periods.
         internal const int OwnShareMps=100,TowardMs=2000;
@@ -55,7 +58,18 @@ namespace EveOS
         // margin only for two enemies within 500 m of each other.
         const int IdentityMarginM=1500,SelectionM=2000;
 
+        // Any order moves the ship. One slower than this part of its cruise
+        // speed long after the last caption follows none.
+        internal const int StandPart=10;
+
         internal enum Act { None, Keep, Mwd, TellPilot }
+        internal enum Propulsion { Unknown, Mwd, Afterburner }
+
+        // Stations, gates, structures and wrecks have other icons. Null rows
+        // stay null, an enemy whose icon is covered is missing here.
+        internal static OverviewContact[] Enemies(OverviewContact[] rows){
+            return rows==null?null:rows.Where(r=>r.Icon!=NpcIcon.Unknown).ToArray();
+        }
 
         internal sealed class Intent {
             internal Intent(){LimitM=30000;AllowKeep=AllowMwd=true;}
@@ -64,6 +78,11 @@ namespace EveOS
             internal bool AllowMwd {get;set;}
             // What this ship does without MWD. The caller has to know its ship.
             internal int CruiseMps {get;set;}
+            // A scrambler switches an MWD off, not an afterburner.
+            internal Propulsion Propulsion {get;set;}
+            // A setting of the module in the client, null when nobody told. The
+            // operator keeps it off: each further cycle is decided here.
+            internal bool? MwdAutoRepeat {get;set;}
             // On the clock of the captures.
             internal long Until {get;set;}
         }
@@ -73,10 +92,8 @@ namespace EveOS
             internal OverviewContact[] Rows {get;set;}
             internal TargetCard[] Cards {get;set;}
             internal string Mode {get;set;}
-            // The caption was read and names none of Q, W and E: aligning,
-            // stopping. False is not "no", see Mode. No enemy is addressed.
-            internal bool OtherOrder {get;set;}
-            internal string Order {get{return Mode??(OtherOrder?"other":null);}}
+            // Tells another order, which addresses no enemy, from an unread one.
+            internal HugePanelReader.CaptionState Caption {get;set;}
             internal int? RangeKm {get;set;}
             internal int? OwnMps {get;set;}
             internal bool? MwdOn {get;set;}
@@ -92,8 +109,12 @@ namespace EveOS
             // False when Enemy is only the nearest or the unread one.
             internal bool IsThreat;
             internal string ClosingFrom,EnemyFrom,OrderOn="unknown";
-            // When the next press is possible, null when it already is.
+            // off, cycle, on or unread. When the next press is possible, null
+            // when it already is or when nobody can tell: with auto-repeat on
+            // or unknown a lit MWD does not end by itself.
+            internal string Mwd="unread";
             internal long? MwdReadyAt;
+            internal bool? MwdAutoRepeat;
             // No reading gives a bearing. Only our own share of the closing
             // speed can prove that the ship flies towards another enemy.
             internal string Direction="unknown";
@@ -101,7 +122,7 @@ namespace EveOS
                 return new {act=Act.ToString(),reason=Reason,atMs=At,enemyRef=Enemy,cardRef=CardRef,slot=Slot,
                     distanceM=DistanceM,closingMps=ClosingMps,closingFrom=ClosingFrom,forecastM=ForecastM,
                     enemyMps=EnemyMps,enemyFrom=EnemyFrom,ownMps=OwnMps,
-                    mwdReadyAtMs=MwdReadyAt,rangeM=RangeM,orderOn=OrderOn,direction=Direction};
+                    mwd=Mwd,mwdReadyAtMs=MwdReadyAt,mwdAutoRepeat=MwdAutoRepeat,rangeM=RangeM,orderOn=OrderOn,direction=Direction};
             }
         }
         // What the rule thought, for a later summary to the pilot. A Decision is
@@ -120,7 +141,9 @@ namespace EveOS
             internal long ReadAt,SpeedAt;
             internal int? Speed,Closing;
             internal string From;
-            internal long? TowardSince;
+            internal long? TowardSince,ApartSince;
+            // What was already proposed about this dash.
+            internal readonly HashSet<string> Said=new HashSet<string>();
             internal readonly List<KeyValuePair<long,int>> Past=new List<KeyValuePair<long,int>>();
             internal int Forecast(int ms){return Distance-(int)((long)(Closing??0)*ms/1000);}
         }
@@ -130,20 +153,27 @@ namespace EveOS
         // Card reference to enemy reference.
         readonly Dictionary<int,int> links=new Dictionary<int,int>();
         List<Track> tracks=new List<Track>();
+        // Enemies whose identity ended a moment ago.
+        readonly List<Track> ended=new List<Track>();
         int nextRef;
         long? last;
         long rowsAt;
 
-        string mode;
+        // The order of this frame, null when unread, and the last known one.
+        string order,mode;
         long modeAt,ownAt;
         int? rangeKm,addressee,settling,own,selection;
-        long? fleeingSince,cycleAt,pressedAt;
-        bool lit,askedKeep;
+        long? fleeingSince,cycleAt,pressedAt,burnAt,litAt,endedAt,askedAt;
+        bool lit,askedKeep,saidBurning,saidRepeat,selectionRead,settleLate;
+        bool? autoRepeat;
 
-        string wanted,picture,told;
-        long wantedAt,toldAt,keepAt;
-        long? issuedAt,selectedAt;
-        int? kept;
+        // The enemy that chases the ship under its Keep, seen on two pictures.
+        int? chaser;
+        string chasePicture;
+
+        string wanted,picture;
+        long wantedAt,wantedSeen;
+        long? issuedAt,selectedAt,movedAt;
 
         internal const int RecordLimit=256;
         readonly Queue<Record> records=new Queue<Record>();
@@ -163,7 +193,7 @@ namespace EveOS
 
         internal ChaseRule(Intent order){
             if(order==null || order.LimitM<=0 || order.CruiseMps<=0)throw new ArgumentException("invalid_intent");
-            intent=order;
+            intent=order;autoRepeat=order.MwdAutoRepeat;
         }
 
         // Module icon brightness of the recordings: 68 idle, 79 under the mouse,
@@ -178,6 +208,12 @@ namespace EveOS
             if(!links.TryGetValue(cardRef,out enemy))return;
             mode="E";addressee=enemy;settling=null;fleeingSince=null;
             issuedAt=at;wanted=null;
+            KeepFailed();
+        }
+        // One dash asks for Keep once. Only the caller knows that the gesture
+        // did not work out and that it is worth another proposal.
+        internal void KeepFailed(){
+            foreach(var t in tracks.Concat(ended))t.Said.Remove("Keep");
         }
 
         internal Proposal Observe(Observation o){
@@ -189,19 +225,31 @@ namespace EveOS
             else if(o.At-ownAt>GapMs)own=null;
             Track[] seen=null;
             if(o.Rows!=null)seen=FollowRows(o.Rows,o.At);
-            else if(o.At-rowsAt>GapMs)tracks.Clear();
+            else if(o.At-rowsAt>GapMs){ended.AddRange(tracks);tracks.Clear();}
+            order=o.Mode;
+            if(order==null && o.Caption==HugePanelReader.CaptionState.Other)order="other";
+            // The client hides the caption of a ship that stands still.
+            if(order==null && !Asking(o) && !Bridged(o) && own*StandPart<intent.CruiseMps)order="none";
             FollowOrder(o,seen);
             FollowCards(o);
             var p=Evaluate(o,seen);
             p.At=o.At;p.OwnMps=own;
             long? ready=pressedAt>cycleAt || !cycleAt.HasValue?pressedAt+CycleMs:cycleAt+CycleMs;
-            p.MwdReadyAt=ready>o.At?ready:null;
-            bool nobody=p.Reason=="nobody_closing" || p.Reason=="no_enemies" || p.Reason=="far_enough";
+            p.MwdReadyAt=ready>o.At && (!lit || autoRepeat==false)?ready:null;
+            p.MwdAutoRepeat=autoRepeat;
+            p.Mwd=!o.MwdOn.HasValue?"unread":o.MwdOn.Value?"on":ready>o.At?"cycle":"off";
+            bool nobody=p.Reason=="nobody_closing" || p.Reason=="far_enough" || p.Reason=="clear";
             if(nobody?threatRef.HasValue:p.IsThreat && p.Enemy!=threatRef){
                 int? before=threatRef;
                 threatRef=nobody?null:p.Enemy;
                 Note(Kind.Threat,p,before);
                 records.Last().Enemy=threatRef;
+            }
+            // Never instead of a proposal. Nobody but the pilot may switch it off.
+            if(p.Act==Act.None && seen!=null && o.MwdOn==true && autoRepeat==true){
+                if(intent.MwdAutoRepeat!=true && !saidRepeat)Say(p,"mwd_auto_repeat");
+                else if(!saidBurning && seen.Length>0 && !p.IsThreat && seen.All(t=>t!=null && t.ReadAt==o.At && t.Distance>=intent.LimitM))
+                    Say(p,"mwd_keeps_running");
             }
             p=Confirm(p,o,gap);
             string now=p.Act+"/"+p.Reason+"/"+p.Enemy;
@@ -210,40 +258,60 @@ namespace EveOS
             return p;
         }
 
-        // Two different pictures must ask for the same thing about one enemy.
+        // Two different pictures must ask for the same thing about one enemy. An
+        // unread frame between them neither confirms nor contradicts.
         Proposal Confirm(Proposal p,Observation o,bool gap){
-            if(p.Act==Act.None){wanted=null;return p;}
-            string key=p.Act+"/"+p.Enemy+"/"+p.CardRef+(p.Act==Act.TellPilot?p.Reason:"");
+            if(p.Act==Act.None){
+                if(!p.Reason.EndsWith("_unread"))wanted=null;
+                return p;
+            }
+            // The chase was confirmed while the last cycle burned. The ship loses
+            // half of its speed within two seconds, one fresh frame is enough.
+            if(p.Reason=="next_cycle" && chaser==p.Enemy && !(o.At-issuedAt<TickMs)){
+                pressedAt=o.At;
+                return p;
+            }
+            string news=p.Act==Act.TellPilot?p.Reason:p.Act.ToString();
+            // Identities do not last in a crowd. That somebody comes, does.
+            string key=news+(p.Act==Act.TellPilot?"":"/"+p.Enemy+"/"+p.CardRef);
             string now=String.Join(";",o.Rows.Select(r=>r.Distance+","+r.Velocity+","+r.Radial+","+r.Selected));
-            if(gap || key!=wanted){
+            bool again=!gap && key==wanted && o.At-wantedSeen<=GapMs;
+            wantedSeen=o.At;
+            if(!again){
                 wanted=key;picture=now;wantedAt=o.At;
                 return Hold(p,"confirm_again");
             }
             if(now==picture && o.At-wantedAt<RefreshMs)return Hold(p,"confirm_again");
-            if(p.Act==Act.Mwd && o.At-issuedAt<TickMs)return Hold(p,"course_correcting");
-            if(p.Act==Act.Keep){
-                if(kept==p.Enemy && o.At-keepAt<KeepRepeatMs && !(issuedAt>keepAt))return Hold(p,"keep_proposed");
-                kept=p.Enemy;keepAt=o.At;
+            if(p.Act==Act.Mwd){
+                if(o.At-issuedAt<TickMs)return Hold(p,"course_correcting");
+                pressedAt=o.At;
+                return p;
             }
-            if(p.Act==Act.Mwd)pressedAt=o.At;
-            if(p.Act==Act.TellPilot){
-                // This one is about the order, not about the enemy. Say it once.
-                if(p.Reason=="keep_target_unknown"){
-                    if(askedKeep)return Hold(p,"told");
-                    askedKeep=true;
-                }
-                if(told==key && o.At-toldAt<TellRepeatMs)return Hold(p,"told");
-                told=key;toldAt=o.At;
+            if(news=="mwd_auto_repeat"){saidRepeat=true;return p;}
+            if(news=="mwd_keeps_running"){saidBurning=true;return p;}
+            var enemy=tracks.First(t=>t.Ref==p.Enemy);
+            // This one is about the order, not about the enemy. Say it once.
+            if(news=="keep_target_unknown"){
+                if(askedKeep || enemy.Said.Contains("Keep"))return Hold(p,"told");
+                askedKeep=true;
             }
+            if(!enemy.Said.Add(news))return Hold(p,p.Act==Act.Keep?"keep_proposed":"told");
+            // One message covers everybody who comes at that moment.
+            if(news=="not_locked")foreach(var t in tracks.Where(t=>t.Closing>=MinClosing && t.Forecast(TurnMs)<intent.LimitM))t.Said.Add(news);
             return p;
         }
         static Proposal Hold(Proposal p,string reason){p.Act=Act.None;p.Reason=reason;return p;}
+
+        // The client waits for a target, somebody is giving an order right now.
+        static bool Asking(Observation o){return o.Caption==HugePanelReader.CaptionState.Prompt;}
+        // The caption was read a moment ago.
+        bool Bridged(Observation o){return mode!=null && o.At-modeAt<=GapMs;}
 
         Proposal Evaluate(Observation o,Track[] seen){
             var p=new Proposal();
             if(o.At>=intent.Until)return Hold(p,"intent_expired");
             if(seen==null)return Hold(p,"overview_unread");
-            if(seen.Length==0)return Hold(p,"no_enemies");
+            if(seen.Length==0)return Hold(p,"no_rows_visible");
             // An unread row could be the nearest one.
             if(seen.Any(t=>t==null || o.At-t.ReadAt>GapMs))return Hold(p,"distance_unread");
 
@@ -254,6 +322,19 @@ namespace EveOS
                 .OrderBy(t=>t.Distance<=intent.LimitM?0:(double)(t.Distance-intent.LimitM)/t.Closing.Value)
                 .ThenBy(t=>t.Forecast(TurnMs)).ToArray();
             var threat=coming.FirstOrDefault();
+            var ahead=fleeing?coming.FirstOrDefault(t=>t!=ordered && t.TowardSince.HasValue &&
+                o.At-t.TowardSince>=TowardMs && t.Forecast(TurnMs)<intent.LimitM):null;
+            // A cycle has just ended. The distance still grows, but only by the
+            // speed that is now being lost. Decide again before it is gone.
+            if(ahead==null && ordered!=null && order!=null && (threat==null || threat==ordered) &&
+                ordered.Speed>intent.CruiseMps && o.At-endedAt<=TurnMs){
+                Describe(p,ordered,o);
+                if(ordered.Distance<intent.LimitM+SwitchM || p.ForecastM<intent.LimitM){
+                    p.IsThreat=true;
+                    return rangeKm.HasValue?Press(p,o,ordered,"next_cycle"):Hold(p,"range_unread");
+                }
+                if(ordered.Closing<=0)return Hold(p,"clear");
+            }
             var blind=tracks.FirstOrDefault(t=>!t.Closing.HasValue && (threat==null || t.Distance<threat.Distance));
             if(blind!=null){Describe(p,blind,o);return Hold(p,"closing_unread");}
             if(threat==null){
@@ -264,18 +345,29 @@ namespace EveOS
             // swap the order each time they swap places.
             if(ordered!=null && ordered!=threat && fleeingSince.HasValue && coming.Contains(ordered) &&
                 ordered.Forecast(TurnMs)<threat.Forecast(TurnMs)+SwitchM)threat=ordered;
-
-            var ahead=fleeing?coming.FirstOrDefault(t=>t!=ordered && t.TowardSince.HasValue &&
-                o.At-t.TowardSince>=TowardMs && t.Forecast(TurnMs)<intent.LimitM):null;
             if(ahead!=null){
                 Describe(p,ahead,o);p.IsThreat=true;
                 p.Direction="toward_other";
                 return Say(p,"between_enemies");
             }
+            // Somebody slow and near must not hide a fast one behind.
+            Proposal first=null;
+            foreach(var t in new[]{threat}.Concat(coming.Where(t=>t!=threat))){
+                if(tracks.Any(b=>!b.Closing.HasValue && b.Distance<t.Distance))break;
+                var one=Judge(o,t,ordered,fleeing,t==threat);
+                if(first!=null && one.Reason=="far_enough")break;
+                if(one.Reason!="slow_enemy" && !(one.Act==Act.TellPilot && one.Reason=="keep_target_unknown"))return one;
+                first=first??one;
+            }
+            return first??Hold(p,"closing_unread");
+        }
+
+        Proposal Judge(Observation o,Track threat,Track ordered,bool fleeing,bool nearest){
+            var p=new Proposal();
             Describe(p,threat,o);
             if(p.ForecastM>=intent.LimitM)return Hold(p,"far_enough");
             p.IsThreat=true;
-            if(o.Order==null)return Hold(p,"order_unread");
+            if(order==null && (Asking(o) || !Bridged(o)))return Hold(p,"order_unread");
             // An order was given just now. See whom it addresses first.
             if(settling.HasValue)return Hold(p,"order_settling");
 
@@ -290,6 +382,7 @@ namespace EveOS
             }
             p.EnemyMps=speed;
             bool fast=speed>intent.CruiseMps;
+            if(!fast && !nearest)return Hold(p,"slow_enemy");
             return ordered==threat?Run(p,o,threat,fast,fleeing):Turn(p,o,threat,ordered,fast);
         }
 
@@ -321,23 +414,29 @@ namespace EveOS
 
         // Keep at Range is on the threat. Is flying away fast enough?
         Proposal Run(Proposal p,Observation o,Track threat,bool fast,bool fleeing){
+            if(order==null)return Hold(p,"order_unread");
             if(!rangeKm.HasValue)return Hold(p,"range_unread");
             int range=rangeKm.Value*Km;
             if(threat.Distance>range && range<intent.LimitM)return Say(p,"range_below_limit");
             if(!fast)return Hold(p,p.EnemyMps.HasValue?"slow_enemy":"speed_unread");
-            if(!o.MwdOn.HasValue)return Hold(p,"mwd_unread");
-            if(o.MwdOn.Value)return Hold(p,"mwd_running");
-            if(o.At-cycleAt<CycleMs || o.At-pressedAt<CycleMs)return Hold(p,"mwd_cycle");
             // Coasting after a cycle. Our speed says nothing before the turn is
             // over: until then it belongs to the old course.
-            if(fleeing && !own.HasValue)return Hold(p,"own_speed_unread");
-            if(fleeing && own>=p.EnemyMps)return Hold(p,"still_faster");
+            if(o.MwdOn==false && fleeing && !own.HasValue)return Hold(p,"own_speed_unread");
+            if(o.MwdOn==false && fleeing && own>=p.EnemyMps)return Hold(p,"still_faster");
+            return Press(p,o,threat,"outrun");
+        }
+        // Never while it is lit: with auto-repeat that would switch it off.
+        Proposal Press(Proposal p,Observation o,Track threat,string reason){
+            if(!o.MwdOn.HasValue)return Hold(p,"mwd_unread");
+            if(o.MwdOn.Value)return Hold(p,"mwd_running");
+            // The edge was seen up to one frame late.
+            if(o.At-cycleAt<CycleMs-TickMs || o.At-pressedAt<CycleMs)return Hold(p,"mwd_cycle");
             // Beyond its range Keep flies towards the enemy, and so would MWD.
-            if(threat.Forecast(MwdStartMs)>range)return Hold(p,"order_still_approaches");
-            if(o.Scrambled==true)return Say(p,"scrambled");
+            if(threat.Forecast(MwdStartMs)>rangeKm*Km)return Hold(p,"order_still_approaches");
+            if(o.Scrambled==true && intent.Propulsion!=Propulsion.Afterburner)return Say(p,"scrambled");
             if(o.CapacitorPct<MinCapacitorPct)return Say(p,"capacitor_low");
             if(!intent.AllowMwd)return Say(p,"mwd_not_allowed");
-            p.Act=Act.Mwd;p.Reason="outrun";
+            p.Act=Act.Mwd;p.Reason=reason;
             return p;
         }
         static Proposal Say(Proposal p,string reason){p.Act=Act.TellPilot;p.Reason=reason;return p;}
@@ -345,13 +444,22 @@ namespace EveOS
             p.Enemy=t.Ref;p.DistanceM=t.Distance;p.ClosingMps=t.Closing;p.ClosingFrom=t.From;
             p.ForecastM=t.Forecast(TurnMs);p.EnemyMps=t.Speed;p.EnemyFrom=t.Speed.HasValue?"velocity":null;
             p.RangeM=rangeKm*Km;
-            p.OrderOn=o.Order==null?"unread":o.Mode==null?"nobody":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
+            p.OrderOn=order==null?"unread":o.Mode==null?"nobody":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
         }
 
         void FollowModule(Observation o){
             if(!o.MwdOn.HasValue)return;
             if(o.MwdOn.Value && !lit)cycleAt=o.At;
+            // Longer without a look, and a new press could hide in between.
+            if(o.MwdOn.Value && !(lit && o.At-litAt<=TickMs))burnAt=o.At;
+            if(lit && !o.MwdOn.Value)endedAt=o.At;
             lit=o.MwdOn.Value;
+            if(!lit){saidBurning=false;return;}
+            endedAt=null;
+            // A cycle seen since the last press answers for that press.
+            if(cycleAt>pressedAt)pressedAt=null;
+            litAt=o.At;
+            if(o.At-burnAt>=RepeatMs)autoRepeat=true;
         }
 
         // Returns the track of every row, null for a row that has no identity.
@@ -389,7 +497,27 @@ namespace EveOS
                 if(seen[i]==null && rows[i].Distance.HasValue)seen[i]=new Track{Ref=++nextRef};
                 if(seen[i]!=null)Update(seen[i],rows[i],at);
             }
+            // An identity that ends does not end the dash. Whoever may be that
+            // enemy is not news again.
+            ended.AddRange(tracks.Where(t=>!seen.Contains(t)));
+            ended.RemoveAll(t=>at-t.ReadAt>TurnMs);
+            var passed=new HashSet<Track>();
+            foreach(var t in seen.Where(t=>t!=null && !old.Contains(t))){
+                var from=ended.Where(e=>Math.Abs(e.Forecast((int)(at-e.ReadAt))-t.Distance)<=CardTracker.StepM).ToArray();
+                foreach(var e in from)t.Said.UnionWith(e.Said);
+                if(from.Length>0 && from.All(e=>e.ApartSince.HasValue))t.ApartSince=from.Max(e=>e.ApartSince);
+                passed.UnionWith(from);
+            }
+            ended.RemoveAll(passed.Contains);
             tracks=seen.Where(t=>t!=null).ToList();
+            foreach(var t in tracks.Where(t=>t.Closing.HasValue)){
+                // Whoever comes back after a while starts another dash.
+                if(t.Closing<MinClosing)t.ApartSince=t.ApartSince??at;
+                else{
+                    if(at-t.ApartSince>=TurnMs)t.Said.Clear();
+                    t.ApartSince=null;
+                }
+            }
             return seen;
         }
         static void Update(Track t,OverviewContact row,long at){
@@ -414,21 +542,32 @@ namespace EveOS
         void FollowOrder(Observation o,Track[] seen){
             Track selected=null;
             if(seen!=null && o.Rows.Count(r=>r.Selected)==1)selected=seen[Array.FindIndex(o.Rows,r=>r.Selected)];
-            if(selected!=null && selected.Ref!=selection){selection=selected.Ref;selectedAt=o.At;}
+            if(selected!=null && selected.Ref!=selection){
+                // A new reference of the same row is not a click.
+                if(selectionRead && (!selection.HasValue || tracks.Any(t=>t.Ref==selection)))movedAt=o.At;
+                selection=selected.Ref;selectedAt=o.At;
+            }
+            if(seen!=null && !o.Rows.Any(r=>r.Selected))selection=null;
+            selectionRead|=seen!=null;
             // An unread caption changes nothing while the selection stays: an
             // order given meanwhile would address the same enemy.
             if(addressee.HasValue && (tracks.All(t=>t.Ref!=addressee) || selected!=null && selected.Ref!=addressee))addressee=null;
-            if(o.Order!=null){
+            if(Asking(o))askedAt=o.At;
+            if(order!=null){
                 bool lost=mode==null || o.At-modeAt>GapMs && !(selectedAt<=modeAt);
-                bool issued=!lost && (o.Order!=mode || o.RangeKm.HasValue && rangeKm.HasValue && o.RangeKm!=rangeKm);
-                if(o.Order!=mode)rangeKm=null;
-                mode=o.Order;modeAt=o.At;
+                bool issued=!lost && (order!=mode || o.RangeKm.HasValue && rangeKm.HasValue && o.RangeKm!=rangeKm);
+                if(order!=mode)rangeKm=null;
+                mode=order;modeAt=o.At;
                 if(o.RangeKm.HasValue)rangeKm=o.RangeKm;
                 if(lost || o.Mode==null)addressee=settling=null;
-                else if(issued){addressee=null;issuedAt=o.At;wanted=null;settling=selected==null?(int?)null:selected.Ref;}
+                else if(issued){addressee=null;issuedAt=o.At;wanted=null;settling=selected==null?(int?)null:selected.Ref;settleLate=selected==null;}
+                else if(settleLate && selected!=null && o.At-issuedAt<=GapMs){settling=selected.Ref;settleLate=false;}
                 else if(selected!=null && settling.HasValue){
                     // A held key shows its hint for one frame, an order for two.
-                    if(settling==selected.Ref)addressee=settling;
+                    var only=o.Cards!=null && o.Cards.Length==1 && o.Cards[0].Active==true?cards.Tracks.FirstOrDefault():null;
+                    int enemy;
+                    bool its=only!=null && links.TryGetValue(only.Ref,out enemy) && enemy==settling;
+                    if(settling==selected.Ref && (its || issuedAt-movedAt<=GapMs || issuedAt-askedAt<=GapMs))addressee=settling;
                     settling=null;
                 }
             }
@@ -436,6 +575,12 @@ namespace EveOS
             var target=mode=="E"?tracks.FirstOrDefault(t=>t.Ref==addressee):null;
             if(target==null || !rangeKm.HasValue || target.Distance>=rangeKm*Km)fleeingSince=null;
             else if(!fleeingSince.HasValue)fleeingSince=o.At;
+            if(target==null || !(target.Speed>intent.CruiseMps)){chaser=null;chasePicture=null;}
+            else if(seen!=null){
+                string now=target.Ref+"/"+target.Distance+"/"+target.Speed+"/"+target.Closing;
+                if(chasePicture!=null && now!=chasePicture)chaser=target.Ref;
+                chasePicture=now;
+            }
             foreach(var t in tracks){
                 bool ours=fleeingSince.HasValue && t!=target && t.Row.Radial.HasValue && t.Row.Velocity.HasValue &&
                     t.Closing>=t.Row.Velocity+OwnShareMps;

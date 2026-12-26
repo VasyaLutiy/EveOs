@@ -31,7 +31,8 @@ namespace EveOS
         internal string Mode="Q";
         internal int? Range,Own=423,Capacitor;
         internal bool? Mwd=false,Scrambled;
-        internal bool NoCards,OtherOrder;
+        internal bool NoCards;
+        internal HugePanelReader.CaptionState Caption;
         internal ChaseBench(ChaseRule.Intent intent=null){Rule=new ChaseRule(intent??new ChaseRule.Intent{CruiseMps=423,Until=600000});}
         internal Foe Add(double km,double closing,int? speed,int slot,bool selected=false){
             var f=new Foe{At=km*1000,Closing=closing,Speed=speed,Slot=slot,Selected=selected};
@@ -42,7 +43,7 @@ namespace EveOS
         internal ChaseRule.Proposal Step(int ms=300){
             Now+=ms;
             foreach(var f in Foes)f.At-=f.Closing*ms/1000;
-            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,OtherOrder=OtherOrder,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
+            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
                 Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
                     Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed?null:f.Speed,
@@ -132,8 +133,10 @@ namespace EveOS
             Chase(b,Act.Keep,"order_on_other",0,"trap");
             Verify(p.OrderOn=="other" && p.EnemyMps==60,"trap evidence "+Json.Encode(p.Report()));
             near.Closing=far.Closing=1500;near.Speed=far.Speed=1600;
-            b.Made.Clear();b.Run(9000);
-            Verify(b.Made.Count>0 && b.Made.All(x=>x.Act==Act.Keep && x.Slot==0),"no MWD towards the threat");
+            b.Made.Clear();b.Run(4500);
+            Verify(b.Made.Count==0 && b.Seen.Reason=="keep_proposed","one dash, one Keep "+b.Seen.Reason);
+            b.Rule.KeepFailed();b.Run(4500);
+            Verify(b.Made.Count==1 && b.Made[0].Act==Act.Keep && b.Made[0].Slot==0,"no MWD towards the threat, Keep again after a failed gesture");
             ChasePass("the trap: Keep on the near card, MWD never while the order is on the far one");
 
             // Rows re-sort at 5 km, where the selected one overtakes the other.
@@ -152,9 +155,10 @@ namespace EveOS
 
             // The operator may have clicked, or given a new order. Nobody knows.
             b=new ChaseBench();
-            far=b.Add(36,300,1600,1);near=b.Add(27,300,1600,0);
+            far=b.Add(36,0,60,1);near=b.Add(27,0,60,0);
             b.Step();b.Keep(far);b.Run(900);
-            b.Keep(near);b.First(300);
+            Verify(b.Made.Count==0,"nobody comes yet");
+            b.Keep(near);near.Closing=far.Closing=300;near.Speed=far.Speed=1600;b.First(300);
             Verify(b.Seen.OrderOn=="unknown","selection changed under Keep "+Json.Encode(b.Seen.Report()));
             p=b.First(6000);
             Chase(b,Act.Keep,"keep_target_unknown",0,"unknown addressee, fast enemy");
@@ -168,7 +172,18 @@ namespace EveOS
             Chase(b,Act.TellPilot,"keep_target_unknown",null,"an inherited Keep has no known addressee");
             b.Made.Clear();b.Run(15000);
             Verify(b.Made.Count==0,"said once");
-            ChasePass("addressee unknown after a new selection or an inherited Keep, known after our own gesture");
+            // The menu of a card gives an order and leaves the other row selected.
+            foreach(string how in new[]{"menu","only_card","asked","two_cards"}){
+                b=new ChaseBench();
+                near=b.Add(8,0,60,how=="only_card"?-1:0);far=b.Add(11,0,60,how=="only_card"?0:how=="menu"?-1:1,true);
+                b.Run(3000);
+                if(how=="asked"){b.Mode=null;b.Caption=HugePanelReader.CaptionState.Prompt;b.Step();}
+                b.Mode="E";b.Range=30;b.Run(900);
+                far.Closing=300;b.Step();
+                bool known=how=="only_card" || how=="asked";
+                Verify(b.Seen.OrderOn==(known?"threat":"unknown"),"order from "+how+" "+Json.Encode(b.Seen.Report()));
+            }
+            ChasePass("addressee unknown after a new selection, an order from a card's menu or an inherited Keep, known after our own gesture");
 
             // Velocity and Radial unread: slope of printed kilometres.
             b=new ChaseBench();
@@ -204,8 +219,59 @@ namespace EveOS
             b=new ChaseBench{Mode=null};
             b.Add(28,1400,1600,0);b.Run(1500);
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","order unread "+b.Seen.Reason);
-            b.OtherOrder=true;b.First(3000);
+            b.Caption=HugePanelReader.CaptionState.Other;b.First(3000);
             Chase(b,Act.Keep,"no_keep_order",0,"another order is not an unread one");
+            // Stopped ships show no caption. A flying one may follow any order.
+            foreach(var c in new[]{HugePanelReader.CaptionState.None,HugePanelReader.CaptionState.Unread,HugePanelReader.CaptionState.Prompt})
+            foreach(int mps in new[]{0,423}){
+                b=new ChaseBench{Mode=null,Caption=c,Own=mps};
+                b.Add(28,1400,1600,0);b.Run(1500);
+                bool stands=mps==0 && c!=HugePanelReader.CaptionState.Prompt;
+                Verify(b.Made.Count==(stands?1:0) && b.Made.All(x=>x.Act==Act.Keep && x.Reason=="no_keep_order") && (stands || b.Seen.Reason=="order_unread"),
+                    "caption "+c+" at "+mps+" "+b.Seen.Reason);
+            }
+            // One unread frame between two that agree, or an unread second one.
+            b=new ChaseBench();
+            near=b.Add(28,1400,1600,0);b.Step();near.NoRadial=true;b.Step();near.NoRadial=false;
+            Verify(b.Made.Count==0 && b.Step().Act==Act.Keep,"unread frame between "+b.Seen.Reason);
+            b=new ChaseBench();
+            b.Add(28,1400,1600,0);b.Step();b.Mode=null;
+            Verify(b.Step().Act==Act.Keep,"caption read a moment ago "+b.Seen.Reason);
+            b=new ChaseBench();
+            near=b.Add(28,0,60,0);b.Step();b.Mode=null;b.Run(1800);near.Closing=1400;near.Speed=1600;b.Run(1200);
+            Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","caption read too long ago "+b.Seen.Reason);
+            ChasePass("a ship that stands still follows no order, one unread frame does not restart the confirmation");
+
+            // A tab lists only what its filter lets through.
+            var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact(),new OverviewContact{Selected=true}};
+            Verify(ChaseRule.Enemies(null)==null && ChaseRule.Enemies(rows).Single()==rows[0],"stations and wrecks are not enemies");
+            b=new ChaseBench();
+            near=b.Add(28,1400,1600,0);b.Run(1500);b.Rule.TakeRecords();b.Made.Clear();
+            b.Foes.Clear();b.Run(3000);
+            Verify(b.Made.Count==0 && b.Seen.Reason=="no_rows_visible" && b.Rule.TakeRecords().All(x=>x.Kind!=ChaseRule.Kind.Threat),
+                "an empty table is not safety "+b.Seen.Reason);
+            ChasePass("rows without an enemy icon are left out, an empty table is unknown and never safe");
+
+            // Somebody slow and near, a dash from behind.
+            b=new ChaseBench{Mode=null,Caption=HugePanelReader.CaptionState.None,Own=0};
+            near=b.Add(14,200,210,-1);far=b.Add(23,0,60,0,true);
+            b.Run(1500);
+            Verify(b.Made.Count==0 && b.Seen.Reason=="slow_enemy","cruising "+b.Seen.Reason);
+            far.Closing=1100;far.Speed=1000;p=b.First(900);
+            Verify(p!=null && p.Act==Act.Keep && p.Slot==0 && p.DistanceM>20000,"fast behind slow "+Json.Encode(b.Seen.Report()));
+            // A crowd at equal distances has no identities, the news stays one.
+            b=new ChaseBench{Own=0};
+            for(int i=0;i<6;i++)b.Add(20+i*.3,1100,1200,-1);
+            p=b.First(900);
+            Verify(p!=null && p.Act==Act.TellPilot && p.Reason=="not_locked","crowd "+b.Seen.Reason);
+            b.Made.Clear();b.Run(9000);
+            Verify(b.Made.Count==0,"one attack, one message "+b.Made.Count);
+            foreach(var f in b.Foes)f.Closing=-900;
+            b.Run(6000);
+            foreach(var f in b.Foes)f.Closing=1100;
+            Verify(b.First(1500).Reason=="not_locked","a new attack is news");
+            ChasePass("a slow enemy hides no dash, a crowd without identities is told once per attack");
+
             var none=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000});
             Verify(none.Observe(new ChaseRule.Observation{At=5}).Reason=="overview_unread","all null");
             ChasePass("unread values fall back to the slope of distance or give no proposal");
@@ -225,13 +291,60 @@ namespace EveOS
             while(b.Now<glow+3000)b.Step();
             Verify(b.Made.Count==0 && b.Seen.Reason=="mwd_running","lit "+b.Seen.Reason);
             b.Mwd=false;
-            while(b.Now<glow+9600)b.Step();
+            while(b.Now<glow+8100)b.Step();
             Verify(b.Made.Count==0 && b.Seen.Reason=="mwd_cycle","inside the cycle "+b.Seen.Reason);
-            b.Own=2400;b.Run(2400);
-            Verify(b.Made.Count==0 && b.Seen.Reason=="still_faster","coasting "+b.Seen.Reason);
-            b.Own=500;
-            Verify(b.First(3000).Act==Act.Mwd,"next cycle");
-            ChasePass("one press per 10 s cycle, none while lit or still faster than the enemy");
+            ChasePass("one press per 10 s cycle, none while lit");
+
+            // The cycle ends by itself. Still near: press on the first frame that
+            // shows it, though the ship is still faster and gaining distance.
+            Func<double,int,ChaseRule.Intent,ChaseBench> burnt=(km,keep,intent)=>{
+                var n=new ChaseBench(intent);
+                var foe=n.Add(km,900,1600,0);
+                n.Step();n.Keep(foe);n.Range=keep;n.Mwd=true;n.Own=2400;
+                for(int t=0;t<9900;t+=300){n.Step();foe.Closing=-600;}
+                Verify(n.Made.All(x=>x.Act!=Act.Mwd),"no press while lit");
+                n.Made.Clear();
+                return n;
+            };
+            Func<ChaseRule.Intent> order=()=>new ChaseRule.Intent{CruiseMps=423,Until=600000};
+            b=burnt(15,30,order());
+            Verify(b.Seen.Mwd=="on" && !b.Seen.MwdReadyAt.HasValue,"no promise with an unknown setting");
+            b.Mwd=false;p=b.Step();
+            Verify(p.Act==Act.Mwd && p.Reason=="next_cycle" && p.ClosingMps<0 && p.OwnMps>p.EnemyMps,"next cycle at once "+Json.Encode(p.Report()));
+            b.Run(3000);
+            Verify(b.Made.Count==1,"one press "+b.Seen.Reason);
+            b=burnt(15,30,order());b.Mwd=null;b.Run(900);
+            Verify(b.Made.Count==0,"an unread icon may still be lit");
+            b.Mwd=false;b.Capacitor=ChaseRule.MinCapacitorPct-1;b.Run(1200);
+            Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="capacitor_low","low capacitor "+Json.Encode(b.Made.Select(x=>x.Report()))+b.Seen.Reason);
+            // Beyond the limit and growing: save the capacitor.
+            b=burnt(33,400,order());b.Mwd=false;b.Step();
+            Verify(b.Seen.Act==Act.None && b.Seen.Reason=="clear" && b.Rule.TakeRecords().Any(x=>x.Kind==ChaseRule.Kind.Decision && x.Facts.Reason=="clear"),
+                "clear "+b.Seen.Reason);
+            b.Run(6000);
+            Verify(b.Made.Count==0,"no press when clear");
+            // Later the normal rule decides, and there our speed counts again.
+            b.Foes[0].Closing=1500;while(b.Foes[0].At>31000)b.Step();
+            Verify(b.Made.Count==0 && b.Seen.Reason=="still_faster","still faster "+b.Seen.Reason);
+            ChasePass("a cycle ends: the next press on the first fresh frame, none when clear, unread or low on capacitor");
+
+            // With auto-repeat a second press would switch it off.
+            foreach(bool? told in new bool?[]{null,false,true}){
+                var set=order();set.MwdAutoRepeat=told;
+                b=burnt(15,400,set);
+                Verify(b.Seen.MwdReadyAt.HasValue==(told==false),"promise "+told+" "+b.Seen.MwdReadyAt);
+                b.Run(1500);
+                Verify(b.Made.Count==0 && b.Seen.MwdAutoRepeat==told,"11.7 s of glow prove nothing");
+                b.Run(6000);
+                Verify(b.Made.Count==(told==true?0:1) && b.Made.All(x=>x.Reason=="mwd_auto_repeat") && b.Seen.MwdAutoRepeat==true && !b.Seen.MwdReadyAt.HasValue,
+                    "a longer burn is auto-repeat "+Json.Encode(b.Made.Select(x=>x.Report())));
+                b.Made.Clear();b.Foes[0].At=31000;b.Run(6000);
+                Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="mwd_keeps_running","somebody has to switch it off "+b.Seen.Reason);
+            }
+            // Two cycles with an unwatched moment between them.
+            b=burnt(15,400,order());b.Step(1300);b.Run(6000);
+            Verify(b.Made.Count==0 && !b.Seen.MwdAutoRepeat.HasValue,"a press may hide in a gap");
+            ChasePass("a burn longer than one cycle is auto-repeat, the pilot hears it once and again beyond the limit, nothing presses while lit");
 
             Verify(ChaseRule.Lit(68)==false && ChaseRule.Lit(79)==null && ChaseRule.Lit(82)==true,"glow");
             b=new ChaseBench();
@@ -243,15 +356,17 @@ namespace EveOS
             Verify(b.First(900).Act==Act.Mwd,"after hover");
             ChasePass("mouse over the icon is an unknown state, neither a press nor a cycle");
 
-            foreach(string bar in new[]{"scrambled","capacitor_low","mwd_not_allowed","unknown"}){
-                b=new ChaseBench(new ChaseRule.Intent{CruiseMps=423,Until=600000,AllowMwd=bar!="mwd_not_allowed"});
-                if(bar=="scrambled")b.Scrambled=true;
+            foreach(string bar in new[]{"scrambled","capacitor_low","mwd_not_allowed","unknown","afterburner"}){
+                b=new ChaseBench(new ChaseRule.Intent{CruiseMps=423,Until=600000,AllowMwd=bar!="mwd_not_allowed",
+                    Propulsion=bar=="afterburner"?ChaseRule.Propulsion.Afterburner:ChaseRule.Propulsion.Unknown});
+                if(bar=="scrambled" || bar=="afterburner")b.Scrambled=true;
                 if(bar=="capacitor_low")b.Capacitor=ChaseRule.MinCapacitorPct-1;
                 near=b.Add(31,1000,1600,0);
                 b.Step();b.Keep(near);b.First(3000);
-                Chase(b,bar=="unknown"?Act.Mwd:Act.TellPilot,bar=="unknown"?"outrun":bar,null,"bar "+bar);
+                bool open=bar=="unknown" || bar=="afterburner";
+                Chase(b,open?Act.Mwd:Act.TellPilot,open?"outrun":bar,null,"bar "+bar);
             }
-            ChasePass("known scrambler, low capacitor or no permission tells the pilot, unknown does not forbid");
+            ChasePass("known scrambler, low capacitor or no permission tells the pilot, unknown does not forbid, an afterburner ignores a scrambler");
 
             b=new ChaseBench();
             b.Add(28,1400,1600,-1);b.First(3000);
@@ -366,13 +481,14 @@ namespace EveOS
                     var r=HugePanelReader.ReadFull(full);
                     double glow=0;
                     for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
-                    var o=new ChaseRule.Observation{At=ms,Rows=r.Contacts,Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,
-                        OtherOrder=r.Caption==HugePanelReader.CaptionState.Other,
+                    var o=new ChaseRule.Observation{At=ms,Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,
+                        Caption=r.Caption,
                         RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow/(44*44))};
                     var p=rule.Observe(o);
                     frames++;
                     string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+m.Groups[2].Value+" ";
-                    if(o.Order!=null && o.Order!=mode)Console.WriteLine(head+"  operator: mode "+(mode=o.Order)+" "+o.RangeKm);
+                    string order=o.Mode??(r.Caption==HugePanelReader.CaptionState.Other?"other":null);
+                    if(order!=null && order!=mode)Console.WriteLine(head+"  operator: mode "+(mode=order)+" "+o.RangeKm);
                     if(o.MwdOn.HasValue && o.MwdOn!=mwd)Console.WriteLine(head+"  operator: MWD "+((mwd=o.MwdOn)==true?"lit":"out"));
                     if(p.Act!=Act.None){made++;Console.WriteLine(head+p.Act.ToString().ToUpperInvariant()+" "+Json.Encode(p.Report()));}
                     string now=p.Reason+" enemy="+p.Enemy+" on="+p.OrderOn;
