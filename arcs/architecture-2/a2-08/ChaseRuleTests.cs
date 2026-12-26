@@ -176,11 +176,52 @@ namespace EveOS
             }
             ChasePass("the cruise speed is learned from steady flight without MWD, a web, a burning or unread MWD teach nothing");
         }
+        // The live crash: one card has an identity, two nearer ones never had a
+        // distance, and the enemy of one of them dies.
+        static void CardGone(){
+            var cards=new CardTracker();
+            cards.Observe(new[]{new TargetCard{Slot=0,Covered=true},new TargetCard{Slot=1,Active=true},new TargetCard{Slot=2,Distance=22000}},1000);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==2,"one named card");
+            int old=cards.Tracks[0].Ref;
+            cards.Observe(new[]{new TargetCard{Slot=0,Active=true},new TargetCard{Slot=1,Distance=22000}},1640);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==1 && cards.Tracks[0].Ref!=old,"a vanished card ends every identity");
+            ChasePass("a card beside unnamed ones disappears with its target");
+        }
+        // Anything the reader may ever return, in any order.
+        static void AnyFrames(){
+            for(int seed=0;seed<400;seed++){
+                var r=new Random(seed);
+                Func<int,int?> some=max=>r.Next(5)==0?(int?)null:r.Next(-max,max);
+                var rule=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000});
+                long at=0;
+                try{
+                    for(int n=0;n<150;n++){
+                        at+=r.Next(12)==0?r.Next(6000):250+r.Next(500);
+                        int rows=r.Next(7),cards=r.Next(7);
+                        rule.Observe(new ChaseRule.Observation{At=at,Mode=new[]{null,"E","W","Q"}[r.Next(4)],
+                            Caption=(HugePanelReader.CaptionState)r.Next(5),Stopping=r.Next(9)==0,RangeKm=r.Next(3)==0?(int?)null:30,
+                            OwnMps=r.Next(4)==0?(int?)null:r.Next(3000),MwdOn=new bool?[]{null,true,false}[r.Next(3)],
+                            Rows=r.Next(8)==0?null:Enumerable.Range(0,rows).Select(i=>new OverviewContact{Row=229+19*i,Hostile=true,
+                                Selected=r.Next(3)==0,Distance=r.Next(5)==0?(int?)null:r.Next(4)*1000+18000,Velocity=r.Next(5)==0?(int?)null:r.Next(2500),
+                                Radial=some(2000),Immobile=new bool?[]{null,true,false,false}[r.Next(4)],InCaption=new bool?[]{null,true,false}[r.Next(3)],
+                                Bracket=(IncomingAggression)r.Next(4)}).ToArray(),
+                            Cards=r.Next(8)==0?null:Enumerable.Range(0,cards).Select(i=>new TargetCard{Slot=i,Active=r.Next(3)==0,
+                                Covered=r.Next(4)==0,Distance=r.Next(3)==0?(int?)null:r.Next(4)*1000+18000}).ToArray()});
+                        if(r.Next(20)==0)rule.KeepConfirmed(r.Next(20),at);
+                        if(r.Next(30)==0)rule.KeepFailed();
+                        rule.TakeRecords();
+                    }
+                }catch(Exception e){throw new InvalidOperationException("frames of seed "+seed+" at "+at,e);}
+            }
+            ChasePass("60000 random frames of rows, cards and orders");
+        }
         // Nobody saw the click. The caption still tells whom the order means.
         static void Addressee(){
             Names();
             HudUnderMouse();
             Cruise();
+            CardGone();
+            AnyFrames();
             foreach(string who in new[]{"alone","tower","named","namesakes","unread"}){
                 var b=new ChaseBench{Mode="E",Range=30};
                 var foe=b.Add(28,1500,1600,-1);

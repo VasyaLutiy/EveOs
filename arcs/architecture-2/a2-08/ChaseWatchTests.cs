@@ -116,6 +116,28 @@ namespace EveOS
                     Pass("a broken picture is logged and the next frame is read");
                 }
 
+                // The live crash was no broken picture but an error in the rule.
+                w=watch(new List<string>());
+                w.Before=f=>{if(f.N==2)throw new IndexOutOfRangeException("made up");};
+                using(var files=new ChaseWriter(place(),true)){
+                    Verify(w.Run(new Fast(4),files,1,false)=="recording_end" && w.Frames==4 && w.Failed==1,"error in a decision "+w.Failed);
+                    files.Dispose();
+                    var lines=Lines(files.Folder);
+                    var bad=lines.Single(l=>l.ContainsKey("error"));
+                    Verify(Equals(bad["n"],2) && ((string)bad["stack"]).Contains("Decide") && Equals(bad["saved"],true),"where it broke "+Json.Encode(bad));
+                    Verify(files.Saved==4 && File.Exists(Path.Combine(files.Folder,"0002-3.png")) && ChaseSight.Recording(files.Folder).Count()==4,"the frame is kept once");
+                    Verify(lines.Count(l=>(string)l["type"]=="frame" && l.ContainsKey("decision"))==3,"the next frames are decided");
+                    Pass("an error on one frame is logged with its place, the frame is saved, the recording goes on");
+                }
+                // The same between frames, from a capture that answers nonsense.
+                var odd=new Client{Refuse=n=>{if(n==2)throw new KeyNotFoundException("made up");return null;}};
+                w=watch(new List<string>());
+                using(var files=new ChaseWriter(place(),true)){
+                    Verify(w.Run(new LiveFrames(odd,null),files,2,true)=="time_limit" && w.Frames>=2 && w.Failed==1,"error in a capture "+w.Failed);
+                    files.Dispose();
+                    Verify(Events(files.Folder,"capture_error","stack").Length==1,"capture error is logged");
+                }
+
                 // Somebody writes to a folder that is gone.
                 w=watch(new List<string>());
                 using(var files=new ChaseWriter(place(),true)){

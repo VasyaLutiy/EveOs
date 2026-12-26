@@ -307,11 +307,13 @@ namespace EveOS
     sealed class ChaseWatch
     {
         // The pace of the recordings the rule was written on.
-        internal const int PeriodMs=240,WholeMs=1200,PatienceMs=600000;
+        internal const int PeriodMs=240,WholeMs=1200,PatienceMs=600000,LostLimit=90;
         internal readonly ManualResetEvent Stop=new ManualResetEvent(false);
         internal string StopFile;
         internal int PatientMs=PatienceMs;
         internal Action<string> Say=Console.WriteLine;
+        // The tests break a decision with it.
+        internal Action<ChaseFrame> Before=null;
 
         internal int Frames,Failed,Nothing;
         internal readonly List<long> Intervals=new List<long>(),Ages=new List<long>();
@@ -361,29 +363,34 @@ namespace EveOS
             image.Dispose();
             throw new InvalidDataException("region_size");
         }
+        // Whatever breaks on one frame, the recording goes on with the next.
+        // Keep the frame and the place of the error, they are the evidence.
         void Decide(ChaseFrame f,ChaseWriter files){
+            bool? saved=null;
+            try{Decide(f,files,ref saved);}
+            catch(Exception e){
+                Failed++;
+                files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,error=Name(e),stack=e.StackTrace,saved=saved??files.Frame(f)});
+                Say(Clock(f.Utc)+"  кадр "+f.N+" не разобран, наблюдаю дальше: "+Name(e));
+            }
+        }
+        static string Name(Exception e){return e.GetType().Name+": "+e.Message;}
+        void Decide(ChaseFrame f,ChaseWriter files,ref bool? kept){
             var watch=Stopwatch.StartNew();
             ChaseSight.Reading r;
-            ChaseRule.Proposal p;
-            try{
-                using(var cards=Decode(f.Png[0],HugePanelReader.CardArea.Size))
-                using(var panel=Decode(f.Png[1],ChaseSight.PanelArea.Size))
-                using(var ship=Decode(f.Png[2],HugePanelReader.ShipArea.Size))
-                    r=ChaseSight.Read(cards,panel,ship,f.At);
-                p=rule.Observe(r.Seen);
-            }catch(Exception e){
-                // One broken picture. Keep it, it is what has to be looked at.
-                if(!(e is ArgumentException) && !(e is InvalidDataException) && !(e is System.Runtime.InteropServices.ExternalException))throw;
-                Failed++;
-                files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,error=e.GetType().Name+": "+e.Message,saved=files.Frame(f)});
-                return;
-            }
+            if(Before!=null)Before(f);
+            using(var cards=Decode(f.Png[0],HugePanelReader.CardArea.Size))
+            using(var panel=Decode(f.Png[1],ChaseSight.PanelArea.Size))
+            using(var ship=Decode(f.Png[2],HugePanelReader.ShipArea.Size))
+                r=ChaseSight.Read(cards,panel,ship,f.At);
+            var p=rule.Observe(r.Seen);
             double spent=watch.Elapsed.TotalMilliseconds;
             long? age=f.Age==null?(long?)null:f.Age.ElapsedMilliseconds;
             // The decision is made. Everything below is bookkeeping.
             Decisions.Add(spent);
             if(age.HasValue)Ages.Add(age.Value);
             bool saved=files.Frame(f);
+            kept=saved;
             files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,ageMs=age,decisionMs=Math.Round(spent,1),wholeBeside=f.Beside,saved,
                 read=Facts(r),decision=p.Report(),
                 threat=rule.TakeRecords().Where(x=>x.Kind==ChaseRule.Kind.Threat).Select(x=>new {enemyRef=x.Enemy,before=x.Before}).ToArray()});
@@ -402,7 +409,11 @@ namespace EveOS
                 last=n;
                 wholeNow=true;
                 byte[] jpeg;
-                try{jpeg=source.Whole();}finally{wholeNow=false;}
+                try{jpeg=source.Whole();}
+                catch(Exception e){
+                    files.Line(new {type="whole_error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                    continue;
+                }finally{wholeNow=false;}
                 if(jpeg!=null)files.Whole(n,jpeg);
             }
         }
@@ -415,7 +426,10 @@ namespace EveOS
             using(var end=new ManualResetEvent(false)){
                 Task wholes=live?Task.Factory.StartNew(()=>Wholes(source,files,end),TaskCreationOptions.LongRunning):null;
                 try{reason=Loop(source,files,seconds,live);}
-                catch(Exception e){reason="error "+e.GetType().Name+": "+e.Message;}
+                catch(Exception e){
+                    reason="error "+Name(e);
+                    files.Line(new {type="error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                }
                 finally{
                     end.Set();
                     if(wholes!=null)try{wholes.Wait();}catch(AggregateException e){files.Trouble=files.Trouble??e.GetBaseException().Message;}
@@ -434,13 +448,24 @@ namespace EveOS
             var idle=Stopwatch.StartNew();
             var pace=new Stopwatch();
             long? before=null;
+            int lost=0;
             while(true){
                 if(Stop.WaitOne(0))return "ctrl_c";
                 if(StopFile!=null && File.Exists(StopFile))return "stop_file";
                 if(live && watched.ElapsedMilliseconds>=seconds*1000L)return "time_limit";
                 pace.Restart();
                 bool beside=wholeNow;
-                var f=source.Next();
+                ChaseFrame f;
+                try{f=source.Next();lost=0;}
+                catch(Exception e){
+                    // A server that offers more than looking ends the run, and
+                    // so does an error that does not pass for about a minute.
+                    if(!live || e is InvalidDataException || ++lost>=LostLimit)throw;
+                    Failed++;before=null;
+                    files.Line(new {type="capture_error",utc=ChaseWriter.Stamp(DateTime.UtcNow),error=Name(e),stack=e.StackTrace});
+                    Stop.WaitOne(source.PollMs);
+                    continue;
+                }
                 if(f!=null)f.Beside=beside || wholeNow;
                 if(f==null){
                     if(source.Ended)return "recording_end";
