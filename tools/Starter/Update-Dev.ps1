@@ -21,6 +21,25 @@ function Assert-DevCheckout([string]$expected) {
     }
 }
 
+function Test-PilotSources {
+    # The compiler accepts wildcards, so check new files too, including ignored C# files.
+    $changed = git status --porcelain --untracked-files=all -- src cmd_runners/build/build-pilot.cmd
+    if ($LASTEXITCODE -or $changed) { return $false }
+    $ignored = git ls-files --others --ignored --exclude-standard -- 'src/*.cs'
+    return !$LASTEXITCODE -and !$ignored
+}
+
+function Save-PilotVersion([string]$revision) {
+    $exe = 'bin\EveOS.DirectPilot.Profile.v4.exe'
+    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $source = git log -1 --first-parent '--format=%H %s' $revision -- src cmd_runners/build/build-pilot.cmd
+    if ($LASTEXITCODE -or $source -cnotmatch '^([0-9a-f]{40}) (.*)$') { throw 'Не найдена версия исходников DirectPilot.' }
+    $code = $Matches[1]
+    $pr = '-'
+    if ($Matches[2] -match '^Merge pull request #([0-9]+)\b|\(#([0-9]+)\)$') { $pr = $Matches[1] + $Matches[2] }
+    [IO.File]::WriteAllLines((Join-Path $PWD "$exe.build"),[string[]]@($revision,$code,$pr,$hash))
+}
+
 $step = '1/3  Обновление dev'
 $lock = $null
 try {
@@ -53,12 +72,15 @@ try {
     $step = '2/3  Сборка DirectPilot'
     Write-Output $step
     Assert-DevCheckout $commit
+    $clean = Test-PilotSources
     & .\cmd_runners\build\build-pilot.cmd
     if ($LASTEXITCODE) { throw "Сборка завершилась с кодом $LASTEXITCODE. Инструкции не опубликованы." }
+    Assert-DevCheckout $commit
+    if ($clean -and (Test-PilotSources)) { Save-PilotVersion $commit }
+    else { Write-Output 'Локальные изменения исходников. Версия DirectPilot не подтверждена.' }
 
     $step = '3/3  Публикация инструкций Малой'
     Write-Output $step
-    Assert-DevCheckout $commit
     & .\tools\PilotKnowledge.ps1 -Publish
     Write-Output "Готово · dev $version · DirectPilot собран, инструкции проверены."
 } catch {
