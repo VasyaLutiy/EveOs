@@ -153,7 +153,9 @@ namespace EveOS
         public bool Halted { get; private set; }
         internal volatile string ControlLossReason;
         internal bool LostControl { get { return ControlLossReason!=null; } }
-        internal void NoteGuardFailure(string reason,bool passiveFocus=false)
+        // passiveFocus: no key or click was cut short, focus_game may resume.
+        // inputSent: a whole gesture went out just before, its effect is unknown.
+        internal void NoteGuardFailure(string reason,bool passiveFocus=false,bool inputSent=false)
         {
             if(reason=="focus_or_geometry_changed" || reason=="wrong_foreground_client" ||
 #if DIRECT_PILOT
@@ -166,6 +168,7 @@ namespace EveOS
                 // A passive pause can escalate to a hard loss, never the reverse.
                 if(!LostControl || (FocusPaused && !passiveFocus)){
                     FocusPaused=passiveFocus;
+                    PausedAfterInput=passiveFocus && inputSent;
                     ControlLossReason=reason;
                     usableFrame=DirectFrame=0;
                     pointerSource=null;
@@ -193,7 +196,11 @@ namespace EveOS
         int counter, usableFrame;
 #if DIRECT_PILOT
         internal bool FocusPaused {get;private set;}
-        internal const string FocusRecovery="Paused. Do not retry interrupted input. On return from chat for the operator's task, call focus_game once. Inspect its new FULL and reassess. Restart required monitors explicitly.";
+        internal bool PausedAfterInput {get;private set;}
+        internal const string FocusRecovery="Paused, control is not lost. No key or click was cut short. Do not repeat the cancelled gesture. If the operator's task still stands, call focus_game once. Inspect its new FULL and decide again. Restart required monitors explicitly.";
+        internal const string SentRecovery="Paused, control is not lost. The input WAS sent in full and released, its effect is unknown. Do not repeat it. Call focus_game once and check the effect on its new FULL before any new decision. Restart required monitors explicitly.";
+        internal const string MouseRecovery="Paused. The operator is using the mouse, the cursor was not taken. Wait 3 s and call focus_game again. After three refusals tell the operator and wait.";
+        internal string StateRecovery {get{return !FocusPaused?ControlRecovery:PausedAfterInput?SentRecovery:FocusRecovery;}}
         internal const string ControlRecovery="Stop. Do not retry or refocus. The operator must restart Direct Pilot and issue a new order. Then obtain a new full frame.";
         internal int DirectFrame {get;private set;}
         internal bool CurrentFull(int frame){return frame>0 && frame==DirectFrame && frame==usableFrame;}
@@ -201,7 +208,7 @@ namespace EveOS
         string Recovery(string fallback)
         {
 #if DIRECT_PILOT
-            if(LostControl && !ReleaseFailed && !Halted)return FocusPaused?FocusRecovery:ControlRecovery;
+            if(LostControl && !ReleaseFailed && !Halted)return StateRecovery;
 #endif
             return fallback;
         }
@@ -337,7 +344,8 @@ namespace EveOS
                             emergencyStop=EmergencyReason,escCancelsOnly=device.PanicChord,
 #if DIRECT_PILOT
                             controlLost=LostControl && !FocusPaused,controlLossReason=ControlLossReason,
-                            focusPaused=FocusPaused,recovery=LostControl?Recovery("stopped"):null,
+                            focusPaused=FocusPaused,pausedAfterInput=PausedAfterInput,
+                            recovery=LostControl?Recovery("stopped"):null,
 #endif
                             autoMoveAway=AutoMoveAway,
                             manualFlight=ShowPressKeys?Bindings.PressKeys.ManualFlight:null,
@@ -795,6 +803,7 @@ namespace EveOS
                     }
 #endif
                     if (cursor!=null) meta["cursor"]=cursor;
+                    if (pointer!=null && pointer.Drifted) meta["cursorDrift"]=pointer.Drift;
                     if (focus)
                     {
                         meta["active"]=true;
@@ -874,6 +883,8 @@ namespace EveOS
                         meta["focusResumed"]=true;
                         meta["focusPaused"]=false;
                         meta["controlLost"]=false;
+                        // The gesture before the pause went out. Check it first, never resend it.
+                        if(PausedAfterInput)meta["checkPreviousInput"]=true;
                     }
 #endif
                     content[0]=new {type="text",text=Json.Encode(meta)};
@@ -889,7 +900,7 @@ namespace EveOS
                     DirectFrame=tool=="screenshot" && !args.ContainsKey("regions") &&
                         (!args.ContainsKey("profile") || Equals(args.Get("profile"),"FULL")) ? current : 0;
                     if(resumed && CurrentFull(current)){
-                        FocusPaused=false;
+                        FocusPaused=PausedAfterInput=false;
                         ControlLossReason=null;
                     }
 #endif
@@ -914,12 +925,24 @@ namespace EveOS
                 var fault=e as PointerFault;
                 object pointerGuard=fault==null?null:fault.Describe();
 #if DIRECT_PILOT
-                bool firstLoss=!LostControl;
+                bool wasLost=LostControl,wasPaused=FocusPaused;
 #endif
                 bool observation=requestedTool=="screenshot" || requestedTool=="get_cursor" ||
                     requestedTool=="get_keyboard" || requestedTool=="hacking_vision" || requestedTool=="get_window";
-                NoteGuardFailure(e.Message,(observation && e is FocusUnavailable) ||
-                    ((observation || (preparing && pointer.Attempts==0)) && e.Message=="eve_focus_timeout"));
+                bool pause=(observation && e is FocusUnavailable) ||
+                    ((observation || (preparing && pointer.Attempts==0)) && e.Message=="eve_focus_timeout");
+                bool sent=false;
+#if DIRECT_PILOT
+                // Nothing pressed yet, or everything pressed and released: nothing is left
+                // half done, so a lost focus or a moved mouse is only a pause. A changed
+                // geometry, DPI or client is neither of these exceptions and stays hard.
+                bool started=attempted || (press!=null && press.Attempted) || (gesture!=null && gesture.Attempted);
+                bool unreleased=!exec.Released || (gesture!=null && gesture.ReleaseFailed) || (press!=null && press.ReleaseFailed);
+                sent=started && !unreleased && (press!=null?press.InputCompleted:inputCompleted);
+                pause|=(!started || sent) && !unreleased &&
+                    (e is FocusUnavailable || fault!=null || e.Message=="cursor_outside_client");
+#endif
+                NoteGuardFailure(e.Message,pause,sent);
                 // A stale request arriving late must not invalidate the newer frame.
                 if (checkingDevice || readingKeyboard || e is OperationCanceledException || (UsesImageTarget && tool=="screenshot")) usableFrame=0;
                 if (pointer!=null && (readingKeyboard || preparing || e is OperationCanceledException)) pointer.Invalidate();
@@ -931,9 +954,10 @@ namespace EveOS
                 string why=emergency ? (device.PanicChord?"panic_stop":"escape_stop") :
                     e is OperationCanceledException && e.Message!="escape_cancelled" ? "cancelled" : e.Message;
 #if DIRECT_PILOT
-                if(firstLoss && LostControl)
+                if(LostControl && (!wasLost || (wasPaused && !FocusPaused)))
                 {
                     GuardLog.Record(Id,new {tool=requestedTool,command,reason=ControlLossReason,
+                        outcome=FocusPaused?"pause":"control_lost",
                         sourceFrameId=sourceFrame,pointerGuard,
                         cursorAgeMs=pointer!=null && (fromFrame || tool=="move_cursor")?
                             (long?)pointer.SampleAge(clock.ElapsedMilliseconds):null,
@@ -992,6 +1016,9 @@ namespace EveOS
                         holdCompleted=press!=null && press.HoldCompleted,keyPressMs=press==null?0:press.ElapsedMs,
                         completedPresses=press!=null && press.Completed?1:0,inputEvents=events,keyEvents=events,
                         completedMoves=0,buttonEvents=0,wheelEvents=0,releaseSucceeded=!ReleaseFailed,
+#if DIRECT_PILOT
+                        focusPaused=FocusPaused,
+#endif
                         recovery=Recovery(ReleaseFailed?"Check the physical keyboard. Server stopped.":"Stop. Do not retry the key.")},true);
                 }
                 if (gestureTool)
@@ -1010,20 +1037,38 @@ namespace EveOS
                         modifierLeadActualMs=gesture==null?null:gesture.ModifierLeadActualMs,
                         modifierTailActualMs=gesture==null?null:gesture.ModifierTailActualMs,
                         ticksSent=gesture==null?0:gesture.TicksSent,
-                        releaseSucceeded=!ReleaseFailed,recovery=Recovery(ReleaseFailed?"Check the physical mouse and keyboard. Server stopped.":"Stop. Do not retry the gesture.")},true);
+                        releaseSucceeded=!ReleaseFailed,
+#if DIRECT_PILOT
+                        focusPaused=FocusPaused,
+#endif
+                        recovery=Recovery(ReleaseFailed?"Check the physical mouse and keyboard. Server stopped.":"Stop. Do not retry the gesture.")},true);
                 }
+#if DIRECT_PILOT
+                if (preparing && why=="operator_mouse_active")
+                    return Report(new { mode=mode,sessionId=Id,status="rejected",reason=why,focusPaused=FocusPaused,
+                        retryable=true,retryAfterMs=PointerMotion.QuietMs,cursorMoved=false,inputCompleted=false,
+                        releaseSucceeded=!ReleaseFailed,visualConfirmed=false,visualStatus,moveAttempts=0,completedMoves=0,
+                        inputEvents=0,buttonEvents=0,keyEvents=0,wheelEvents=0,recovery=MouseRecovery },true);
+#endif
                 if (preparing && why=="eve_focus_timeout" && pointer.Attempts==0)
                     return Report(new { mode=mode,sessionId=Id,status="rejected",reason=why,
                         active=false,cursorMoved=false,foregroundAccepted=device.ForegroundAccepted,
                         inputCompleted=false,releaseSucceeded=!ReleaseFailed,visualConfirmed=false,visualStatus,
                         focusWaitMs=pointer.FocusWaitMs,moveAttempts=0,completedMoves=0,
                         inputEvents=0,buttonEvents=0,keyEvents=0,wheelEvents=0,
+#if DIRECT_PILOT
+                        focusPaused=FocusPaused,
+#endif
                         recovery=Recovery("Stop. Ask the operator to switch to EVE via Alt+Tab. No manual cursor movement needed. Do not retry automatically.") },true);
                 if (moving || preparing)
                     return Report(new { mode=mode,sessionId=Id,status=pointer.Attempts>0?"unconfirmed":"rejected",
                         inputCompleted,releaseSucceeded=!ReleaseFailed,visualConfirmed=false,visualStatus,
                         reason=why,pointerGuard,moveAttempts=pointer.Attempts,completedMoves=pointer.Completed,inputEvents=pointer.Completed,
-                        buttonEvents=0,keyEvents=0,wheelEvents=0,recovery=Recovery("Stop. Do not retry the movement.") },true);
+                        buttonEvents=0,keyEvents=0,wheelEvents=0,
+#if DIRECT_PILOT
+                        focusPaused=FocusPaused,
+#endif
+                        recovery=Recovery("Stop. Do not retry the movement.") },true);
                 string advice=attempted?"Observe again. Do not replay input.":"Check arguments or observe again.";
                 if(tool=="hover" && why=="unexpected_field" && args.ContainsKey("operationId")){
                     if(trace!=null)trace.Fields["unexpectedField"]="operationId";
@@ -1038,6 +1083,7 @@ namespace EveOS
             finally
             {
                 if (win!=null) win.Leave();
+                if (pointer!=null) pointer.ResetDrift();
                 if (trace!=null)
                 {
                     device.Trace=null;

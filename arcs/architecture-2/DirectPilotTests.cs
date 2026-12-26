@@ -75,13 +75,15 @@ namespace EveOS
             var server=new Server("mouse",s);
             var frame=Metadata(server.DirectCall("screenshot",new Map(),token,null));
             var order=Evade(s,(int)frame["frameId"]);
-            device.Move(51,58);
+            device.AfterEffect=(kind,key)=>{if(kind=="key.down")device.Nudge(1,-2);};
             var rejected=Metadata(server.DirectCall("shortcut",order,token,null));
+            device.AfterEffect=null;
             var guard=rejected["pointerGuard"].AsMap();
-            Check(rejected.Str("reason")=="pointer_moved" && rejected.Str("status")=="rejected" &&
-                (int)rejected["moveAttempts"]==0 && (int)rejected["inputEvents"]==0 && s.LostControl,"guard before move");
-            Check(guard.Str("stage")=="move_start" && (int)guard["expectedX"]==50 && (int)guard["expectedY"]==60 &&
-                (int)guard["actualX"]==51 && (int)guard["actualY"]==58 && (int)guard["dx"]==1 && (int)guard["dy"]==-2,
+            Check(rejected.Str("reason")=="pointer_moved" && rejected.Str("status")=="unconfirmed" &&
+                (int)rejected["keyEvents"]==2 && (int)rejected["buttonEvents"]==0 && s.LostControl && !s.FocusPaused,
+                "guard after key down is exact");
+            Check(guard.Str("stage")=="wait_at" && (int)guard["expectedX"]==900 && (int)guard["expectedY"]==226 &&
+                (int)guard["actualX"]==901 && (int)guard["actualY"]==224 && (int)guard["dx"]==1 && (int)guard["dy"]==-2,
                 "client coordinates from failed sample");
             var log=Directory.GetFiles(LogFiles.DirectoryPath,"guard-*.jsonl").Single();
             var line=File.ReadAllLines(log).Single();
@@ -144,7 +146,7 @@ namespace EveOS
                 permit.Claim(true);
                 using(permit.OpenMission("direct",new PanelLink{Live=permit,MissionOrder="direct"})){
                     var observed=Metadata(ch.Call("screenshot",new Map()));
-                    panel.Move(51,60);
+                    panel.Move(235,60);
                     var inner=Evade(s,(int)observed["frameId"]);
                     inner["sessionId"]=ch.SessionId;
                     var stopped=Metadata(ch.Call("shortcut",inner));
@@ -156,7 +158,7 @@ namespace EveOS
                 parent.InheritControlLoss(permit);
                 // The one effect is the displacement injected via the bound Demo above.
                 Check(parent.session.ControlLossReason=="pointer_moved" && owner.Effects==1 &&
-                    Metadata(parent.DirectCombat(args,token)).Str("reason")=="control_lost","mission loss reaches parent");
+                    Metadata(parent.DirectCombat(args,token)).Str("reason")=="focus_paused","mission pause reaches parent");
                 var renewed=new FlightPermit(owner,t=>owner.Grant("demo",2,"new",t,new Demo()),line2=>{});
                 var reply=Metadata(DirectMission(renewed,"direct",args,token));
                 Check(reply.Str("status")=="released" && renewed.ControlLossReason==null &&
@@ -168,11 +170,362 @@ namespace EveOS
                 var panel=new Demo();
                 var unlogged=new Session("mouse",panel,true,RolePolicy.Keys(),true);
                 var baseline=Metadata(unlogged.Call("screenshot",new Map(),token));
-                panel.Move(49,60);
+                panel.Move(39,60);
                 var refusal=Metadata(unlogged.Call("shortcut",Evade(unlogged,(int)baseline["frameId"]),token));
                 Check(unlogged.LostControl && refusal.Str("reason")=="pointer_moved" && (int)refusal["inputEvents"]==0,
                     "journal unavailable still blocks input");
             }finally{Environment.SetEnvironmentVariable("LOCALAPPDATA",local);}
+        }
+        // One fresh Demo per case. Only JSON replies and Demo state are checked, so the
+        // same cases can also be compiled against an older Session and Pointer.
+        sealed class SoftRig
+        {
+            internal readonly Demo D=new Demo();
+            internal readonly Session S;
+            internal readonly Server Host;
+            // Cursor at every button.down. This is where the click lands.
+            internal readonly System.Collections.Generic.List<System.Drawing.Point> Downs=
+                new System.Collections.Generic.List<System.Drawing.Point>();
+            internal Action<string,int> Then;
+            int op;
+            internal SoftRig(int x=850,int y=328)
+            {
+                D.Move(x,y);
+                S=new Session("mouse",D,true,RolePolicy.Keys(),true);
+                S.UsePanicChord();
+                Host=new Server("mouse",S);
+                D.AfterEffect=(kind,code)=>{
+                    if(kind=="button.down")Downs.Add(D.Cursor);
+                    if(Then!=null)Then(kind,code);
+                };
+            }
+            internal Map Call(string name,Map args){return Metadata(Host.DirectCall(name,args,CancellationToken.None,null));}
+            internal Map Window(){return Call("get_window",new Map());}
+            internal Map Focus(){return Call("focus_game",new Map());}
+            internal int Clicks(){return (int)Window()["window"].AsMap()["simulation"].AsMap()["clicks"];}
+            internal int Keys(){return (int)Window()["window"].AsMap()["simulation"].AsMap()["keys"];}
+            internal Map Source(params object[] more)
+            {
+                var frame=Call("screenshot",new Map());
+                var a=new Map{{"sessionId",S.Id},{"sourceFrameId",frame["frameId"]},{"operationId","soft-"+(++op)},{"waitAfterMs",120}};
+                for(int i=0;i<more.Length;i+=2)a[(string)more[i]]=more[i+1];
+                return a;
+            }
+            internal Map Click(params object[] more)
+            {
+                var a=Source("x",900,"y",226,"kind","left","durationMs",0);
+                for(int i=0;i<more.Length;i+=2)a[(string)more[i]]=more[i+1];
+                return a;
+            }
+            internal bool Held(){return new[]{1,2,16,17,18,69,123}.Any(D.Held);}
+            internal bool Paused(Map reply,string cause,bool sent)
+            {
+                var w=Window();
+                string text=reply.Get("recovery") as string;
+                return Equals(reply.Get("focusPaused"),true) && reply.Str("reason")==cause && Equals(reply["releaseSucceeded"],true) &&
+                    text!=null && text.Contains("focus_game") && text.Contains("WAS sent")==sent &&
+                    Equals(w["focusPaused"],true) && Equals(w["controlLost"],false) && Equals(w.Get("pausedAfterInput"),sent) &&
+                    Call("click",Click()).Str("reason")=="focus_paused" && !Held();
+            }
+            internal bool Hard(string reason)
+            {
+                var w=Window();
+                return Equals(w["controlLost"],true) && Equals(w["focusPaused"],false) && (string)w["controlLossReason"]==reason &&
+                    Focus().Str("reason")=="control_lost" && !Held();
+            }
+        }
+        static void Moved(SoftRig r) { r.D.Nudge(-185,-259); }
+        static void TestSoftPause()
+        {
+            const string geometry="focus_or_geometry_changed";
+            int failures=0;
+            Action<string,Func<bool>> run=(name,test)=>{
+                string why="";
+                bool ok=false;
+                try{ok=test();}catch(Exception ex){why=" "+ex.GetType().Name+" "+ex.Message;}
+                Console.WriteLine((ok?"PASS ":"FAIL ")+name+why);
+                if(!ok)failures++;
+            };
+            Func<int,int,System.Drawing.Point> at=(x,y)=>new System.Drawing.Point(x,y);
+
+            run("1 px before a click proceeds to its own target",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                r.D.Nudge(1,0);
+                var m=r.Call("click",a);
+                return m.Str("status")=="captured" && (int)m["buttonEvents"]==2 && r.Downs.Single()==at(900,226) &&
+                    (int)m["cursorDrift"].AsMap()["dx"]==1 && Equals(r.Window()["focusPaused"],false);
+            });
+            run("1 px with the cursor already on target is corrected before the button",()=>{
+                var r=new SoftRig();
+                var a=r.Click("x",850,"y",328);
+                r.D.Nudge(1,0);
+                return r.Call("click",a).Str("status")=="captured" && r.Downs.Single()==at(850,328);
+            });
+            run("jitter right after SetCursorPos and in the pre-click wait still clicks on target",()=>{
+                var r=new SoftRig();
+                var a=r.Click("durationMs",200);
+                int n=0;
+                r.D.AfterMove=()=>{r.D.Nudge(n%2==0?1:-1,n%2==0?-1:1);n++;};
+                r.Then=(kind,code)=>{if(kind=="button.down")r.D.AfterMove=null;};
+                var m=r.Call("click",a);
+                // The last correction may itself be nudged, then the click is refused, never misplaced.
+                return n>0 && (m.Str("status")=="captured"?r.Downs.Single()==at(900,226):
+                    r.Downs.Count==0 && Equals(m["focusPaused"],true));
+            });
+            run("-1 px in the wait before the button still clicks on target",()=>{
+                var r=new SoftRig();
+                var a=r.Click("x",850,"y",328,"speed","normal");
+                // Travel is zero, so the shift falls into the 35 ms wait or the check before the press.
+                int reads=0;
+                r.D.OnVerify=()=>{if(++reads==3)r.D.Nudge(-1,0);};
+                var m=r.Call("click",a);
+                return reads>3 && m.Str("status")=="captured" && r.Downs.Single()==at(850,328) &&
+                    (int)m["cursorDrift"].AsMap()["dx"]==-1;
+            });
+            run("focus lost before Alt+P sends nothing and resumes",()=>{
+                var r=new SoftRig();
+                string key=r.S.Bindings.Names.First(k=>k.StartsWith("Alt+"));
+                var a=r.Source("key",key);
+                if(r.S.Bindings.PressKeys.Select(a).Name=="shortcut")a["uiReady"]=true;
+                r.D.InBackground=true;
+                var m=r.Call("press_key",a);
+                r.D.InBackground=false;
+                return (int)m["keyEvents"]==0 && m.Str("status")=="rejected" && r.Paused(m,geometry,false) &&
+                    Equals(r.Focus().Get("focusResumed"),true) && r.Keys()==0;
+            });
+            run("a single nudge at the end of travel still clicks on target",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                r.D.AfterMove=()=>{r.D.AfterMove=null;r.D.Nudge(-3,2);};
+                return r.Call("click",a).Str("status")=="captured" && r.Downs.Single()==at(900,226);
+            });
+            run("a slow steady push is the operator, not jitter",()=>{
+                var r=new SoftRig();
+                var a=r.Click("durationMs",1500);
+                r.D.AfterMove=()=>r.D.Nudge(1,0);
+                var m=r.Call("click",a);
+                r.D.AfterMove=null;
+                return r.Downs.Count==0 && r.Paused(m,"pointer_moved",false);
+            });
+            run("6 px before a click pauses, 5 px does not",()=>{
+                foreach(int dx in new[]{5,6}){
+                    var r=new SoftRig();
+                    var a=r.Click();
+                    r.D.Nudge(dx,0);
+                    if((r.Call("click",a).Str("status")=="captured")!=(dx==5) || r.Downs.Count!=(dx==5?1:0))return false;
+                }
+                return true;
+            });
+            run("real movement before events pauses, resumes and repeats nothing",()=>{
+                var r=new SoftRig();
+                var old=r.Click();
+                Moved(r);
+                var m=r.Call("click",old);
+                if((int)m["inputEvents"]!=0 || m.Str("status")!="rejected" || !r.Paused(m,"pointer_moved",false))return false;
+                var log=File.ReadAllLines(Directory.GetFiles(LogFiles.DirectoryPath,"guard-*.jsonl").Single()).Last();
+                if(!log.Contains("\"outcome\":\"pause\""))return false;
+                var back=r.Focus();
+                bool resumed=Equals(back.Get("focusResumed"),true) && back.Get("checkPreviousInput")==null &&
+                    r.S.CurrentFull((int)back["frameId"]) && r.Clicks()==0 && r.D.Cursor==at(665,69);
+                var stale=new Map(old);
+                stale["operationId"]="new-order-old-frame";
+                bool refused=r.Call("click",stale).Str("reason")=="stale_frame";
+                old["sourceFrameId"]=r.Call("screenshot",new Map())["frameId"];
+                refused&=r.Call("click",old).Str("reason")=="operation_already_seen" && r.Clicks()==0;
+                return resumed && refused && r.Call("click",r.Click()).Str("status")=="captured" && r.Clicks()==1;
+            });
+            run("focus lost before the request and during travel pauses and resumes",()=>{
+                foreach(bool during in new[]{false,true}){
+                    var r=new SoftRig();
+                    var a=r.Click();
+                    if(during)r.D.AfterMove=()=>r.D.InBackground=true;
+                    else r.D.InBackground=true;
+                    var m=r.Call("click",a);
+                    r.D.AfterMove=null;
+                    if((int)m["moveAttempts"]!=(during?1:0) || (int)m["buttonEvents"]!=0)return false;
+                    r.D.InBackground=false;
+                    if(!r.Paused(m,geometry,false))return false;
+                    r.D.InBackground=true;
+                    if(!Equals(r.Focus().Get("focusResumed"),true) || r.D.InBackground || r.Clicks()!=0)return false;
+                }
+                return true;
+            });
+            run("after a complete click a moved mouse or lost focus pauses and says check",()=>{
+                foreach(string tool in new[]{"click","shortcut"})foreach(bool focus in new[]{false,true}){
+                    var r=new SoftRig();
+                    var a=tool=="click"?r.Click():Evade(r.S,(int)r.Call("screenshot",new Map())["frameId"]);
+                    a["waitAfterMs"]=200;
+                    r.Then=(kind,code)=>{
+                        if(kind!=(tool=="click"?"button.up":"key.up"))return;
+                        if(focus)r.D.InBackground=true;else Moved(r);
+                    };
+                    var m=r.Call(tool,a);
+                    r.Then=null;r.D.InBackground=false;
+                    if(!Equals(m["inputCompleted"],true) || (int)m["buttonEvents"]!=2 || m.Str("status")!="unconfirmed" ||
+                       !r.Paused(m,focus?geometry:"pointer_moved",true))return false;
+                    var back=r.Focus();
+                    if(!Equals(back.Get("checkPreviousInput"),true) || r.Clicks()!=1 ||
+                       !Equals(r.Window().Get("pausedAfterInput"),false))return false;
+                }
+                return true;
+            });
+            run("after a complete key the same",()=>{
+                var r=new SoftRig();
+                var a=r.Source("key","F12");
+                r.Then=(kind,code)=>{if(kind=="key.up")Moved(r);};
+                var m=r.Call("press_key",a);
+                r.Then=null;
+                return (int)m["keyEvents"]==2 && Equals(m["inputCompleted"],true) && r.Paused(m,"pointer_moved",true) &&
+                    Equals(r.Focus().Get("checkPreviousInput"),true) && r.Keys()==1;
+            });
+            run("-3 px while a key is held does not cut the hold",()=>{
+                var r=new SoftRig();
+                var a=r.Source("key","F12","holdMs",120);
+                r.Then=(kind,code)=>{if(kind=="key.down")r.D.Nudge(-3,0);};
+                var m=r.Call("press_key",a);
+                return m.Str("status")=="captured" && Equals(m["holdCompleted"],true) &&
+                    (int)m["cursorDrift"].AsMap()["dx"]==-3 && r.D.Cursor==at(847,328);
+            });
+            run("1 px during and between plain presses completes the click",()=>{
+                foreach(string kind in new[]{"left","right","double"})foreach(string when in new[]{"button.down","button.up"})
+                foreach(int turn in kind=="double"?new[]{1,2}:new[]{1}){
+                    var r=new SoftRig();
+                    var a=r.Click("kind",kind);
+                    int seen=0,presses=kind=="double"?2:1;
+                    r.Then=(what,code)=>{if(what==when && ++seen==turn)r.D.Nudge(1,0);};
+                    var m=r.Call("click",a);
+                    if(m.Str("status")!="captured" || !Equals(m["inputCompleted"],true) || !Equals(m["releaseSucceeded"],true) ||
+                       (int)m["buttonEvents"]!=2*presses || (int)m["completedClicks"]!=presses ||
+                       (int)m["cursorDrift"].AsMap()["dx"]!=1 || r.Downs.Count!=presses || r.Downs.Any(p=>p!=at(900,226)) ||
+                       r.Held() || !Equals(r.Window()["controlLost"],false) || !Equals(r.Window()["focusPaused"],false)){
+                        Console.WriteLine("  "+kind+" "+when+" "+turn+" "+Json.Encode(m));return false;
+                    }
+                }
+                return true;
+            });
+            run("interrupted input stays a hard loss",()=>{
+                Func<string,Action<SoftRig>,string,string,bool> cut=(tool,harm,when,reason)=>{
+                    var r=new SoftRig();
+                    var a=tool=="press_key"?r.Source("key","F12","holdMs",300):
+                        tool=="shortcut"?Evade(r.S,(int)r.Call("screenshot",new Map())["frameId"]):
+                        tool=="drag"?r.Source("x",900,"y",226,"toX",1000,"toY",300,"durationMs",0,"dragMs",200):
+                        r.Click("kind",when=="button.up"?"double":"left");
+                    r.Then=(kind,code)=>{if(kind==when){r.Then=null;harm(r);}};
+                    var m=r.Call(tool,a);
+                    r.D.InBackground=false;
+                    return m.Str("status")=="unconfirmed" && Equals(m["inputCompleted"],false) &&
+                        Equals(m["releaseSucceeded"],true) && ((string)m["recovery"]).Contains("restart") && r.Hard(reason);
+                };
+                return cut("click",r=>r.D.Nudge(20,0),"button.down","pointer_moved") &&
+                    cut("drag",r=>r.D.Nudge(1,0),"button.down","pointer_moved") &&
+                    cut("shortcut",r=>r.D.Nudge(1,0),"button.down","pointer_moved") &&
+                    cut("click",r=>r.D.InBackground=true,"button.down",geometry) &&
+                    cut("click",r=>r.D.Nudge(20,0),"button.up","pointer_moved") &&
+                    cut("shortcut",r=>r.D.Nudge(1,0),"key.down","pointer_moved") &&
+                    cut("press_key",Moved,"key.down","pointer_moved") &&
+                    cut("press_key",r=>r.D.InBackground=true,"key.down",geometry);
+            });
+            run("panic stays hard before input and during a pause",()=>{
+                foreach(bool paused in new[]{false,true}){
+                    var r=new SoftRig();
+                    var a=r.Click();
+                    if(paused){Moved(r);r.Call("click",a);}
+                    foreach(int code in new[]{17,16,123})r.D.Key(code,true);
+                    var m=paused?r.Focus():r.Call("click",a);
+                    foreach(int code in new[]{123,16,17})r.D.Key(code,false);
+                    if(m.Str("reason")!="panic_stop" || !r.S.Halted || r.Focus().Str("reason")!="stopped" || r.Downs.Count!=0)return false;
+                }
+                return true;
+            });
+            run("failed release stays hard",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                r.D.FailRelease=true;
+                return Equals(r.Call("click",a)["releaseSucceeded"],false) && r.S.Halted && r.Focus().Str("reason")=="stopped";
+            });
+            run("changed geometry is hard before input and during a pause",()=>{
+                foreach(bool paused in new[]{false,true}){
+                    var r=new SoftRig();
+                    var a=r.Click();
+                    if(paused){Moved(r);if(!Equals(r.Call("click",a)["focusPaused"],true))return false;}
+                    r.D.LoseFocus=true;
+                    if(paused)r.Focus();else r.Call("click",a);
+                    r.D.LoseFocus=false;
+                    if(!r.Hard(geometry) || r.Clicks()!=0)return false;
+                }
+                return true;
+            });
+            run("focus_game yields to a moving mouse and works after quiet",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                Moved(r);
+                r.Call("click",a);
+                r.D.Nudge(-2000,0);
+                r.D.InBackground=true;
+                r.D.TestIdleMs=0;
+                int polls=0;
+                r.D.OnQuietPoll=()=>{if(++polls>1)r.D.Nudge(7,0);};
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                var m=r.Focus();
+                if(m.Str("reason")!="operator_mouse_active" || !Equals(m["retryable"],true) || (int)m["retryAfterMs"]!=2500 ||
+                   (int)m["inputEvents"]!=0 || !((string)m["recovery"]).Contains("again") || clock.ElapsedMilliseconds>2400 ||
+                   r.D.Cursor!=at(665-2000+7,69) || !r.D.InBackground || !Equals(r.Window()["focusPaused"],true))return false;
+                // A resting mouse may still tremble.
+                r.D.OnQuietPoll=()=>r.D.Nudge(++polls%2==0?1:-1,0);
+                clock.Restart();
+                var back=r.Focus();
+                return clock.ElapsedMilliseconds>=2500 && clock.ElapsedMilliseconds<8000 && Equals(back.Get("focusResumed"),true) &&
+                    r.D.Cursor==at(640,512) && Equals(back["cursorMoved"],true) && r.Clicks()==0;
+            });
+            run("focus_game does not wait when the desktop was already idle",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                Moved(r);
+                r.Call("click",a);
+                r.D.TestIdleMs=2600;
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                return Equals(r.Focus().Get("focusResumed"),true) && clock.ElapsedMilliseconds<1500;
+            });
+            run("(1,5) px during focus_game is tolerated, a hand is a pause",()=>{
+                foreach(bool hand in new[]{false,true}){
+                    var r=new SoftRig();
+                    r.D.OnCapture=()=>{r.D.OnCapture=null;if(hand)Moved(r);else r.D.Nudge(1,5);};
+                    var m=r.Focus();
+                    if(hand?!r.Paused(m,"pointer_moved",false):!Equals(m.Get("active"),true) || (int)m["cursorDrift"].AsMap()["dy"]!=5)return false;
+                }
+                return true;
+            });
+            run("jitter in hover and move_cursor reaches the target",()=>{
+                var r=new SoftRig();
+                var a=r.Source("x",900,"y",226);
+                a.Remove("operationId");
+                r.D.Nudge(-1,0);
+                if(r.Call("hover",a).Str("status")!="captured" || r.D.Cursor!=at(900,226))return false;
+                var move=new Map{{"sessionId",r.S.Id},{"cursorId",r.Call("get_cursor",new Map())["cursorId"]},{"x",700},{"y",300}};
+                r.D.Nudge(1,1);
+                return r.Call("move_cursor",move).Str("status")=="verified" && r.D.Cursor==at(700,300);
+            });
+            run("a pause from a gesture stops the monitors",()=>{
+                var r=new SoftRig();
+                r.Host.scanTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+                r.Host.droneTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+                var a=r.Click();
+                Moved(r);
+                var m=r.Call("click",a);
+                return Equals(m["focusPaused"],true) && r.Host.scanTimer==null && r.Host.droneTimer==null;
+            });
+            run("focus lost in the check before warp is a pause",()=>{
+                var r=new SoftRig();
+                r.Host.droneBounds=new System.Drawing.Rectangle(100,100,200,100);
+                r.Host.droneWidth=r.D.Width;r.Host.droneHeight=r.D.Height;r.Host.droneDpi=r.D.Dpi;
+                r.Host.droneGuard=true;
+                var a=r.Source("command","warp");
+                r.D.InBackground=true;
+                var m=r.Call("shortcut",a);
+                return m.Str("reason")=="drone_check_unavailable" && r.Keys()==0 && Equals(r.Window()["focusPaused"],true);
+            });
+            if(failures!=0)throw new Exception("soft pause: "+failures+" failed");
         }
         static void TestFocusReturn(){
             var token=CancellationToken.None;
@@ -333,6 +686,7 @@ namespace EveOS
             TestOverviewCalibration();
             TestHoverContract();
             TestDirectGuard();
+            TestSoftPause();
             TestFocusReturn();
             var keys=RolePolicy.Keys();
             var s=new Session("mouse",new Demo(),true,keys,true);

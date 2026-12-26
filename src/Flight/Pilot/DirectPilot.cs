@@ -92,13 +92,12 @@ namespace EveOS
             }
             lock(deviceGate)return DirectCall(name,args,token,trace,received);
         }
-        const string ControlRecovery=Session.ControlRecovery;
         object ControlLost(CallTrace trace=null)
         {
             string reason=session.FocusPaused?"focus_paused":"control_lost";
             if(trace!=null){trace.Status="rejected";trace.Reason=reason;trace.Stage="guard";}
             return Session.Report(new {status="rejected",reason,cause=session.ControlLossReason,
-                inputEvents=0,inputCompleted=false,recovery=session.FocusPaused?Session.FocusRecovery:ControlRecovery},true);
+                inputEvents=0,inputCompleted=false,recovery=session.StateRecovery},true);
         }
         // Only the pilot can request focus. No timer or ordinary screenshot resumes input.
         object DirectCall(string name,Map args,CancellationToken token,CallTrace trace,long received=0)
@@ -159,7 +158,7 @@ namespace EveOS
             } catch(Exception ex){
                 Console.Error.WriteLine("combat stopped "+ex.GetType().Name+" "+ex.Message);
                 if(session.LostControl)return Session.Report(new {status="stopped",reason=session.FocusPaused?"focus_paused":"control_lost",
-                    cause=session.ControlLossReason,recovery=session.FocusPaused?Session.FocusRecovery:ControlRecovery},true);
+                    cause=session.ControlLossReason,recovery=session.StateRecovery},true);
                 return Session.Report(new {status="stopped",reason="direct_mission_failed",freshFullFrameRequired=true},true);
             } finally {
                 try {directHost.Resume();}
@@ -170,7 +169,7 @@ namespace EveOS
         void InheritControlLoss(FlightPermit permit)
         {
             string cause=permit.ControlLossReason;
-            if(cause!=null)session.NoteGuardFailure(cause,permit.FocusPaused);
+            if(cause!=null)session.NoteGuardFailure(cause,permit.FocusPaused,permit.PausedAfterInput);
         }
         internal static object DirectMission(FlightPermit permit,string order,Map args,CancellationToken token,CombatFeed monitors=null,CombatRun job=null)
         {
@@ -192,7 +191,8 @@ namespace EveOS
                             result["combatReason"]=result.Get("reason");
                             result["reason"]=permit.FocusPaused?"focus_paused":"control_lost";
                             result["cause"]=permit.ControlLossReason;
-                            result["recovery"]=permit.FocusPaused?Session.FocusRecovery:ControlRecovery;
+                            result["recovery"]=!permit.FocusPaused?Session.ControlRecovery:
+                                permit.PausedAfterInput?Session.SentRecovery:Session.FocusRecovery;
                             result.Remove("freshFullFrameRequired");
                             return Session.Report(result,true);
                         }
