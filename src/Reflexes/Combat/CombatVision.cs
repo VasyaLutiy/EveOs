@@ -50,9 +50,6 @@ namespace EveOS {
         using(var sample=new Bitmap(290,75,PixelFormat.Format32bppRgb))
             ScanText.Words(sample,4,55);
     }
-    static Bitmap Reference(string file){
-        return CombatAssets.Image("templates",file);
-    }
     static readonly Lazy<double[]> HeraldLock=new Lazy<double[]>(()=>{
         using(var b=Reference("herald-panel.png"))return Label(b,1438,94);
     });
@@ -227,14 +224,6 @@ namespace EveOS {
         if(m.Success)return int.Parse(m.Groups[1].Value)*1000;
         m=Regex.Match(s,@"^([1-9][0-9]{0,3}|[1-9],[0-9]{3})m$");
         return m.Success?int.Parse(m.Groups[1].Value.Replace(",","")):0;
-    }
-    internal static bool Highlight(Bitmap b,int y){
-        int votes=0;
-        for(int x=1408;x<1890;x+=7){
-            var c=b.GetPixel(x,y);
-            if(c.B-c.R>12 && c.G-c.R>8)votes++;
-        }
-        return votes>28;
     }
  static int Markers(Bitmap b,int x,int y){
   var bins=new int[360];
