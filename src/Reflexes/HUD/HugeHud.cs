@@ -169,9 +169,13 @@ namespace EveOS {
         internal static HugeHud TryRead(Bitmap image,Rectangle clientArea,int dpi,byte[] mwd=null,byte[] cloak=null){
             if(dpi!=120 || !clientArea.Contains(Region) || image.Size!=clientArea.Size)return null;
             var pixels=CopyPixels(image,clientArea,Region);
-            var c=HudLocator.Find(pixels,W,H);
+            PointF middle;
+            var c=HudLocator.Find(pixels,W,H,out middle);
             // Keep masks pinned. Do not follow a tooltip or a moved panel.
-            if(Math.Abs(c.X-Cx)>1 || Math.Abs(c.Y-Cy)>1)return null;
+            // On recorded frames the middle sits at -1.5..0.5, -0.25..0.5 from
+            // the pinned centre. A black scene gives -1.4, a nebula about -1.
+            if(c.IsEmpty || Math.Abs(middle.X-Cx+.5)>1.3 || Math.Abs(middle.Y-Cy-.25)>1.05)return null;
+            c=new Point(Math.Max(Cx-1,Math.Min(Cx+1,c.X)),Math.Max(Cy-1,Math.Min(Cy+1,c.Y)));
             c.Offset(Region.Location);
             var visible=Rectangle.Intersect(clientArea,Bank);
             if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){

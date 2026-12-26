@@ -286,6 +286,7 @@ namespace EveOS
                 Is(b,"expired",0,"","wrong inherited setpoint, order expires without input");
             }
             ClosedClient();
+            ContactDial();
             ContactProtocol();
         }
         static void ClosedClient(){
@@ -311,6 +312,20 @@ namespace EveOS
             }
         }
 
+        // Live dial over a black tactical scene. Its best scoring centre is two
+        // pixels off the pinned one, although the dial itself has not moved.
+        static void ContactDial(){
+            using(var dial=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/Dark-dial.png"))
+            foreach(int shift in new[]{0,-3,3}){
+                using(var image=new Bitmap(1920,1008,PixelFormat.Format32bppRgb))
+                using(var g=Graphics.FromImage(image)){
+                    g.DrawImage(dial,new Rectangle(HugeHud.Region.X+shift,HugeHud.Region.Y,184,184));
+                    bool seen=HugeHud.TryRead(image,new Rectangle(Point.Empty,image.Size),120)!=null;
+                    Verify(seen==(shift==0),"dark dial shift "+shift);
+                }
+            }
+            Console.WriteLine("PASS "+Host+" contact: Huge dial on a black scene, moved dial refused");
+        }
         // The same path through the MCP host, its worker and real admission.
         Map Engage(Map state,int contact,string request,int revision){
             return Call(new Map{{"op","exchange"},{"run",run},{"requestId",request},{"ifRevision",revision},
