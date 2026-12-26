@@ -11,7 +11,8 @@ namespace EveOS
     // vanished card ends every identity instead of guessing who has moved.
     sealed class CardTracker
     {
-        internal const int StepM=2500,GapMs=1500;
+        // With MWD one printed update was 2,650 m away from the previous one.
+        internal const int StepM=4000,GapMs=1500;
         internal sealed class Track {
             internal int Ref;
             internal TargetCard Card;
@@ -53,7 +54,7 @@ namespace EveOS
     // one, and yields to the operator's mouse. One order, at most one gesture.
     sealed class CardManeuver : IManeuver
     {
-        internal const int FreshMs=500,FeedbackMs=2500,LateMs=2000,OrderMs=10000,LeadMs=100;
+        internal const int FreshMs=500,FeedbackMs=2500,LateMs=2000,OrderMs=10000,LeadMs=100,ItemToleranceM=2500;
         // Open space left of Overview, away from cards and the HUD.
         internal static readonly Point Space=new Point(1336,300);
         enum Phase { Verify, Feedback, Done }
@@ -212,7 +213,7 @@ namespace EveOS
             item=huge.Evidence.SelectedM;
             after=t.Card.Distance;
             if(!item.HasValue || !after.HasValue)return State("await_hud","addressee_unread");
-            if(Math.Abs(item.Value-after.Value)>CardTracker.StepM)return State("await_hud","addressee_conflict");
+            if(Math.Abs(item.Value-after.Value)>ItemToleranceM)return State("await_hud","addressee_conflict");
             confirmedMs=captured-sentAt;
             return Finish("confirmed",modeBefore+">"+key);
         }
