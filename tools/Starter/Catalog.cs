@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace EveOS.Starter
@@ -45,6 +48,25 @@ namespace EveOS.Starter
 
     internal static class Catalog
     {
+        // Keep the running updater independent of files replaced by git during step 1.
+        internal static ProcessStartInfo UpdateDev(string root)
+        {
+            string script;
+            using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("Update-Dev.ps1")))
+                script=reader.ReadToEnd();
+            var shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+            var info=new ProcessStartInfo(shell){
+                WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+                StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,
+                Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand "+
+                    Convert.ToBase64String(Encoding.Unicode.GetBytes(script))
+            };
+            foreach(var key in new[]{"GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_COMMON_DIR"})
+                info.EnvironmentVariables.Remove(key);
+            return info;
+        }
+
         static Choice Run(string label,string args="",string check="check")
         {
             return new Choice(label,args,check,true,"Запустить");

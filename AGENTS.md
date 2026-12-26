@@ -30,7 +30,7 @@
 
 **Отдельный случай MWD в [#48](https://github.com/VasyaLutiy/EveOs/issues/48).** В попытке со стартом мышью один Alt+F1 при выключенном мониторе дал `unconfirmed`, позднее виден `active`. Проверь пропуски с монитором и без него. Причина различия пока не установлена.
 
-**Запуск** — `EveOS.Starter.exe` в корне. Все 40 скриптов перенесены в [cmd_runners](cmd_runners/README.md). Проверены 11 сборок и 6 тестовых скриптов. Новые сценарии регистрируй в [Catalog.cs](tools/Starter/Catalog.cs), затем пересобери GUI через [Build.ps1](tools/Starter/Build.ps1). При смене путей проверь обёртки EveElite и [чистую сборку](arcs/architecture-2/Test-CleanBuild.ps1).
+**Запуск** — `EveOS.Starter.exe` в корне. 27 декабря 2026 · [#94](https://github.com/VasyaLutiy/EveOs/issues/94) · [Пилот → Обновить из dev](cmd_runners/README.md#обновить-из-dev). Проверены 41 сценарий каталога и 8 проверок обновления на локальном Git с реальной сборкой DirectPilot и временной EveElite. После завершения сессии проверь обновление основной копии и коммит в выводе. Чат автоматически не открывается. Новые сценарии регистрируй в [Catalog.cs](tools/Starter/Catalog.cs), затем пересобери GUI через [Build.ps1](tools/Starter/Build.ps1). При смене путей проверь обёртки EveElite и [чистую сборку](arcs/architecture-2/Test-CleanBuild.ps1).
 
 **[Epic #16 · Ship Telemetry — Huge HUD](https://github.com/VasyaLutiy/EveOs/issues/16)** одобрен. В [#17](https://github.com/VasyaLutiy/EveOs/issues/17) DirectPilot v4 распознаёт позиции MWD и клоки в [`hugeHud.modules`](docs/TELEMETRY.md#иконки-модулей-на-huge). На 600 архивных кадрах подтверждены 577 позиций MWD и 555 клоки без подмен. В предполётной проверке v4 после PR #27 монитор подтвердил `mwd=inactive`.
 

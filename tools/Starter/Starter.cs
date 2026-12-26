@@ -40,6 +40,7 @@ namespace EveOS.Starter
         readonly Button launch, check;
         readonly HashSet<string> running=new HashSet<string>();
         bool backgroundBusy;
+        bool updating;
         Runner Current { get { return list.SelectedItem as Runner; } }
         Choice Mode { get { return choices.SelectedItem as Choice; } }
         T UI<T>(string name) where T:FrameworkElement
@@ -98,6 +99,10 @@ namespace EveOS.Starter
             ButtonByName("ToErrors").Click+=delegate {SelectRunner("Diagnostics");};
             ButtonByName("ToShadow").Click+=delegate {SelectRunner("Start-Combat-Shadow");};
             window.SizeChanged+=delegate {FitOutput();};
+            ButtonByName("UpdateDev").Click+=delegate {Execute(false,true);};
+            window.Closing+=(s,e)=>{
+                if(updating){e.Cancel=true;Status("Дождитесь завершения обновления dev",false);}
+            };
             launch.Click+=delegate {Execute(false);};
             check.Click+=delegate {Execute(true);};
             nav.SelectedIndex=0;
@@ -124,6 +129,7 @@ namespace EveOS.Starter
             var group=nav.SelectedItem as Group;
             if(group==null)return;
             UI<StackPanel>("Quick").Visibility=Show(group.Id=="pilot" && q=="");
+            ButtonByName("UpdateDev").Visibility=Show(group.Id=="pilot" && q=="");
             Label("Hint").Visibility=Show(search.Text.Length==0);
             ButtonByName("Clear").Visibility=Show(search.Text.Length>0);
             Label("Heading").Text=q==""?group.Title:"Поиск";
@@ -143,6 +149,7 @@ namespace EveOS.Starter
         }
         void RefreshActions()
         {
+            ButtonByName("UpdateDev").IsEnabled=!backgroundBusy && running.Count==0;
             var r=Current; var mode=Mode;
             if(r==null || mode==null)return;
             bool exists=File.Exists(Path.Combine(Root,r.Script));
@@ -208,18 +215,19 @@ namespace EveOS.Starter
                 proc.WaitForExit();return proc.ExitCode;
             }
         }
-        async void Execute(bool verify)
+        async void Execute(bool verify,bool update=false)
         {
             Runner r=Current; Choice mode=Mode;
-            if(r==null || mode==null || backgroundBusy || running.Contains(r.Script))return;
-            bool terminal=mode.Terminal && !verify;
-            string name=r.Title+(verify?"  ·  проверка":"");
-            running.Add(r.Script);backgroundBusy=!terminal;
+            if(backgroundBusy || (update ? running.Count!=0 : r==null || mode==null || running.Contains(r.Script)))return;
+            bool terminal=!update && mode.Terminal && !verify;
+            string name=update?"Обновление из dev":r.Title+(verify?"  ·  проверка":"");
+            if(!update)running.Add(r.Script);
+            updating=update; backgroundBusy=!terminal;
             try {
-                if(!File.Exists(Path.Combine(Root,r.Script)))throw new FileNotFoundException("Не найден "+r.Script);
-                var info=StartInfo(r,mode,verify);
+                if(!update && !File.Exists(Path.Combine(Root,r.Script)))throw new FileNotFoundException("Не найден "+r.Script);
+                var info=update?Catalog.UpdateDev(Root):StartInfo(r,mode,verify);
                 RefreshActions();
-                Log(DateTime.Now.ToString("HH:mm:ss")+"   "+r.Command(mode,verify));
+                Log(DateTime.Now.ToString("HH:mm:ss")+"   "+(update?name:r.Command(mode,verify)));
                 if(!terminal)Expand(true);
                 Status(name+(terminal?"  ·  отдельный терминал":"  ·  выполняется…"),false);
                 var dispatcher=window.Dispatcher;
@@ -232,13 +240,15 @@ namespace EveOS.Starter
             } catch(Exception ex){Status(ex.Message,true);Log(ex.Message);Expand(true);}
             finally {
                 if(!terminal)backgroundBusy=false;
-                running.Remove(r.Script);
+                if(update)updating=false;else running.Remove(r.Script);
                 RefreshActions();
             }
         }
 
         void Validate()
         {
+            if(!ButtonByName("UpdateDev").IsEnabled || !Catalog.UpdateDev(Root).CreateNoWindow)
+                throw new InvalidDataException("Обновление dev");
             var files=Directory.GetFiles(Path.Combine(Root,"cmd_runners"),"*.cmd",SearchOption.AllDirectories)
                 .Select(x=>x.Substring(Root.Length)).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
             if(!all.Select(x=>x.Script).OrderBy(x=>x,StringComparer.Ordinal).SequenceEqual(files))
