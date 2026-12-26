@@ -25,7 +25,13 @@ function Invoke-Tool([string]$Name,[hashtable]$Arguments=@{}){
     if($allowedTools -notcontains $Name){throw "Tool $Name is outside this probe"}
     (Send-Request 'tools/call' @{name=$Name;arguments=$Arguments}).content[0].text|ConvertFrom-Json
 }
+# An unknown reply must stop the probe, never look like a busy mouse.
+function Get-Field($Object,[string]$Name){
+    if($null -eq $Object -or !$Object.PSObject.Properties[$Name]){throw "Unexpected reply, no $Name"}
+    $Object.$Name
+}
 function Open-Server{
+    if($script:server){return}
     $p=New-Object System.Diagnostics.Process
     $p.StartInfo.FileName=$exe
     $p.StartInfo.Arguments='--mouse --fast --press --combo=Alt+C --click-modifier=Ctrl --combat --focus --panic-chord --move-away --combo=Alt+P --combo=Ctrl+D --arrows --debug'
@@ -50,13 +56,19 @@ function Close-Server{
     try{$script:server.StandardInput.Close();[void]$script:server.WaitForExit(4000)}catch{}
     $script:server.Dispose();$script:server=$null
 }
-# Same conditions that end a run, checked before it starts.
+# Same conditions that end a run, checked before it starts. A session that lost
+# focus stays paused, so the server is replaced instead of asked to focus EVE.
 function Test-Ready{
-    $w=(Invoke-Tool 'get_window').window
-    if(!$w.found -or !$w.active -or $w.minimized){return 'waiting_for_game'}
-    $c=(Invoke-Tool 'get_cursor').cursor
-    if(!$c.insideClient -or $c.leftPressed -or $c.rightPressed -or $c.middlePressed){return 'mouse_busy'}
-    if($c.x -ge 1376 -and $c.y -ge 150){return 'cursor_on_overview'}
+    Open-Server
+    $state=Invoke-Tool 'get_window'
+    $w=Get-Field $state 'window'
+    if((Get-Field $state 'focusPaused') -or (Get-Field $state 'controlLost')){Close-Server;return 'reconnecting'}
+    if(!(Get-Field $w 'found') -or !(Get-Field $w 'active')){return 'waiting_for_game'}
+    $c=Invoke-Tool 'get_cursor'
+    if($c.PSObject.Properties['status'] -and $c.status -eq 'rejected'){Close-Server;return "reconnecting $($c.reason)"}
+    if(!(Get-Field $c 'insideClient')){return 'cursor_outside_game'}
+    if((Get-Field $c 'leftPressed') -or (Get-Field $c 'rightPressed') -or (Get-Field $c 'middlePressed')){return 'mouse_busy'}
+    if((Get-Field $c 'x') -ge 1376 -and (Get-Field $c 'y') -ge 150){return 'cursor_on_overview'}
     $null
 }
 if($Check){
@@ -73,46 +85,48 @@ $said=$null
 function Say([string]$Text){if($Text -ne $script:said){$script:said=$Text;"$(Get-Date -Format HH:mm:ss) $Text"}}
 try{
     while((Get-Date) -lt $until -and !($npcFrames -ge $Frames -and $answers.Count -ge $Orders)){
-        try{
-            Open-Server
-            while(($why=Test-Ready) -and (Get-Date) -lt $until){Say $why;Start-Sleep -Milliseconds 400}
-            if($why){break}
-            $frame=(Invoke-Tool 'screenshot' @{format='png'}).frameId
-            $start=Invoke-Tool 'combat_reflex_async' @{op='start';requestId=[guid]::NewGuid().ToString('N');frame=$frame;
-                objective='band';allowed='WE';mwd=$false;durationSec=60}
-            if($start.state -ne 'accepted' -or !$start.trackingOnly){Say "start $($start.reason)";Start-Sleep 1;continue}
-            Say 'measuring'
-            $last=0;$order=$null
-            do{
-                Start-Sleep -Milliseconds 80
-                $s=Invoke-Tool 'combat_reflex_async' @{op='exchange';run=$start.run;after=0}
-                if($s.latest -and $s.frameSeq -ne $last){
-                    $last=$s.frameSeq;$total++
-                    $log.WriteLine((@{run=$start.run;frame=$last;capturedMs=$s.capturedMs;latest=$s.latest;maneuver=$s.maneuver}|ConvertTo-Json -Depth 14 -Compress))
-                    if(@($s.latest.overview.contacts|Where-Object kind -eq 'npc').Count){$npcFrames++}
+        while(($why=Test-Ready) -and (Get-Date) -lt $until){Say $why;Start-Sleep -Milliseconds 300}
+        if($why){break}
+        $shot=Invoke-Tool 'screenshot' @{format='png'}
+        if(!$shot.PSObject.Properties['frameId']){Say "screenshot $($shot.reason)";continue}
+        $start=Invoke-Tool 'combat_reflex_async' @{op='start';requestId=[guid]::NewGuid().ToString('N');frame=$shot.frameId;
+            objective='band';allowed='WE';mwd=$false;durationSec=60}
+        if($start.state -ne 'accepted'){Say "start $($start.reason)";Start-Sleep 1;continue}
+        if(!(Get-Field $start 'trackingOnly')){throw 'The run is not tracking only'}
+        Say 'measuring'
+        $last=0;$order=$null;$through=0
+        do{
+            Start-Sleep -Milliseconds 80
+            $s=Invoke-Tool 'combat_reflex_async' @{op='exchange';run=$start.run;after=$through}
+            $state=Get-Field $s 'state';$through=Get-Field $s 'through'
+            if($s.latest -and $s.frameSeq -ne $last){
+                $last=$s.frameSeq;$total++
+                $log.WriteLine((@{run=$start.run;frame=$last;capturedMs=$s.capturedMs;latest=$s.latest;maneuver=$s.maneuver}|ConvertTo-Json -Depth 14 -Compress))
+                if(@($s.latest.overview.contacts|Where-Object kind -eq 'npc').Count){$npcFrames++}
+            }
+            if($order -and $s.maneuver -and $s.maneuver.requestId -eq $order -and $s.maneuver.done){
+                $answers+=$s.maneuver;$order=$null
+                Say "order $($answers.Count) $($s.maneuver.status) $($s.maneuver.detail)"
+            }
+            if(!$order -and $state -eq 'running' -and $s.latest -and !$s.changePending -and $answers.Count -lt $Orders){
+                $c=@($s.latest.overview.contacts|Where-Object {$_.kind -eq 'npc' -and $_.confidence -eq 'confirmed' -and
+                    $_.incoming -in 'Locked','Aggressing'})|Select-Object -First 1
+                if($c){
+                    $order=[guid]::NewGuid().ToString('N')
+                    $r=Invoke-Tool 'combat_reflex_async' @{op='exchange';run=$start.run;requestId=$order;ifRevision=$s.revision;
+                        targetEpoch=1;basedOnFrame=$s.frameSeq;change=@{objective='band';allowed='WE';contactRef=$c.contactRef}}
+                    if($r.state -ne 'queued'){Say "order $($r.reason)";$order=$null}
                 }
-                if($order -and $s.maneuver -and $s.maneuver.requestId -eq $order -and $s.maneuver.done){
-                    $answers+=$s.maneuver;$order=$null
-                    Say "order $($answers.Count) $($s.maneuver.status) $($s.maneuver.detail)"
-                }
-                if(!$order -and $s.state -eq 'running' -and !$s.changePending -and $answers.Count -lt $Orders){
-                    $c=@($s.latest.overview.contacts|Where-Object {$_.kind -eq 'npc' -and $_.confidence -eq 'confirmed' -and
-                        $_.incoming -in 'Locked','Aggressing'})|Select-Object -First 1
-                    if($c){
-                        $order=[guid]::NewGuid().ToString('N')
-                        $r=Invoke-Tool 'combat_reflex_async' @{op='exchange';run=$start.run;requestId=$order;ifRevision=$s.revision;
-                            targetEpoch=1;basedOnFrame=$s.frameSeq;change=@{objective='band';allowed='WE';contactRef=$c.contactRef}}
-                        if($r.state -ne 'queued'){Say "order $($r.reason)";$order=$null}
-                    }
-                }
-            }while($s.state -ne 'stopped')
-            $runs+=@{reason=$s.reason;elapsedMs=$s.elapsedMs;samples=$s.samples;maxGapMs=$s.maxGapMs;
-                effects=$s.result.effects;timing=$s.result.timing}
-            Say "segment $($runs.Count) $($s.reason), frames $($s.samples)"
-            if($s.result -and $s.result.effects -ne 0){throw 'Unexpected input effects'}
-        }finally{Close-Server}
+            }
+        }while($state -ne 'stopped')
+        $done=Get-Field $s 'result'
+        $runs+=@{reason=$s.reason;elapsedMs=$s.elapsedMs;samples=$s.samples;maxGapMs=$s.maxGapMs;
+            effects=$done.effects;timing=$done.timing}
+        Say "segment $($runs.Count) $($s.reason), frames $($s.samples)"
+        if($done.PSObject.Properties['effects'] -and $done.effects -ne 0){throw 'Unexpected input effects'}
     }
 }finally{
+    Close-Server
     $log.Dispose()
     [IO.File]::WriteAllText((Join-Path $dir 'report.json'),(@{kit=$exe;frames=$total;npcFrames=$npcFrames;runs=$runs;orders=$answers}|ConvertTo-Json -Depth 10))
 }
