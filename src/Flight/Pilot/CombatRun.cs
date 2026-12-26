@@ -48,12 +48,17 @@ namespace EveOS
                 "One passive Huge test. Start with actual foreground EVE pid after checking FULL. No input or focus change. Never act on proposals. ":
 #endif
                 (trial?"One restricted trial. Single named Blood NPC only. ":
+                    name=="combat_reflex_async"?
+                    "DirectPilot permits observation-only timing on Huge by explicit operator request. "+
+                    "For this measurement omit target, require trackingOnly=true and use only exchange or stop after start. "+
+                    "The required WE field grants no input. No change, drone command or extra screenshot. "+
+                    "Otherwise use only for authorized combat tasks. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
                 "Astero 317 only. Huge never grants movement. "+
                 (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout) and result.effects. ")+
-                "For maneuver on classic HUD specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
-                "Use objective band, allowed WE, mwd false. Verify both defaults 30 km. D-scan idle. "+
-                "During delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
+                "Use objective band, allowed WE, mwd false. D-scan idle. "+
+                "For maneuver on classic HUD verify both defaults 30 km and specify one selected, verified NPC from the synchronous reflex catalog. No groups or players. "+
+                "During combat delegation use latest for shield and contacts. Screenshot, ship_telemetry status/sample and drone status remain available. "+
                 (trial?"":"For separately authorized drone input use this run's FULL screenshot within 500 ms. Never retry uncertain input. ")+
                 "To narrow once to keep on the same NPC, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame from a recent exchange and change {objective:keep,allowed:E}. Verify applied revision and HUD separately. ")+
                 "op=start requires unique requestId and durationSec. Accepted is a receipt only. Poll via op=exchange with run and after=0 then through, or op=stop with run. Read until stopped. Stop ends delegation, not the ship's course. Never repeat interrupted input.",

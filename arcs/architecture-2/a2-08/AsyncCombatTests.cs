@@ -208,6 +208,13 @@ namespace EveOS
             clicked.Dispose();resume.Dispose();
         }
         static void Protocol(){
+            var direct=Json.Parse(Json.Encode(MissionStage.AsyncTool("combat_reflex_async",null))).AsMap()["description"] as string;
+            var trial=Json.Parse(Json.Encode(MissionStage.AsyncTool("combat_reflex_async","[Combat120] direct"))).AsMap()["description"] as string;
+            var flight=Json.Parse(Json.Encode(MissionStage.AsyncTool("eveos_combat_reflex_async",null))).AsMap()["description"] as string;
+            Verify(direct.Contains("explicit operator request") && direct.Contains("omit target") &&
+                direct.Contains("trackingOnly=true") && direct.Contains("only exchange or stop") &&
+                !direct.Contains("Never during observation-only tasks") && !trial.Contains("omit target") &&
+                flight.Contains("Never during observation-only tasks"),"timing scope in MCP catalog");
             var r=new CombatRun(new Map{{"requestId","demo"}},10000,true,x=>new Map());
             for(int i=1;i<=75;i++)r.Publish(i,i,new {index=i},i.ToString());
             var first=Meta(r.Read(0));
