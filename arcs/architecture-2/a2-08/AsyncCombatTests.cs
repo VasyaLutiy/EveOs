@@ -395,8 +395,17 @@ namespace EveOS
                     g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
                 }
                 Verify(Equals(t.Start(seconds,true,true)["trackingOnly"],true),"tracking only");
+#if !DIRECT_PILOT
+                // The Flight director normally pulses the permit independently
+                // of model exchanges. Keep that link alive on the Demo host.
+                while(!t.jobs.Current.Done && t.jobs.Current.Remaining>0){
+                    t.permit.Pulse();
+                    Thread.Sleep(250);
+                }
+#endif
                 t.jobs.Current.Join();
                 var last=t.Read();
+                Verify(last.Str("reason")=="elapsed" && last.Get("result")!=null,"step 0 terminated "+Json.Encode(last));
                 var result=last["result"].AsMap();
                 var timing=result["timing"].AsMap();
                 int n=(int)last["samples"];
