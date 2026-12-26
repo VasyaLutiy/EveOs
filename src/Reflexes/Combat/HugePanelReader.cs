@@ -336,7 +336,8 @@ namespace EveOS {
                             c.Radial=c.Radial??JoinedThousands(b,a.Left,y,true);
                             c.Velocity=c.Velocity??JoinedThousands(b,a.Left,y,false);
                         }
-                        if(readerVersion>=10){
+                        if(readerVersion>=11 && (a.Name=="G" || a.Name=="P00"))DrawnRowNumbers(b,a,c);
+                        else if(readerVersion>=10){
                             // A whole cell matched pixel by pixel outranks a reading
                             // of its separate silhouettes. Without that match a
                             // silhouette counts only on an uncovered cell.
@@ -352,11 +353,25 @@ namespace EveOS {
                 return rows.ToArray();
             }
         }
+        // Two known tabs, told apart by their headings. Below the third row the
+        // silhouettes, which take 8 for 0, no longer supply a number.
+        static void DrawnRowNumbers(Raster b,Header a,OverviewContact c){
+            int dx=a.Left,y=c.Row,index=(y-a.Row)/19;
+            bool narrow=a.Name=="G",old=index<GridRows;
+            Func<bool,int?> speed=radial=>GridSpeed(b,dx,a.Row,y,radial)??
+                DrawnNumber(b,radial?narrow?narrowRadial:wideRadial:narrow?narrowSpeed:wideSpeed,dx,a.Row,index,radial);
+            c.Distance=GridDistance(b,a.Row,y)??DrawnDistance(b,a.Row,index)??
+                (old && Uncovered(b,GridLeft,95,y)?c.Distance:null);
+            c.Velocity=speed(false)??(old && Uncovered(b,dx+319,dx+366,y)?c.Velocity:null);
+            c.Radial=speed(true)??(old && Uncovered(b,dx+370,dx+422,y)?c.Radial:null);
+            c.Transversal=(narrow?null:GridTransversal(b,dx,a.Row,y))??
+                DrawnNumber(b,narrow?narrowTransversal:wideTransversal,dx,a.Row,index,false);
+        }
         static void Require(bool ok,string check){
             if(!ok)throw new InvalidDataException(check);
         }
         internal static readonly Rectangle ShipArea=new Rectangle(620,602,640,406);
-        internal const int MotionReaderVersion=10;
+        internal const int MotionReaderVersion=11;
         static readonly CombatReflex.Order Band=CombatReflex.Order.Parse(
             CombatReflex.Order.Astero("offline",TargetSelector.Target,"WE",15000,"band"),0);
 
