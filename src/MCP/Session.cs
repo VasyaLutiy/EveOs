@@ -185,6 +185,8 @@ namespace EveOS
         internal string EmergencyReason { get { return device.PanicChord?"ctrl_shift_f12":"escape"; } }
         internal void UsePanicChord() { device.PanicChord=true; }
         internal bool AutoMoveAway { get; set; }
+        // One look at the client while the key of a modified click is held.
+        internal Action<Bitmap> UnderKey { get; set; }
         static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
         // The client stops sorting Overview while the cursor is over the table.
         // Tabs, headings and rows of the fixed 1920x1008 layout. The title bar is
@@ -460,7 +462,13 @@ namespace EveOS
                             if(trace!=null) trace.Fields["moveAwayPlanned"]=away.HasValue;
                         }
                     }
-                    if (gestureTool) gesture=new MouseGesture(tool,args,targetX,targetY,device.Width,device.Height,speed,Bindings);
+                    if (gestureTool)
+                    {
+                        gesture=new MouseGesture(tool,args,targetX,targetY,device.Width,device.Height,speed,Bindings);
+                        var look=UnderKey;
+                        if (look!=null && gesture.Modifier!=null)
+                            gesture.UnderKey=delegate { using (var held=device.Capture()) look(held); };
+                    }
                     else args.Only("sessionId sourceFrameId x y durationMs waitAfterMs regions format");
                     targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,tool=="hover" ? 1000 : tool=="click" ? 700 : 350);
                     if (!pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY)))

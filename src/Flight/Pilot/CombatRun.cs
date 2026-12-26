@@ -464,6 +464,8 @@ namespace EveOS
             // Exactly one of Contact and Card is set. Key belongs to a card.
             internal int Contact,Card,Frame,Revision;
             internal string Key;
+            // Only for E on a card: allowed although Keep is already on.
+            internal bool Retarget;
             internal object Receipt;
         }
         readonly Dictionary<string,ManeuverOrder> maneuvers=new Dictionary<string,ManeuverOrder>();
@@ -476,14 +478,16 @@ namespace EveOS
             args.Only("op run requestId after change ifRevision targetEpoch basedOnFrame");
             var next=args.Get("change").AsMap();
             bool card=next.ContainsKey("cardRef");
-            next.Only(card?"objective allowed cardRef":"objective allowed contactRef");
+            next.Only(card?"objective allowed cardRef retarget":"objective allowed contactRef");
             string objective=next.Str("objective"),allow=next.Str("allowed");
             // A card order names the maneuver itself. Not in the catalog of the
             // pilot until the real model bench #9.
             if(card?(objective!="keep" || allow!="E") && (objective!="orbit" || allow!="W"):objective!="band" || allow!="WE")
                 return Server.AsyncDenied("combat_scope");
+            bool retarget=next.ContainsKey("retarget");
+            if(retarget && (!Equals(next["retarget"],true) || allow!="E"))return Server.AsyncDenied("combat_scope");
             var order=new ManeuverOrder{RequestId=args.Str("requestId"),Contact=card?0:next.Num("contactRef",1,int.MaxValue),
-                Card=card?next.Num("cardRef",1,int.MaxValue):0,Key=card?allow:null,
+                Card=card?next.Num("cardRef",1,int.MaxValue):0,Key=card?allow:null,Retarget=retarget,
                 Frame=args.Num("basedOnFrame",1,int.MaxValue),Revision=args.Num("ifRevision",1,int.MaxValue)};
             int epoch=args.Num("targetEpoch",1,int.MaxValue);
             lock(sync){
@@ -491,7 +495,7 @@ namespace EveOS
                 if(shadow || !tracking || timing==null)return Server.AsyncDenied("observation_only");
                 ManeuverOrder prior;
                 if(maneuvers.TryGetValue(order.RequestId,out prior))
-                    return prior.Contact==order.Contact && prior.Card==order.Card && prior.Key==order.Key && prior.Frame==order.Frame && prior.Revision==order.Revision && epoch==1?
+                    return prior.Contact==order.Contact && prior.Card==order.Card && prior.Key==order.Key && prior.Retarget==order.Retarget && prior.Frame==order.Frame && prior.Revision==order.Revision && epoch==1?
                         prior.Receipt:Server.AsyncDenied("request_conflict");
                 if(order.RequestId==start.Str("requestId"))return Server.AsyncDenied("request_conflict");
                 if(Done || stop!=null || Remaining==0)return Server.AsyncDenied("not_running");

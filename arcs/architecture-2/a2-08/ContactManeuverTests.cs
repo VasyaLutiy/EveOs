@@ -31,6 +31,8 @@ namespace EveOS
         // Live card strip, drawn above the table as the client shows it.
         internal string Cards;
         internal bool Headings=true;
+        // What the client writes instead of the caption while E is held.
+        internal bool Hint,HintStays;
         readonly List<Bitmap> frames=new List<Bitmap>();
         internal bool Frozen;
 
@@ -61,6 +63,11 @@ namespace EveOS
                 if(Frozen)using(var under=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/rows/padlock.png"))
                     g.DrawImage(under,new Rectangle(1376,200,544,18),0,200,544,18,GraphicsUnit.Pixel);
                 if(!Headings)g.FillRectangle(Brushes.Black,1376,204,544,12);
+            }
+            if(Hint)using(var g=Graphics.FromImage(board))using(var keep=new Bitmap(Root+"N120-hud.png")){
+                g.FillRectangle(Brushes.Black,740,638,370,54);
+                g.DrawImage(keep,new Rectangle(779,660,50,28),new Rectangle(127,38,50,28),GraphicsUnit.Pixel);
+                g.DrawImage(keep,new Rectangle(850,660,98,28),new Rectangle(228,38,98,28),GraphicsUnit.Pixel);
             }
             if(Cards!=null)using(var g=Graphics.FromImage(board))using(var strip=new Bitmap(CardRoot+Cards+".png"))
                 g.DrawImage(strip,HugePanelReader.CardArea.X,0,580,140);
@@ -160,20 +167,26 @@ namespace EveOS
         internal readonly CardTracker Tracker=new CardTracker();
         internal readonly List<string> Log=new List<string>();
         readonly PilotChannel channel;
+        internal PilotChannel Channel {get{return channel;}}
         internal CardManeuver Order;
         internal long Now=1000;
         internal bool Current=true,Obeys=true;
+        // Under the key, and after a click on a card. Both redraw the client.
+        internal Action UnderKey,Clicked;
         internal CardBench(string cards,string hud="Approach",string item="Metres"){
             Scene.Hud=hud;Scene.Cards=cards;Scene.Rows.Add(new ContactScene.Npc(item));
             channel=Owner.Grant("demo",1,"card","test",Panel);
             Panel.AfterEffect=(kind,code)=>{
                 if(kind=="key.down" || kind=="key.up")Log.Add((kind=="key.down"?"+":"-")+(char)code);
+                if(kind=="key.down" && UnderKey!=null){UnderKey();Panel.TestBoard=Scene.Draw();}
+                if(kind=="key.up" && !Scene.HintStays)Scene.Hint=false;
                 if(kind=="button.down"){
                     var at=Cursor;
                     Log.Add("click"+at.X+","+at.Y);
                     if(Obeys && (at==new Point(1469,38) || at==new Point(1381,38))){
                         if(Panel.Held(87))Scene.Hud="Orbit";
                         if(Panel.Held(69))Scene.Hud="Keep30Shift";
+                        if(Clicked!=null)Clicked();
                     }
                 }
                 if(kind=="button.up")Now+=120;
@@ -191,9 +204,20 @@ namespace EveOS
             Tracker.Observe(HugePanelReader.ReadCards(Panel.TestBoard),captured);
             if(Order!=null)Order.Observe((int)shot["frameId"],captured,seen,Tracker,new Point((int)at["x"],(int)at["y"]));
         }
-        internal void Assign(int slot,string key){
+        internal void Assign(int slot,string key,bool retarget=false){
             Step();
-            Order=new CardManeuver(channel,"demo",Tracker.Tracks.Single(t=>t.Card.Slot==slot).Ref,key,()=>Now,()=>Current);
+            Order=new CardManeuver(channel,"demo",Tracker.Tracks.Single(t=>t.Card.Slot==slot).Ref,key,()=>Now,()=>Current,null,retarget);
+        }
+        // Keep is on, the other of two identical names is active.
+        internal static CardBench Trap(){
+            var b=new CardBench("twin-late","Keep30Shift");
+            b.UnderKey=()=>b.Scene.Hint=true;
+            b.Clicked=()=>b.Scene.Cards="twin-line";
+            return b;
+        }
+        internal object Again(string field){
+            var r=Json.Parse(Json.Encode(Order.Report())).AsMap().Get("retarget");
+            return r==null?null:r.AsMap()[field];
         }
         internal void Finish(){for(int i=0;i<60 && !Order.Done;i++)Step();}
         internal string Sent {get{return String.Join(" ",Log);}}
@@ -452,12 +476,92 @@ namespace EveOS
                 Verify(b.Order.StopRun,"stop run");
             }
         }
+        // Keep to Keep. The caption and the names are the same before and after.
+        static void CardRetargets(){
+            const string gesture="+E click1469,38 -E";
+            using(var b=CardBench.Trap()){
+                b.Assign(0,"E",true);long start=b.Now;b.Finish();
+                Card(b,"confirmed","E>E",gesture,"retarget, hint under the key and the active card moved");
+                Verify(Equals(b.Again("hintSeen"),true) && Equals(b.Again("activeBefore"),false) &&
+                    b.Order.KeepAt>start && b.Order.KeepAt<b.Now && Equals(b.Again("keepAtMs"),(int)b.Order.KeepAt.Value),
+                    "facts for the rule "+Json.Encode(b.Order.Report()));
+                Verify(b.Cursor==CardManeuver.Space,"cursor returned "+b.Cursor);
+                for(int i=0;i<10;i++)b.Step();
+                Verify(b.Sent==gesture,"no second gesture");
+            }
+            // Without the flag both preconditions still end the order at once.
+            foreach(bool active in new[]{true,false})using(var b=CardBench.Trap()){
+                if(active)b.Scene.Cards="twin-line";
+                b.Assign(0,"E");b.Finish();
+                Card(b,active?"already_in_mode":"other_active",null,"","ordinary order in the same trap");
+                Verify(!b.Order.KeepAt.HasValue && b.Again("hintSeen")==null,"ordinary report");
+            }
+            Action<string,string,string,Action<CardBench>> trap=(status,detail,name,change)=>{
+                using(var b=CardBench.Trap()){
+                    change(b);
+                    b.Assign(0,"E",true);b.Finish();
+                    Card(b,status,detail,status=="not_sent"?"+E -E":gesture,name);
+                    Verify(b.Order.KeepAt.HasValue==(status=="confirmed"),"nothing for the rule "+name);
+                    Verify(b.Cursor==CardManeuver.Space,"cursor returned, "+name);
+                    b.Step();b.Step();
+                    Verify(b.Log.Count(x=>x.StartsWith("+"))==1,"no second gesture, "+name);
+                }
+            };
+            trap("sent_unconfirmed","key_unproven","a plain click moves the selection too, no hint is no proof",b=>b.UnderKey=null);
+            trap("sent_unconfirmed","card_not_active","the active card did not move",b=>b.Clicked=null);
+            trap("sent_unconfirmed","nothing_changed","the card was active before",b=>b.Scene.Cards="twin-line");
+            trap("sent_unconfirmed","mode_unread","a hint that stays after the key is no result",b=>b.Scene.HintStays=true);
+            trap("sent_unconfirmed","addressee_conflict","Selected Item belongs to another distance",b=>{
+                b.Scene.Rows.Clear();b.Scene.Rows.Add(ContactScene.Far());});
+            trap("sent_unconfirmed","card_gone","target died after the click",b=>b.Clicked=()=>b.Scene.Cards="one-near");
+            trap("confirmed","E>E","another setpoint is a new caption",b=>{b.Scene.Hud="Keep25";b.UnderKey=null;});
+            trap("confirmed","Q>E","from Approach to a card that was not active",b=>{b.Scene.Hud="Approach";b.UnderKey=null;});
+            // Between the check and the button, under the key.
+            trap("not_sent","cards_changed","target died under the key, its neighbour took the place",b=>b.UnderKey=()=>{
+                b.Scene.Hint=true;b.Scene.Cards="one-near";});
+            trap("not_sent","card_covered","a menu covers the card under the key",b=>b.UnderKey=()=>{
+                b.Scene.Hint=true;b.Scene.Cards="hidden-first";});
+            trap("not_sent","cards_changed","another ship on the same place under the key",b=>b.UnderKey=()=>{
+                b.Scene.Hint=true;b.Scene.Cards="twin-left";});
+            // One frame with everything in place is not enough.
+            using(var b=CardBench.Trap()){
+                b.Assign(0,"E",true);
+                while(b.Order.Detail!="confirm_again")b.Step();
+                b.Scene.Cards="twin-late";b.Finish();
+                Card(b,"sent_unconfirmed","card_not_active",gesture,"active on one frame only");
+            }
+            // The client needs a frame to repaint the cards.
+            using(var b=CardBench.Trap()){
+                b.Clicked=null;
+                b.Assign(0,"E",true);
+                while(b.Order.Detail!="card_not_active")b.Step();
+                b.Scene.Cards="twin-line";b.Finish();
+                Card(b,"confirmed","E>E",gesture,"late repaint of the active card");
+            }
+            using(var b=CardBench.Trap()){
+                b.Assign(0,"E",true);b.Step();b.Scene.Cards="one-near";b.Finish();
+                Card(b,"lock_lost","card_gone","","retarget, target died before the gesture");
+            }
+            using(var b=CardBench.Trap()){
+                b.UnderKey=()=>b.Panel.Move(800,600);
+                b.Assign(0,"E",true);
+                for(int i=0;i<10 && b.Log.Count==0;i++)b.Step();
+                Verify(b.Sent=="+E -E" && !b.Channel.Current && !b.Panel.Held(69) && b.Order.Status=="not_sent" && b.Order.Detail=="pointer_moved" &&
+                    b.Cursor==new Point(800,600),"operator under the key "+b.Sent+" "+Json.Encode(b.Order.Report()));
+                Console.WriteLine("PASS "+Host+" card: operator took the mouse under the key, no click, key released");
+            }
+            bool refused=false;
+            using(var b=CardBench.Trap())try{b.Assign(0,"W",true);}catch(ArgumentException){refused=true;}
+            Verify(refused,"retarget is for Keep only");
+        }
         static void ContactManeuvers(){
             OverviewRows();
             Captions();
             OwnSpeed();
             TargetCards();
             CardOrders();
+            CardRetargets();
+            ChaseRules();
             ContactScene.Npc a,z;
             using(var b=new ContactBench("Approach",a=ContactScene.Far())){
                 b.Assign(a);
@@ -583,6 +687,7 @@ namespace EveOS
             ContactDial();
             ContactProtocol();
             CardProtocol();
+            RetargetProtocol();
         }
         static void ClosedClient(){
             using(var owner=new InputAuthority(60000))
@@ -604,21 +709,21 @@ namespace EveOS
                 }
                 Verify(order.Status=="input_closed" && order.Detail=="would_select_E" && owner.Effects==0,
                     "closed client "+Json.Encode(order.Report()));
-                var cards=new CardTracker();
-                now=1000;
-                CardManeuver card=null;
-                using(var board=scene.Draw()){
+                foreach(bool retarget in new[]{false,true})using(var board=scene.Draw()){
+                    var cards=new CardTracker();
+                    now=1000;
+                    CardManeuver card=null;
                     seen=HugePanelReader.ReadFull(board);
                     Verify(seen.Mode=="Q","closed card scene "+seen.Mode);
                     for(int i=1;i<8 && (card==null || !card.Done);i++){
                         now=1000+330*i;
                         cards.Observe(HugePanelReader.ReadCards(board),now-300);
-                        if(card==null)card=new CardManeuver(channel,"live",cards.Tracks[0].Ref,"E",()=>now,()=>true);
+                        if(card==null)card=new CardManeuver(channel,"live",cards.Tracks[0].Ref,"E",()=>now,()=>true,null,retarget);
                         card.Observe(i,now-300,seen,cards,new Point(900,500));
                     }
+                    Verify(card.Status=="input_closed" && card.Detail=="would_send_E" && owner.Effects==0,
+                        "closed card "+Json.Encode(card.Report()));
                 }
-                Verify(card.Status=="input_closed" && card.Detail=="would_send_E" && owner.Effects==0,
-                    "closed card "+Json.Encode(card.Report()));
                 Console.WriteLine("PASS "+Host+" contact: a real device stays closed, proposal only");
             }
         }
@@ -742,10 +847,12 @@ namespace EveOS
             }
             Console.WriteLine("PASS "+Host+" contact: Huge dial on a black scene, moved dial refused");
         }
-        Map Command(Map state,int card,string request,int revision,string objective="keep",string allowed="E"){
+        Map Command(Map state,int card,string request,int revision,string objective="keep",string allowed="E",object retarget=null){
+            var change=new Map{{"objective",objective},{"allowed",allowed},{"cardRef",card}};
+            if(retarget!=null)change["retarget"]=retarget;
             return Call(new Map{{"op","exchange"},{"run",run},{"requestId",request},{"ifRevision",revision},
                 {"targetEpoch",1},{"basedOnFrame",state["frameSeq"]},
-                {"change",new Map{{"objective",objective},{"allowed",allowed},{"cardRef",card}}}});
+                {"change",change}});
         }
         static int? ActiveCard(Map state){
             if(state.Get("latest")==null)return null;
@@ -796,6 +903,59 @@ namespace EveOS
                     Verify(clicks==(action=="none"?1:0) && t.keys.Count==1 && (action=="none" || action=="slow" || Equals(end["maneuver"].AsMap()["cursorReturned"],false)),action+" clicks "+clicks+" "+Json.Encode(end.Get("maneuver")));
                     Console.WriteLine("PASS "+Host+" card: host run, "+(action=="none"?"one E, idempotent orders":action+" under the key, key released, no click")+
                         " "+Json.Encode(end.Get("maneuver")));
+                }
+            }
+        }
+        // Real clock and admission: the look under the key has to fit into them.
+        static void RetargetProtocol(){
+            foreach(string action in new[]{"none","stop","focus","slow","mouse"}){
+                using(var scene=new ContactScene())
+                using(var t=new AsyncCombatTests(false,true)){
+                    scene.Rows.Add(ContactScene.Near());scene.Cards="twin-late";scene.Hud="Keep30Shift";
+                    t.panel.TestBoard=scene.Draw();
+                    int clicks=0,ups=0;
+                    t.panel.AfterEffect=(kind,code)=>{
+                        if(kind=="key.down"){
+                            t.keys.Add(code);
+                            scene.Hint=true;t.panel.TestBoard=scene.Draw();
+                            if(action=="stop")t.jobs.Current.Stop("requested");
+                            if(action=="focus")t.panel.InBackground=true;
+                            if(action=="slow")Thread.Sleep(600);
+                            if(action=="mouse")t.panel.Move(800,600);
+                        }
+                        if(kind=="key.up"){ups++;scene.Hint=false;t.panel.TestBoard=scene.Draw();}
+                        if(kind=="button.down"){
+                            clicks++;
+                            Verify(t.panel.Held(69) && Equals(t.panel.ReadCursor()["x"],1469),"click under E on the card");
+                            scene.Cards="twin-line";t.panel.TestBoard=scene.Draw();
+                        }
+                    };
+                    t.Start(8,true,true);
+                    var s=t.Wait(x=>ActiveCard(x).HasValue);
+                    int card=(int)(s["latest"].AsMap()["cards"] as object[]).Select(c=>c.AsMap()).Single(c=>Equals(c["slot"],0))["cardRef"];
+                    Verify(card!=ActiveCard(s),"another card is active");
+                    foreach(object bad in new object[]{false,"yes",1})
+                        Verify(t.Command(s,card,"bad",1,"keep","E",bad).Str("reason")=="combat_scope","retarget value "+bad);
+                    Verify(t.Command(s,card,"bad",1,"orbit","W",true).Str("reason")=="combat_scope" && t.owner.Effects==0,"no retarget for W");
+                    int revision=1;
+                    if(action=="none"){
+                        t.Command(s,card,"plain",revision++);
+                        s=t.Wait(x=>Maneuver(x)=="other_active");
+                        Verify(t.owner.Effects==0,"ordinary order sends nothing");
+                    }
+                    Verify(t.Command(s,card,"go",revision,"keep","E",true).Str("state")=="queued" &&
+                        t.Command(s,card,"go",revision,"keep","E",true).Str("state")=="queued" &&
+                        t.Command(s,card,"go",revision).Str("reason")=="request_conflict","retarget idempotent");
+                    if(action=="none"){
+                        t.Wait(x=>Maneuver(x)=="confirmed");
+                        Thread.Sleep(600);
+                    }else if(action=="slow")t.Wait(x=>Maneuver(x)=="not_sent");
+                    else t.jobs.Current.Join();
+                    var end=t.End()["maneuver"].AsMap();
+                    Verify(clicks==(action=="none"?1:0) && t.keys.SequenceEqual(new[]{69}) && ups==1 && !t.panel.Held(69) &&
+                        Equals(end["status"],action=="none"?"confirmed":"not_sent") &&
+                        (end["retarget"].AsMap()["keepAtMs"]!=null)==(action=="none"),"host retarget "+action+" clicks "+clicks+" "+Json.Encode(end));
+                    Console.WriteLine("PASS "+Host+" card: host retarget, "+(action=="none"?"one E":action+" under the key, key released, no click")+" "+Json.Encode(end));
                 }
             }
         }
