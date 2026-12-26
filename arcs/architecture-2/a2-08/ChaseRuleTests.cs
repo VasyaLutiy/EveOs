@@ -30,7 +30,7 @@ namespace EveOS
         internal string Mode="Q";
         internal int? Range,Own=423,Capacitor;
         internal bool? Mwd=false,Scrambled;
-        internal bool NoCards;
+        internal bool NoCards,Stopping;
         internal HugePanelReader.CaptionState Caption;
         internal ChaseBench(ChaseRule.Intent intent=null){Rule=new ChaseRule(intent??new ChaseRule.Intent{CruiseMps=423,Until=600000});}
         internal Foe Add(double km,double closing,int? speed,int slot,bool selected=false){
@@ -42,7 +42,7 @@ namespace EveOS
         internal ChaseRule.Proposal Step(int ms=300){
             Now+=ms;
             foreach(var f in Foes)f.At-=f.Closing*ms/1000;
-            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
+            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,Stopping=Stopping,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
                 Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
                     Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed||f.Still?null:f.Speed,Immobile=f.Still?true:f.NoSpeed&&f.NoRadial?(bool?)null:false,
@@ -116,6 +116,53 @@ namespace EveOS
                 same("covered numbers",table(panel,HugePanelReader.MotionReaderVersion),"H 12000 250 617; H ? ? ?; H ? ? ?; H 13000 249 193; H 15000 132 347");
             }
             ChasePass("a red icon of any shape is an enemy with its numbers, structures cannot move, other colours and covered numbers are told apart");
+        }
+
+        // The operator steers by hand and nothing is written over the ship.
+        static void ManualCourse(){
+            const HugePanelReader.CaptionState none=HugePanelReader.CaptionState.None,other=HugePanelReader.CaptionState.Other;
+            // The recorded dash: away from him at 425 m/s, he gains 1,250.
+            var b=new ChaseBench{Mode=null,Caption=none,Own=425};
+            var foe=b.Add(44,1250,1680,0);
+            var p=b.First(15000);
+            Chase(b,Act.Mwd,"outrun",null,"away by hand");
+            Verify(p.Direction=="away" && p.OrderOn=="nobody" && p.DistanceM>30000,"before the limit "+Json.Encode(p.Report()));
+            b.Run(9000);
+            Verify(b.Made.Count==1 && b.Made.All(x=>x.Act!=Act.Keep),"one press, never Keep");
+            // Across his way or towards him MWD does not help. The pilot decides.
+            foreach(int closing in new[]{1600,2000}){
+                b=new ChaseBench{Mode=null,Caption=none,Own=425};
+                b.Add(30,closing,1680,0);b.Run(6000);
+                Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="manual_course","closing "+closing+" "+Json.Encode(b.Made.Select(x=>x.Report())));
+            }
+            // Another one lies ahead.
+            b=new ChaseBench{Mode=null,Caption=none,Own=425};
+            b.Add(28,1250,1680,0);b.Add(25,520,120,1);b.First(6000);
+            Chase(b,Act.TellPilot,"between_enemies",null,"a slow one ahead");
+            ChasePass("on a manual course a chaser is reported, MWD only when the course leads away, Keep never");
+
+            // "Aligning" is a course at once, "Ship Stopping" is none, however
+            // fast the ship still glides.
+            foreach(bool stop in new[]{false,true}){
+                b=new ChaseBench{Mode=null,Caption=other,Stopping=stop,Own=1400};
+                b.Run(900);b.Caption=none;b.Stopping=false;b.Run(300);
+                b.Add(28,1600,1680,0);p=b.First(900);
+                Verify(p!=null && (stop?p.Act==Act.Keep:p.Reason=="manual_course"),"heading, stop="+stop+" "+b.Seen.Reason);
+            }
+            // MWD has just gone out: gliding without a caption proves nothing.
+            b=new ChaseBench{Own=2600,Mwd=true};
+            foe=b.Add(60,0,1680,0);b.Run(900);
+            b.Mode=null;b.Caption=none;b.Run(900);b.Mwd=false;b.Step();
+            long outAt=b.Now;foe.At=28000;foe.Closing=1600;
+            while(b.Now<outAt+ChaseRule.CoastMs-300)b.Step();
+            Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","coasting "+b.Seen.Reason);
+            Verify(b.First(1500).Reason=="manual_course","still no caption");
+            // But a course seen before MWD went out is not forgotten.
+            b=new ChaseBench{Mode=null,Caption=none,Own=2600,Mwd=true};
+            foe=b.Add(60,0,1680,0);b.Run(1800);b.Mwd=false;b.Step();
+            foe.At=28000;foe.Closing=1600;
+            Verify(b.First(900).Reason=="manual_course","known before "+b.Seen.Reason);
+            ChasePass("a missing caption is a manual course only when the ship is not stopping or coasting after MWD");
         }
 
         // That somebody is there, whoever moves and whatever could be read.
@@ -319,15 +366,16 @@ namespace EveOS
             b=new ChaseBench{Mode=null};
             b.Add(28,1400,1600,0);b.Run(1500);
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","order unread "+b.Seen.Reason);
-            b.Caption=HugePanelReader.CaptionState.Other;b.First(3000);
-            Chase(b,Act.Keep,"no_keep_order",0,"another order is not an unread one");
+            b.Caption=HugePanelReader.CaptionState.Other;b.Stopping=true;b.First(3000);
+            Chase(b,Act.Keep,"no_keep_order",0,"stopping is not an unread order");
             // Stopped ships show no caption. A flying one may follow any order.
             foreach(var c in new[]{HugePanelReader.CaptionState.None,HugePanelReader.CaptionState.Unread,HugePanelReader.CaptionState.Prompt})
             foreach(int mps in new[]{0,423}){
                 b=new ChaseBench{Mode=null,Caption=c,Own=mps};
-                b.Add(28,1400,1600,0);b.Run(1500);
-                bool stands=mps==0 && c!=HugePanelReader.CaptionState.Prompt;
-                Verify(b.Made.Count==(stands?1:0) && b.Made.All(x=>x.Act==Act.Keep && x.Reason=="no_keep_order") && (stands || b.Seen.Reason=="order_unread"),
+                b.Add(28,1400,1600,0);b.Run(1800);
+                bool stands=mps==0 && c!=HugePanelReader.CaptionState.Prompt,hand=mps>0 && c==HugePanelReader.CaptionState.None;
+                Verify(b.Made.Count==(stands || hand?1:0) && b.Made.All(x=>hand?x.Reason=="manual_course":x.Act==Act.Keep && x.Reason=="no_keep_order") &&
+                    (stands || hand || b.Seen.Reason=="order_unread"),
                     "caption "+c+" at "+mps+" "+b.Seen.Reason);
             }
             // One unread frame between two that agree, or an unread second one.
@@ -341,6 +389,8 @@ namespace EveOS
             near=b.Add(28,0,60,0);b.Step();b.Mode=null;b.Run(1800);near.Closing=1400;near.Speed=1600;b.Run(1200);
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","caption read too long ago "+b.Seen.Reason);
             ChasePass("a ship that stands still follows no order, one unread frame does not restart the confirmation");
+
+            ManualCourse();
 
             // A tab lists only what its filter lets through.
             var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact{Hostile=true},new OverviewContact(),new OverviewContact{Selected=true}};

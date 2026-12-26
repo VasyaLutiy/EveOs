@@ -336,7 +336,7 @@ namespace EveOS
         static object Facts(ChaseSight.Reading r){
             var o=r.Seen;
             // A null stays null. All rows, also those without an enemy icon.
-            return new {mode=o.Mode,caption=o.Caption.ToString(),issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
+            return new {mode=o.Mode,caption=o.Caption.ToString(),stopping=o.Stopping,issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
                 mwdOn=o.MwdOn,mwdGlow=Math.Round(r.Glow,1),scrambled=o.Scrambled,capacitorPct=o.CapacitorPct,
                 rows=r.Panel.Contacts==null?null:r.Panel.Contacts.Select(c=>new {y=c.Row,icon=c.Icon.ToString(),
                     enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),
@@ -560,7 +560,7 @@ namespace EveOS
             {"no_keep_order","он догоняет, а Keep at Range не задан"},
             {"order_on_other","приказ стоит на другом враге"},
             {"keep_target_unknown","неясно, на ком стоит Keep at Range"},
-            {"outrun","Keep at Range на нём, но без MWD не уйти"},
+            {"outrun","курс от него, но без MWD не уйти"},
             {"next_cycle","цикл MWD закончился, он всё ещё близко"},
             {"not_locked","он догоняет, но не захвачен"},
             {"between_enemies","уход от одного ведёт к другому"},
@@ -571,6 +571,7 @@ namespace EveOS
             {"capacitor_low","мало энергии для MWD"},
             {"mwd_auto_repeat","MWD горит дольше цикла, похоже включён Auto Repeat"},
             {"mwd_keeps_running","все далеко, а MWD продолжает гореть"},
+            {"manual_course","он догоняет, а корабль ведут вручную. Keep at Range сбросил бы курс"},
             {"threat_present","в Overview враги"}};
         static string Text(IDictionary<string,string> words,string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
         internal static bool Knows(string reason){return why.ContainsKey(reason);}

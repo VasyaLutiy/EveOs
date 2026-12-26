@@ -619,6 +619,13 @@ namespace EveOS {
         // A heading with its descenders and one free line on both sides.
         const int CaptionLine=24;
         internal static CaptionState Caption(Bitmap ship,string mode,string issue){
+            bool stopping;
+            return Caption(ship,mode,issue,out stopping);
+        }
+        // Of the other headings only "Ship Stopping" means that the ship is not
+        // held on any course. It is told by its letters, four and eight.
+        internal static CaptionState Caption(Bitmap ship,string mode,string issue,out bool stopping){
+            stopping=false;
             if(ship.Size!=ShipArea.Size || issue=="hud_position" || issue=="ambiguous_mode")return CaptionState.Unread;
             if(mode!=null)return CaptionState.Known;
             var b=new Raster(ship);
@@ -665,7 +672,10 @@ namespace EveOS {
                 // A known heading behind an overlay is unread, not another order.
                 bool known=l.nativeKeep.Near(b,126,56,2,20,.70) || l.nativeOrbit.Near(b,182,56,2,20,.70) ||
                     l.approach.Near(b,159,56,2,20,.70);
-                return known?CaptionState.Unread:CaptionState.Other;
+                if(known)return CaptionState.Unread;
+                var gaps=Enumerable.Range(1,parts.Count-1).Select(i=>parts[i][0]-parts[i-1][1]).ToArray();
+                stopping=parts.Count==12 && gaps.Where((g,i)=>i!=3).All(g=>2*g<=gaps[3]);
+                return CaptionState.Other;
             }
             return CaptionState.Unread;
         }
@@ -828,6 +838,7 @@ namespace EveOS {
             internal int? SelectedKm,ColumnShift,RangeKm;
             internal string Mode,Issue;
             internal CaptionState Caption;
+            internal bool Stopping;
         }
         internal static Measurement ReadFull(Bitmap full){
             var result=new Measurement{Issue="calibration_missing"};
@@ -835,7 +846,7 @@ namespace EveOS {
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm);
-                result.Caption=Caption(ship,result.Mode,result.Issue);
+                result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;

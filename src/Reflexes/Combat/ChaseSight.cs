@@ -36,7 +36,7 @@ namespace EveOS
                 for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
                 glow/=44*44;
                 return new Reading{Panel=r,Glow=glow,Seen=new ChaseRule.Observation{At=at,
-                    Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,Caption=r.Caption,
+                    Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,Caption=r.Caption,Stopping=r.Stopping,
                     RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow)}};
             }
         }

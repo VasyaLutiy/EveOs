@@ -65,6 +65,10 @@ namespace EveOS
         // Any order moves the ship. One slower than this part of its cruise
         // speed long after the last caption follows none.
         internal const int StandPart=10;
+        // No caption on a ship under way means that the operator steers by hand.
+        // Not proven while the ship may only be coasting: this long after MWD
+        // went out, or after "Ship Stopping" was seen (2,600 to 700 m/s took 5 s).
+        internal const int CoastMs=2000,StopMs=15000;
 
         internal enum Act { None, Keep, Mwd, TellPilot }
         internal enum Propulsion { Unknown, Mwd, Afterburner }
@@ -114,6 +118,8 @@ namespace EveOS
             internal string Mode {get;set;}
             // Tells another order, which addresses no enemy, from an unread one.
             internal HugePanelReader.CaptionState Caption {get;set;}
+            // The other order is to stop.
+            internal bool Stopping {get;set;}
             internal int? RangeKm {get;set;}
             internal int? OwnMps {get;set;}
             internal bool? MwdOn {get;set;}
@@ -185,6 +191,8 @@ namespace EveOS
 
         // The order of this frame, null when unread, and the last known one.
         string order,mode;
+        // Since when nothing is written, and the last look at two headings.
+        long? bareAt,stopAt,steerAt;
         long modeAt,ownAt;
         int? rangeKm,addressee,settling,own,selection;
         long? fleeingSince,cycleAt,pressedAt,burnAt,litAt,endedAt,askedAt;
@@ -256,9 +264,11 @@ namespace EveOS
             if(o.Rows!=null)seen=FollowRows(o.Rows,o.At);
             else if(o.At-rowsAt>GapMs){ended.AddRange(tracks);tracks.Clear();}
             order=o.Mode;
-            if(order==null && o.Caption==HugePanelReader.CaptionState.Other)order="other";
+            bool steered=Steered(o);
+            if(order==null && o.Caption==HugePanelReader.CaptionState.Other)order=o.Stopping?"other":"manual";
             // The client hides the caption of a ship that stands still.
             if(order==null && !Asking(o) && !Bridged(o) && own*StandPart<intent.CruiseMps)order="none";
+            if(order==null && steered)order="manual";
             FollowOrder(o,seen);
             FollowCards(o);
             var p=Evaluate(o,seen);
@@ -355,6 +365,22 @@ namespace EveOS
         }
         static Proposal Hold(Proposal p,string reason){p.Act=Act.None;p.Reason=reason;return p;}
 
+        // A course the operator gave by hand, also one to a gate. Keep would end
+        // it. The client shows "Aligning" for a second and then nothing.
+        bool Steered(Observation o){
+            bool bare=o.Caption==HugePanelReader.CaptionState.None;
+            if(!bare && o.Caption!=HugePanelReader.CaptionState.Unread)bareAt=null;
+            if(o.Caption==HugePanelReader.CaptionState.Other){
+                // Another course. MWD waits for the turn, as after a new Keep.
+                if(o.Stopping)stopAt=o.At;
+                else{if(!(o.At-steerAt<=GapMs))issuedAt=o.At;steerAt=o.At;stopAt=null;}
+            }
+            else if(o.Mode!=null)stopAt=null;
+            if(!bare)return false;
+            bareAt=bareAt??o.At;
+            if(!own.HasValue || own*StandPart<intent.CruiseMps || o.At-stopAt<StopMs)return false;
+            return mode=="manual" || !Bridged(o) && o.At-bareAt>=TickMs && !(o.At-endedAt<CoastMs);
+        }
         // The client waits for a target, somebody is giving an order right now.
         static bool Asking(Observation o){return o.Caption==HugePanelReader.CaptionState.Prompt;}
         // The caption was read a moment ago.
@@ -438,7 +464,22 @@ namespace EveOS
             p.EnemyMps=speed;
             bool fast=speed>intent.CruiseMps;
             if(!fast && !nearest)return Hold(p,"slow_enemy");
-            return ordered==threat?Run(p,o,threat,fast,fleeing):Turn(p,o,threat,ordered,fast);
+            return ordered==threat?Run(p,o,threat,fast,fleeing):mode=="manual"?Steer(p,o,threat,fast):Turn(p,o,threat,ordered,fast);
+        }
+
+        // The operator holds the course. Nothing here may take it away, so Keep
+        // is out. MWD only makes the same course faster, which helps if it leads
+        // away: whoever chases flies at us, and what is missing of his speed in
+        // the closing speed is our flight.
+        Proposal Steer(Proposal p,Observation o,Track threat,bool fast){
+            if(!fast)return Hold(p,p.EnemyMps.HasValue?"slow_enemy":"speed_unread");
+            bool away=2*own>=intent.CruiseMps && threat.Row.Velocity.HasValue && threat.Row.Radial.HasValue &&
+                2*(threat.Row.Velocity+threat.Row.Radial)>=own;
+            if(!away)return Say(p,"manual_course");
+            p.Direction="away";
+            if(tracks.Any(t=>t!=threat && t.Row.Radial.HasValue && t.Row.Velocity.HasValue &&
+                t.Closing>=t.Row.Velocity+OwnShareMps && t.Forecast(TurnMs)<intent.LimitM))return Say(p,"between_enemies");
+            return Press(p,o,threat,"outrun");
         }
 
         // Keep at Range is not on the threat, or nobody can tell that it is.
