@@ -99,7 +99,7 @@ namespace EveOS {
                 if(digit=='?' || gap<(text==""?4:1) || gap>(text==""?8:text.Length==3?6:4))return null;
                 text=digit+text;right=g.x;
             }
-            if(text.Length==0 || text[0]=='0' || text.Length>(km?3:4) || (comma && text.Length!=4))return null;
+            if(text.Length==0 || text[0]=='0' || text.Length>(km?3:5) || (comma && text.Length<4))return null;
             int number=int.Parse(text);
             return km?number*1000:number;
         }
@@ -113,7 +113,10 @@ namespace EveOS {
             var b=new Raster(part);
             var rims=Enumerable.Range(0,CardSlots).Select(s=>RimContrast(b,CardRight-CardArea.X-s*CardPitch)).ToArray();
             int count=1+Array.FindLastIndex(Enumerable.Range(0,CardSlots).ToArray(),
-                s=>rims[s].HasValue || RingSeen(b,CardRight-CardArea.X-s*CardPitch));
+                // A line of the tactical grid can follow the lower arc. A card
+                // also shows its health ring or prints a distance.
+                s=>RingSeen(b,CardRight-CardArea.X-s*CardPitch) ||
+                    rims[s].HasValue && CardDistance(b,CardRight-CardArea.X-s*CardPitch).HasValue);
             var cards=new TargetCard[count];
             for(int s=0;s<count;s++){
                 int cx=CardRight-s*CardPitch;

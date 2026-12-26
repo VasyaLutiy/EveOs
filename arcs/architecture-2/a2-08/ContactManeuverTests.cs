@@ -176,6 +176,8 @@ namespace EveOS
             var gold=new Dictionary<string,string>{
                 {"one-far","A37000"},{"one-near","A4667"},{"twin-right","A14000 6483"},{"twin-left","13000 A6483"},
                 {"twin-close","7733 A7702"},{"twin-zero","A6101 6550"},{"twin-line","A8372 5011"},{"twin-late","9062 A5152"},
+                // Second recording: a grid line, five digit metres, a kill, a menu, a lock in progress.
+                {"grid-line","A4566"},{"metres-five","A10000"},{"before-death","4491 Anull"},{"after-death","A4491"},{"menu","Anull"},{"locking","A6913"},{"locked","A6913 9868"},
                 {"two-lines-one","A17000"},{"two-lines","5118 A4345"},{"two-lines-right","A5036 8256"},
                 // Tooltips over the first card, over both its lines, over the whole pair.
                 {"hidden-all","covered"},{"hidden-text","?null"},{"hidden-first","covered ?6237"}};
