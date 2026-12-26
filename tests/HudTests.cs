@@ -899,19 +899,27 @@ namespace EveOS
             }
         }
         // Repaint one arc of the reference dial from the given angle to its end,
-        // 6 x 6 samples per pixel, the way the client draws the lost part.
-        static void LoseArc(Bitmap b,double middle,double angle){
+        // 6 x 6 samples per pixel, the way the client draws the lost part: red
+        // ring and dark red inside it, 51/4/4 on every recorded loss.
+        static void LoseArc(Bitmap b,double middle,double angle,bool fill=true){
             const double x0=844.95,y0=888.87;
             for(int y=800;y<970;y++)for(int x=760;x<930;x++){
-                int inside=0;
+                int inside=0,under=0;
                 for(int j=0;j<6;j++)for(int i=0;i<6;i++){
                     double dx=x+(i+.5)/6-x0,dy=y+(j+.5)/6-y0,r=Math.Sqrt(dx*dx+dy*dy);
                     double a=Math.Atan2(dx,-dy)*180/Math.PI-middle;
                     a-=360*Math.Floor((a+180)/360);
-                    if(r>64 && r<79 && a>angle && a<47)inside++;
+                    if(a<=angle || a>=47)continue;
+                    if(r>(fill?68:64) && r<79)inside++;
+                    else if(fill && r>58 && r<=68)under++;
                 }
-                if(inside==0)continue;
+                if(inside+under==0)continue;
                 var c=b.GetPixel(x,y);
+                if(under>0){
+                    double u=under/36.0;
+                    c=Color.FromArgb((int)(c.R+u*(51-c.R)),(int)(c.G+u*(4-c.G)),(int)(c.B+u*(4-c.B)));
+                    b.SetPixel(x,y,c);
+                }
                 // White turns red, darker edges in proportion.
                 double k=inside/36.0;
                 b.SetPixel(x,y,Color.FromArgb((int)(c.R+k*(125-255)*c.R/255),(int)(c.G+k*(41-255)*c.G/255),(int)(c.B+k*(44-255)*c.B/255)));
@@ -1027,14 +1035,32 @@ namespace EveOS
             var worn=read(b=>{LoseArc(b,-90,angle(95.1));LoseArc(b,0,angle(98.2));});
             Assert(Math.Abs(worn.ArmorGauge.Pct.Value-95.1)<=.5 && Math.Abs(worn.ShieldGauge.Pct.Value-98.2)<=.5 &&
                 worn.ShieldArc.HasValue && worn.Lit==64,"Huge shield with damaged armour");
-            var heavy=read(b=>{LoseArc(b,-90,angle(30));LoseArc(b,0,angle(12));});
+            var heavy=read(b=>{LoseArc(b,-90,-29);LoseArc(b,0,angle(12));});
             Assert(!heavy.ShieldGauge.Pct.HasValue && heavy.ShieldGauge.Reason=="shield_scale_unverified" &&
                 Math.Abs(heavy.ShieldGauge.ArcPct.Value-12)<1 && !heavy.ArmorGauge.Pct.HasValue &&
                 heavy.ArmorGauge.Reason=="armor_scale_unverified" && heavy.HullGauge.Pct==100,"Huge unverified levels stay without a percent");
             var gone=read(b=>LoseArc(b,0,-44));
-            Assert(gone.ShieldGauge.ArcPct<2 && !gone.ShieldGauge.Pct.HasValue && gone.ArmorGauge.Pct==100,"Huge empty shield is not a covered one");
-            var hull=read(b=>LoseArc(b,180,20));
-            Assert(!hull.HullGauge.Pct.HasValue && hull.HullGauge.Reason=="hull_scale_unverified" && hull.ShieldGauge.Pct==100,"Huge damaged hull has no scale");
+            // A lost ship took armour damage at this very picture.
+            Assert(gone.ShieldGauge.Pct==0 && gone.ShieldGauge.Precision==1 && gone.ArmorGauge.Pct==100,"Huge empty shield is not a covered one");
+            // Scales of the other two layers, see HugeGauge.
+            foreach(double pct in new[]{91.8,63,48.3,31.9}){
+                var h=read(b=>LoseArc(b,-90,45.22-.8992*(100-pct)));
+                Assert(h.ArmorGauge.Pct.HasValue && Math.Abs(h.ArmorGauge.Pct.Value-pct)<=.5 && h.ShieldGauge.Pct==100 && h.HullGauge.Pct==100,
+                    "Huge armour angle "+pct+" read "+h.ArmorGauge.ArcPct);
+            }
+            foreach(double pct in new[]{89.7,63,25,15}){
+                var h=read(b=>LoseArc(b,180,42.43-.8693*(100-pct)));
+                Assert(h.HullGauge.Pct.HasValue && Math.Abs(h.HullGauge.Pct.Value-pct)<=.7 && h.HullGauge.Precision>=1 && h.ShieldGauge.Pct==100,
+                    "Huge hull angle "+pct+" read "+h.HullGauge.ArcPct);
+            }
+            // Red on the ring alone is a patch, the client reddens the inside too.
+            foreach(double middle in new double[]{0,-90,180}){
+                var h=read(b=>LoseArc(b,middle,10,false));
+                var hit=middle==0?h.ShieldGauge:middle<0?h.ArmorGauge:h.HullGauge;
+                Assert(!hit.Pct.HasValue && !hit.ArcPct.HasValue && hit.Reason=="covered","Huge red ring without its fill "+middle);
+            }
+            var last=read(b=>LoseArc(b,180,-40));
+            Assert(!last.HullGauge.Pct.HasValue && last.HullGauge.Reason=="hull_scale_unverified" && last.HullGauge.ArcPct<10,"Huge last hull stays unverified");
             var covered=read(b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.Black,820,805,60,18);});
             Assert(!covered.ShieldGauge.Pct.HasValue && covered.ShieldGauge.Reason=="covered" &&
                 covered.ArmorGauge.Pct==100 && covered.HullGauge.Pct==100,"Huge covered shield, neighbours stay");
@@ -1066,8 +1092,62 @@ namespace EveOS
                 if(File.ReadAllText(file).IndexOf("Gamelogs",StringComparison.OrdinalIgnoreCase)>=0)throw new Exception("combat log in "+file);
             Assert(true,"combat log stays outside the pilot and the reflexes");
         }
+        // The last seconds of a lost ship: hardly any white ring is left and the
+        // alarm tints it. Every frame is read on its own, nothing before it.
+        static void HugeDying(){
+            Func<string,Action<Bitmap>,HugeHud> read=(name,draw)=>{
+                using(var frame=HugeFrame(HugeDir+"samples/"+name+".png")){
+                    if(draw!=null)draw(frame);
+                    var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                    var box=Server.HudRegion(1920,1008,p,120);
+                    using(var part=frame.Clone(box,frame.PixelFormat)){
+                        var crop=ShipHud.ReadArea(part,p,960-box.X,907-box.Y,120,box,frame.Size).Huge;
+                        Assert((h==null)==(crop==null) && (h==null || Json.Encode(h.Report())==Json.Encode(crop.Report())),"Huge dying ship equal on both capture paths");
+                    }
+                    return h;
+                }
+            };
+            // Armour, hull and cells of the frame, by the combat log and by eye.
+            foreach(var g in new System.Collections.Generic.Dictionary<string,double[]>{{"0138",new double[]{48.3,100,42}},{"0140",new double[]{31.9,100,42}},
+                {"0144",new double[]{0,82.8,43}},{"0150",new double[]{0,63,37}},{"0156",new double[]{0,14.4,38}}}){
+                var h=read("dying/"+g.Key,null);
+                Assert(h!=null && h.Vessel=="ship" && h.ShieldGauge.Pct==0 && Math.Abs(h.ArmorGauge.Pct.Value-g.Value[0])<=.5 &&
+                    Math.Abs(h.HullGauge.Pct.Value-g.Value[1])<=.5 && h.Charge.Cells==(int)g.Value[2],
+                    "Huge dying ship "+g.Key+" "+(h==null?"unseen":h.ArmorGauge.Pct+" "+h.HullGauge.Pct+" "+h.Charge.Cells));
+            }
+            var icons=read("dying/0150",null);
+            Assert(icons.CompleteBank && icons.CloakSlot.Name=="upper-2","Huge modules of a dying ship");
+            // The capsule has other gaps in the ring and four spokes.
+            foreach(string name in new[]{"0157","0158"}){
+                var pod=read("dying/"+name,null);
+                Assert(pod!=null && pod.Vessel=="capsule" && !pod.ShieldArc.HasValue && !pod.Lit.HasValue && pod.Arcs.All(a=>a=="unknown") &&
+                    new[]{pod.ShieldGauge,pod.ArmorGauge,pod.HullGauge}.All(v=>!v.Pct.HasValue && !v.ArcPct.HasValue && v.Reason=="capsule") &&
+                    !pod.Charge.Cells.HasValue && pod.Charge.Reason=="capsule","Huge capsule is not a repaired ship "+name);
+            }
+            Assert(read("G-hud",null).Vessel=="ship","Huge ship is named");
+            Assert(read("dying/0158",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.White,838,810,14,10);}).Vessel==null,"Huge capsule needs every gap");
+            // Not a HUD, or not enough of it: no reading at all.
+            Action<Bitmap,double> dim=(b,k)=>{
+                for(int y=790;y<985;y++)for(int x=750;x<940;x++){Color c=b.GetPixel(x,y);b.SetPixel(x,y,Color.FromArgb((int)(k*c.R),(int)(k*c.G),(int)(k*c.B)));}
+            };
+            foreach(string name in new[]{"dying/0144","dying/0156"}){
+                foreach(double k in new[]{.9,.7,.4,.1})Assert(read(name,b=>dim(b,k))==null,"Huge dimmed dying ship "+name+" "+k);
+                Assert(read(name,b=>{using(var g=Graphics.FromImage(b))g.Clear(Color.Black);})==null,"Huge black screen");
+                foreach(int shade in new[]{0,17,51,255})
+                    Assert(read(name,b=>{using(var g=Graphics.FromImage(b))using(var ink=new SolidBrush(Color.FromArgb(shade,shade,shade)))g.FillRectangle(ink,760,800,90,100);})==null,
+                        "Huge window over a dying ship "+shade);
+                foreach(int shift in new[]{-3,3})
+                    Assert(read(name,b=>{using(var copy=(Bitmap)b.Clone())using(var g=Graphics.FromImage(b)){g.Clear(Color.Black);g.DrawImage(copy,shift,0,1920,1008);}})==null,"Huge moved dying ship");
+            }
+            // A window over the wheel or the ring must not pass for a loss.
+            var wheel=read("G-hud",b=>{using(var g=Graphics.FromImage(b))using(var ink=new SolidBrush(Color.FromArgb(51,51,51)))g.FillRectangle(ink,805,848,80,82);});
+            Assert(!wheel.Charge.Cells.HasValue && wheel.Charge.Reason=="covered" && wheel.ShieldGauge.Pct==100,"Huge grey window is not an empty capacitor");
+            var patch=read("dying/0156",b=>{using(var g=Graphics.FromImage(b))g.FillRectangle(Brushes.White,843,940,60,40);});
+            Assert(patch==null || !patch.HullGauge.Pct.HasValue || Math.Abs(patch.HullGauge.Pct.Value-14.4)<1,"Huge white patch is not hull");
+        }
         static void HugeTelemetry(){
             HugeShield();
+            HugeDying();
             HugeCapacitorCells();
             HugeSlots();
             HugeMwd();
@@ -2099,6 +2179,7 @@ namespace EveOS
                 if(args.Length==1 && args[0]=="--module-slots"){ModuleSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge-shield"){HugeShield();return 0;}
                 if(args.Length==1 && args[0]=="--huge-capacitor"){HugeCapacitorCells();return 0;}
+                if(args.Length==1 && args[0]=="--huge-dying"){HugeDying();return 0;}
                 if(args.Length==1 && args[0]=="--huge-slots"){HugeSlots();return 0;}
                 if(args.Length==1 && args[0]=="--huge"){HugeTelemetry();return 0;}
                 if(args.Length==1 && args[0]=="--huge-mwd"){HugeMwd();return 0;}

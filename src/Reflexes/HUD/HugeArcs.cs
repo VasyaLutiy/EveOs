@@ -22,22 +22,40 @@ namespace EveOS {
         // Least squares over both edges of the white bands. A hovered arc grows
         // slightly, so it is left out. Lost, covered and hovered parts add nothing.
         // The nominal centre is the middle of the two placements seen so far.
-        internal static HugeDial Find(int[] p,int w){
+        internal static HugeDial Find(int[] p,int w){return Fit(p,w,false)??Fit(p,w,true);}
+        // White, or tinted by the alarm that flashes while the hull is hit. Then
+        // the loss of the last second and the older loss.
+        static bool Band(double r,double g,double b){
+            return r>=250 && g>=236 && b>=236 || r>=250 && g>=60 && g<=82 && b>=66 && b<=90 ||
+                r>=116 && r<=142 && g>=34 && g<=52 && b>=36 && b<=56;
+        }
+        // Little white is left on a dying ship. All three colours of the band are
+        // brighter in red than both sides, so the second pass takes the edges
+        // there, but asks for nearly the whole ring in exactly these colours.
+        static HugeDial Fit(int[] p,int w,bool any){
+            int shade=any?16:8;
             double x=NominalX,y=NominalY,residual=0;
             for(int round=0;round<3;round++){
                 var points=new List<double[]>();
+                int asked=0,seen=0;
                 for(int d=-134;d<=225;d++){
                     int side=((d+45)%90+90)%90;
                     if(side<6 || side>84 || (d>45 && d<135))continue;
                     double t=d*Math.PI/180,s=Math.Sin(t),c=-Math.Cos(t);
-                    if(Sample(p,w,x+73*s,y+73*c,8)<250 || Sample(p,w,x+66*s,y+66*c,8)>120)continue;
+                    double full=255;
+                    if(any){
+                        asked++;
+                        full=Sample(p,w,x+73*s,y+73*c,16);
+                        if(!Band(full,Sample(p,w,x+73*s,y+73*c,8),Sample(p,w,x+73*s,y+73*c,0)))continue;
+                        seen++;
+                    }else if(Sample(p,w,x+73*s,y+73*c,8)<250 || Sample(p,w,x+66*s,y+66*c,8)>120)continue;
                     foreach(int step in new[]{1,-1}){
-                        double far=Sample(p,w,x+(step>0?80:66)*s,y+(step>0?80:66)*c,8);
-                        if(far>120)continue;
-                        double level=(255+far)/2,before=255;
+                        double far=Sample(p,w,x+(step>0?80:66)*s,y+(step>0?80:66)*c,shade);
+                        if(any?far>.6*full:far>120)continue;
+                        double level=(full+far)/2,before=full;
                         // The band is 69..77 px wide, its edges need no longer walk.
                         for(int k=8;k<35;k++){
-                            double r=73+step*k*.2,g=Sample(p,w,x+r*s,y+r*c,8);
+                            double r=73+step*k*.2,g=Sample(p,w,x+r*s,y+r*c,shade);
                             if(g<level){
                                 points.Add(new[]{s,c,step>0?1.0:0,step>0?0.0:1,r-step*.2*(level-g)/Math.Max(.001,before-g)});
                                 break;
@@ -46,6 +64,7 @@ namespace EveOS {
                         }
                     }
                 }
+                if(any && (seen<.9*asked || points.Count<1.6*asked))return null;
                 double[] shift=null;
                 for(int pass=0;pass<2;pass++){
                     if(points.Count<100)return null;
@@ -75,6 +94,28 @@ namespace EveOS {
             }
             return new[]{m[0,4],m[1,4],m[2,4],m[3,4]};
         }
+        // The strongest and the weakest red of the band within 1.5 degrees.
+        bool Ring(int[] p,int w,double deg,bool gap){
+            double low=255;
+            for(double d=deg-1.5;d<=deg+1.51;d+=.25){
+                double t=d*Math.PI/180;
+                low=Math.Min(low,Sample(p,w,X+73*Math.Sin(t),Y-73*Math.Cos(t),16));
+            }
+            return gap?low<30:low>=116;
+        }
+        // The capsule draws the same ring with other gaps between the layers and
+        // a wheel of four spokes. Its layers cannot be read with the ship's limits.
+        internal string Vessel(int[] p,int w){
+            double[] ship={-43.5,-137},capsule={-1,-118};
+            if(ship.All(d=>Ring(p,w,d,true)) && capsule.All(d=>Ring(p,w,d,false)))return "ship";
+            if(!capsule.All(d=>Ring(p,w,d,true)) || !ship.All(d=>Ring(p,w,d,false)))return null;
+            for(int spoke=1;spoke<8;spoke+=2)for(double radius=9.2;radius<31;radius+=3){
+                double t=spoke*Math.PI/4,x=X+radius*Math.Sin(t),y=Y-radius*Math.Cos(t);
+                double red=Sample(p,w,x,y,16),blue=Sample(p,w,x,y,0);
+                if(red<12 || red>34 || Math.Abs(red-blue)>5)return null;
+            }
+            return "capsule";
+        }
     }
 
     // One defence arc of the Huge dial, read by the ANGLE of the line between
@@ -84,8 +125,10 @@ namespace EveOS {
     internal sealed class HugeArc {
         internal readonly double? Angle,Spread;
         internal readonly string Reason;
-        HugeArc(double? angle,double? spread,string reason){
-            Angle=angle;Spread=spread;Reason=reason;
+        // Red from the first degree to the last: nothing of the layer is left.
+        internal readonly bool Empty;
+        HugeArc(double? angle,double? spread,string reason,bool empty=false){
+            Angle=angle;Spread=spread;Reason=reason;Empty=empty;
         }
         const double Half=140,Turn=.1;
         // middle: direction of the arc's middle, degrees clockwise from the top.
@@ -110,7 +153,8 @@ namespace EveOS {
                         if(g<Half){
                             // Red from the very start: next to nothing is left.
                             edge=a<start+.05?start:a-Turn*(Half-g)/Math.Max(1e-6,before-g);
-                        }else if(g<235)strange++;
+                        // The alarm of a damaged hull tints the white, its red stays.
+                        }else if(g<235 && !(g>=215 && HugeDial.Sample(p,w,x,y,16)>=Math.Max(240,g+8)))strange++;
                     }else if(a>edge+(edge>start?1.5:0) && a<end-1.5){
                         double r=HugeDial.Sample(p,w,x,y,16),b=HugeDial.Sample(p,w,x,y,0);
                         if(r<80 || r-g<45 || r-b<40)strange+=2;
@@ -124,7 +168,22 @@ namespace EveOS {
             edges.Sort();
             double spread=edges[edges.Count-2]-edges[1];
             if(spread>.8)return new HugeArc(null,spread,"uneven_edge");
-            return new HugeArc(edges[edges.Count/2],spread,null);
+            // Inside the ring the client fills the arc: grey under white, dark
+            // red under red, both lighter under the cursor. A patch over the
+            // ring does not bring this fill along, so it cannot move the line.
+            double line=edges[edges.Count/2];
+            int alien=0,light=0;
+            for(double a=start+1;a<end-1.5;a++){
+                if(Math.Abs(a-line)<2)continue;
+                double t=(middle+a)*Math.PI/180,x=dial.X+66*Math.Sin(t),y=dial.Y-66*Math.Cos(t);
+                double r=HugeDial.Sample(p,w,x,y,16),g=HugeDial.Sample(p,w,x,y,8);
+                if(a<line){
+                    if(r>140)light++;
+                    if(r<40 || r>235 || r-g>25)alien++;
+                }else if(r<40 || r-g<25 || (light<4 && g>25))alien++;
+            }
+            if(alien>4)return new HugeArc(null,spread,"covered");
+            return new HugeArc(line,spread,null,edges[edges.Count-2]<=start);
         }
     }
 
@@ -223,23 +282,44 @@ namespace EveOS {
         internal readonly double? Pct,Precision,ArcPct;
         internal readonly string Source,Reason,TooltipReason;
         internal readonly int? Current,Maximum;
-        // Scale: 218 frames of one recording that show the arc and the tooltip
-        // together, 583..617 of 621 HP. Full is 45 degrees, one percent is .853.
-        // Kept apart from the combat log, which confirmed it down to 29%.
-        const double Top=45,Degree=.853;
-        // A full arc is cut before its true end, so the first .3% is invisible.
+        // Every layer has its own arc, so its own scale: where a full layer ends
+        // and how many degrees one percent takes.
+        // Shield: 218 frames of one recording that show the arc and the tooltip
+        // together, 583..617 of 621 HP. Kept apart from the combat log, which
+        // confirmed it down to 22.6%.
+        // Armour: 616 of 648 HP in the tooltip, then 595, 313 and 207 HP by the
+        // combat log of a lost ship. Four levels within .2%, and the line meets
+        // the painted end of the arc at zero.
+        // Hull: 65, 130, 231 and 536 HP lost by the same log, on one line within
+        // .15 degree. The client never showed the maximum. 626 HP follow from
+        // the painted end of the arc, and the ship died after 629.
+        sealed class Scale {
+            internal readonly string Layer;
+            internal readonly double Top,Degree,Full,Verified;
+            internal Scale(string layer,double top,double degree,double full,double verified){
+                Layer=layer;Top=top;Degree=degree;Full=full;Verified=verified;
+            }
+        }
+        // A full arc is cut before its true end, so the first .3% is invisible,
+        // on the hull the first 1%.
         internal const double FullShield=44.75,FullArmor=45.16,FullHull=41.6;
-        HugeGauge(HugeArc arc,double full,double verified,HugeTooltip text,string layer){
-            Reason=arc==null?"dial_unresolved":arc.Reason;
+        static readonly Scale shield=new Scale("shield",45,.853,FullShield,22),armor=new Scale("armor",45.22,.8992,FullArmor,31),
+            hull=new Scale("hull",42.43,.8693,FullHull,14);
+        HugeGauge(HugeArc arc,Scale scale,HugeTooltip text,string missing){
+            Reason=arc==null?missing:arc.Reason;
             if(arc!=null && arc.Angle.HasValue){
                 double angle=arc.Angle.Value;
-                ArcPct=angle>=full-.08?100:Math.Max(0,100-(Top-angle)/Degree);
-                if(ArcPct>=verified){
+                ArcPct=angle>=scale.Full-.08?100:Math.Max(0,100-(scale.Top-angle)/scale.Degree);
+                if(arc.Empty && scale!=hull){
+                    // The next layer lost HP at this picture. No hull was seen empty.
+                    Pct=ArcPct=0;Source="arc";Precision=1;
+                }else if(ArcPct>=scale.Verified){
                     Pct=ArcPct;Source="arc";
                     // Largest error on five recordings against the combat log.
-                    // Near 45 degrees the line also stands still for .5%.
-                    Precision=.5;
-                }else Reason=layer+"_scale_unverified";
+                    // Near 45 degrees the line also stands still for .5%. For the
+                    // hull add the unknown maximum, it matters more the less is left.
+                    Precision=scale==hull?1+.045*(100-ArcPct.Value):.5;
+                }else Reason=scale.Layer+"_scale_unverified";
             }
             TooltipReason=text==null?"tooltip_uncalibrated":text.Reason;
             if(text==null || !text.Current.HasValue)return;
@@ -250,17 +330,19 @@ namespace EveOS {
             }
             Pct=text.Pct;Precision=50.0/text.Maximum.Value;Source="tooltip";Reason=null;
         }
-        internal static HugeGauge Shield(int[] p,int w,HugeDial dial,HugeTooltip text){
-            return new HugeGauge(dial==null?null:HugeArc.Read(p,w,dial,0,-39.5,FullShield),FullShield,29,text,"shield");
+        static string Missing(HugeDial dial,bool capsule){return capsule?"capsule":"dial_unresolved";}
+        static HugeArc Arc(int[] p,int w,HugeDial dial,bool capsule,double middle,double start,double end){
+            return dial==null || capsule?null:HugeArc.Read(p,w,dial,middle,start,end);
         }
-        // Two levels were seen, 100 and 95.1%. The same scale fits both.
-        internal static HugeGauge Armor(int[] p,int w,HugeDial dial,HugeTooltip text){
-            return new HugeGauge(dial==null?null:HugeArc.Read(p,w,dial,-90,-39.5,FullArmor),FullArmor,94,text,"armor");
+        internal static HugeGauge Shield(int[] p,int w,HugeDial dial,bool capsule,HugeTooltip text){
+            return new HugeGauge(Arc(p,w,dial,capsule,0,-39.5,FullShield),shield,text,Missing(dial,capsule));
         }
-        // Never seen damaged. Which end is lost first is unknown: only a fully
-        // white arc is a reading.
-        internal static HugeGauge Hull(int[] p,int w,HugeDial dial){
-            return new HugeGauge(dial==null?null:HugeArc.Read(p,w,dial,180,-44,FullHull),FullHull,100,null,"hull");
+        internal static HugeGauge Armor(int[] p,int w,HugeDial dial,bool capsule,HugeTooltip text){
+            return new HugeGauge(Arc(p,w,dial,capsule,-90,-43.9,FullArmor),armor,text,Missing(dial,capsule));
+        }
+        // Lost from the left end, like the armour from the top.
+        internal static HugeGauge Hull(int[] p,int w,HugeDial dial,bool capsule){
+            return new HugeGauge(Arc(p,w,dial,capsule,180,-44,FullHull),hull,null,Missing(dial,capsule));
         }
         static double? Round(double? v){return v.HasValue?(double?)Math.Round(v.Value,1):null;}
         internal object Report(){
@@ -296,6 +378,12 @@ namespace EveOS {
         }}
         // Red minus blue of a lit cell grows from the hub to the rim.
         static readonly int[] warmFrom={3,14,36,52,80,82,80,95},warmTo={12,30,60,90,115,128,130,145};
+        // Red beside the cell, half way to the next spoke. The wheel is dark there.
+        static double Beside(int[] p,int w,double x,double y,double s,double c,double radius){
+            const double u=.92388,v=.38268;
+            return Math.Max(HugeDial.Sample(p,w,x+radius*(s*u-c*v),y+radius*(c*u+s*v),16),
+                HugeDial.Sample(p,w,x+radius*(s*u+c*v),y+radius*(c*u-s*v),16));
+        }
         static int State(int[] p,int w,double x,double y,double s,double c,int probe){
             double r=0,g=0,b=0,radius=9.2+3*probe;
             for(int u=-2;u<=2;u++)for(int v=-2;v<=2;v++){
@@ -304,11 +392,13 @@ namespace EveOS {
             }
             r/=25;g/=25;b/=25;
             // An unlit cell is grey, not black. Black is something on top of it.
-            if(r>=28 && r<=58 && g>=28 && b>=28 && Math.Abs(r-g)<=6 && Math.Abs(r-b)<=8)return 0;
+            if(r>=28 && r<=58 && g>=28 && b>=28 && Math.Abs(r-g)<=6 && Math.Abs(r-b)<=8)
+                // A plain grey window has no darker gaps between the spokes.
+                return r-Beside(p,w,x,y,s,c,radius)>=15?0:-1;
             return r>=110 && r<=190 && r>=g && g>=b && r-b>=warmFrom[probe] && r-b<=warmTo[probe]?1:-1;
         }
-        internal static HugeCapacitor Read(int[] p,int w,HugeDial dial){
-            if(dial==null)return new HugeCapacitor(null,"dial_unresolved");
+        internal static HugeCapacitor Read(int[] p,int w,HugeDial dial,bool capsule){
+            if(dial==null || capsule)return new HugeCapacitor(null,capsule?"capsule":"dial_unresolved");
             int cells=0;
             bool started=false;
             for(int spoke=0;spoke<Spokes;spoke++){

@@ -23,26 +23,34 @@ namespace EveOS {
         internal readonly bool CompleteBank;
         internal readonly HugeGauge ShieldGauge,ArmorGauge,HullGauge;
         internal readonly HugeCapacitor Charge;
+        // "ship", "capsule", or null when the gaps of the ring are not all seen.
+        internal readonly string Vessel;
         readonly Rectangle visibleBank;
 
         HugeHud(Point center,int[] pixels,HugeDial dial,HugeTooltip shield,HugeTooltip armor,Slot mwd,Slot cloak,Rectangle visible){
             Center=center;
             MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
-            Charge=HugeCapacitor.Read(pixels,W,dial);
+            Vessel=dial==null?null:dial.Vessel(pixels,W);
+            bool capsule=Vessel=="capsule";
+            Charge=HugeCapacitor.Read(pixels,W,dial,capsule);
             // The pinned probes read only the sessions with the dial at one
             // place. Where both see the wheel they give the same number.
             Lit=Read(pixels,out Arcs)??Charge.Points;
-            ShieldGauge=HugeGauge.Shield(pixels,W,dial,shield);
-            ArmorGauge=HugeGauge.Armor(pixels,W,dial,armor);
-            HullGauge=HugeGauge.Hull(pixels,W,dial);
+            ShieldGauge=HugeGauge.Shield(pixels,W,dial,capsule,shield);
+            ArmorGauge=HugeGauge.Armor(pixels,W,dial,capsule,armor);
+            HullGauge=HugeGauge.Hull(pixels,W,dial,capsule);
             // The pixel count fails while the lost part is a sliver or armour is
             // damaged. The measured line then gives the same white share.
+            if(capsule){
+                Arcs=new[]{"unknown","unknown","unknown"};Lit=null;
+                return;
+            }
             ShieldArc=Shield(pixels,Arcs)??WhiteShare(ShieldGauge.ArcPct);
             Arcs[0]=!ShieldArc.HasValue?"unknown":ShieldArc.Value<100?"red_visible":"white";
         }
 
         internal object Report(){
-            return new {observationOnly=true,centerX=Center.X,centerY=Center.Y,
+            return new {observationOnly=true,vessel=Vessel,centerX=Center.X,centerY=Center.Y,
                 shieldArcWhitePct=ShieldArc.HasValue?(int?)Math.Round(ShieldArc.Value):null,
                 capacitorLit=Lit,capacitorProbes=64,topArc=Arcs[0],leftArc=Arcs[1],bottomArc=Arcs[2],
                 defence=new {shield=ShieldGauge.Report(),armor=ArmorGauge.Report(),hull=HullGauge.Report()},
