@@ -24,6 +24,8 @@ namespace EveOS
         // The device type decides this, never an order, a flag or a build define.
         internal bool Simulation { get { return session.MouseSimulation; } }
         internal void HidePressKeys(){session.ShowPressKeys=false;}
+        // For the caller of the next modified click. Null switches it off.
+        internal void UnderKey(Action<System.Drawing.Bitmap> look){session.UnderKey=look;}
         internal bool Failed { get { return session.Halted || session.ReleaseFailed; } }
         internal bool LostControl { get { return session.LostControl; } }
 #if DIRECT_PILOT
