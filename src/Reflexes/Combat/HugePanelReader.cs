@@ -674,10 +674,19 @@ namespace EveOS {
             internal int? Speed(Raster b){
                 if(!speedUnit.Near(b,100,364,1,1,.88))return null;
                 var run=Digits(b);
-                if(run.Count==0 || run.Count>5 || run.Count==4 || run.Last().x+run.Last().w!=125)return null;
+                if(run.Count==0 || run.Count>5 || run.Last().x+run.Last().w!=125)return null;
+                // Below 100 the client adds one decimal: "0.0", "93.6". Its dot
+                // has one place. A wider gap without a dot means the dot is lost.
+                int dot=run.Count-2;
+                bool tenths=(run.Count==3 || run.Count==4) && run[dot].x==114 &&
+                    run[dot].w<=3 && run[dot].h<=3 && run[dot].y>=350;
+                if(run.Count==4 && !tenths)return null;
+                for(int i=1;!tenths && i<run.Count;i++)
+                    if(run[i].x-run[i-1].x-run[i-1].w>4)return null;
                 int value=0;
                 for(int i=0;i<run.Count;i++){
                     var g=run[i];
+                    if(tenths && i==dot)continue;
                     if(i==1 && run.Count==5){
                         if(g.h>5 || g.w>3 || g.y<350)return null;
                         continue;
@@ -695,7 +704,7 @@ namespace EveOS {
                     }
                     value=value*10+digit-'0';
                 }
-                return value;
+                return tenths?(value+5)/10:value;
             }
         }
         static readonly Lazy<BindingLabels> binding=new Lazy<BindingLabels>(()=>{
