@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 
 namespace EveOS {
     // Fixed radius of the Huge profile. Use the left and lower arcs as seeds:
@@ -7,7 +9,15 @@ namespace EveOS {
     static class HudLocator {
         static int G(int pixel){return (pixel>>8)&255;}
         internal static Point Find(int[] p,int w,int h){
+            PointF middle;
+            return Find(p,w,h,out middle);
+        }
+        // The arc is several pixels thick, so neighbouring centres score almost
+        // the same and the background decides which one wins. The middle of all
+        // centres within 5% of the best moves with the dial, not with the scene.
+        internal static Point Find(int[] p,int w,int h,out PointF middle){
             double best=0; Point hit=Point.Empty;
+            var near=new List<KeyValuePair<Point,double>>();
             for(int y=Math.Max(80,h-170);y<h-85;y++)
             for(int x=85;x<w-85;x++){
                 if(G(p[(x-73)+y*w])<140 || G(p[x+(y+73)*w])<140)continue;
@@ -24,8 +34,12 @@ namespace EveOS {
                     if(shieldRed || (a>170 && a-bg>90))ok++;
                     score+=(dy>=-Math.Abs(dx)?1.0:.25)*(a-bg);
                 }
-                if(ok>75 && score>best){best=score;hit=new Point(x,y);}
+                if(ok<=75)continue;
+                near.Add(new KeyValuePair<Point,double>(new Point(x,y),score));
+                if(score>best){best=score;hit=new Point(x,y);}
             }
+            near.RemoveAll(c=>c.Value<.95*best);
+            middle=hit.IsEmpty?PointF.Empty:new PointF((float)near.Average(c=>c.Key.X),(float)near.Average(c=>c.Key.Y));
             return hit;
         }
     }

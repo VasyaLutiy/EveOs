@@ -330,7 +330,7 @@ namespace EveOS
                     if(run!=null){
                         if(link.Stopping || !channel.Current){reason="revoked";break;}
                         if(run.Stopping){reason=run.StopReason??"elapsed";break;}
-                        ServicePilot(run,exec);
+                        ServicePilot(run,exec.Reacquire);
                         if(!channel.Current){reason="revoked";break;}
                         if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                         run.Boundary(exec);
@@ -378,7 +378,7 @@ namespace EveOS
         }
         long sideSource=-1;
         int sideFrame;
-        void ServicePilot(CombatRun run,CombatExecutor executor){
+        void ServicePilot(CombatRun run,Func<bool> reacquire){
             run.Service((name,args)=>{
                 if(link.Stopping || !channel.Current || run.Stopping || !ActiveWindow()){
                     run.Stop("control_lost");
@@ -390,7 +390,7 @@ namespace EveOS
                 if(gesture && (sideSource<0 || run.Now-sideSource>500 ||
                     !Equals(args.Get("sourceFrameId"),sideFrame) || !Equals(args.Get("sessionId"),channel.SessionId)))
                     return Server.AsyncDenied("fresh_full_frame_required");
-                if((gesture || name=="screenshot") && executor!=null && !executor.Reacquire())
+                if((gesture || name=="screenshot") && reacquire!=null && !reacquire())
                     return Server.AsyncDenied("await_feedback");
                 long at=run.Now;
                 if(gesture){
@@ -411,16 +411,17 @@ namespace EveOS
                         sideSource=at;
                     }
                 }
-                if(gesture && executor!=null)executor.Reacquire();
+                if(gesture && reacquire!=null)reacquire();
                 run.SideResult(name,action,channel.Effects-before);
                 audit("combat concurrent="+name+" action="+action+" effects="+(channel.Effects-before));
                 return result;
             },()=>sideSource<0?0:(int)Math.Max(0,500-(run.Now-sideSource)));
-            if(sideSource>=0 && executor!=null)executor.Reacquire();
+            if(sideSource>=0 && reacquire!=null)reacquire();
             sideSource=-1;
         }
 
         TargetSelector contactTracker;
+        HugePanelReader.Measurement lastHuge;
         HugePanelReader.MotionState motionState=new HugePanelReader.MotionState();
         TargetSelector.Decision PublishContacts(CombatRun run,CombatFrameProfile profile,long stamp,
             HugePanelReader.Measurement huge=null){
@@ -429,6 +430,7 @@ namespace EveOS
             if(huge==null && hud.Huge!=null)huge=HugePanelReader.ReadFull(profile.Image);
             var rows=huge==null?OverviewSensor.Read(profile.Image):huge.Contacts;
             if(huge==null)huge=new HugePanelReader.Measurement();
+            lastHuge=huge;
             int age=checked((int)(run.Now-stamp));
             var decision=contactTracker.Observe(rows,(int)stamp,age);
             // Both crops come from this capture, never from the last HUD event.
@@ -462,12 +464,27 @@ namespace EveOS
             int samples=0,stable=0;
             string reason="elapsed";
             TargetSelector.Decision last=null;
+            ContactManeuver maneuver=null;
             try{
                 while(watch.ElapsedMilliseconds<duration){
                     if(run!=null){
                         if(run.Stopping){reason=run.StopReason??"elapsed";break;}
-                        ServicePilot(run,null);
+                        long served=run.Now;
+                        ServicePilot(run,maneuver==null?(Func<bool>)null:maneuver.Reacquire);
                         if(run.Stopping){reason=run.StopReason??"elapsed";break;}
+                        // Apply an order only here, between complete observations.
+                        var next=run.TakeManeuver(()=>maneuver==null || !maneuver.AwaitingFeedback);
+                        if(next!=null){
+                            if(maneuver!=null){
+                                maneuver.Revoke("replaced");
+                                run.Maneuver(maneuver.Report(),maneuver.Signature);
+                            }
+                            maneuver=new ContactManeuver(channel,next.RequestId,next.Contact,()=>run.Now,
+                                ()=>!link.Stopping && !permit.Revoked && channel.Current && !run.Stopping,audit);
+                            run.Maneuver(maneuver.Report(),maneuver.Signature);
+                        }
+                        if(maneuver!=null && !maneuver.Done && contactTracker!=null)
+                            contactTracker.Excuse((int)(run.Now-served)+maneuver.InputMs);
                     }
 #if DIRECT_PILOT
                     if(DirectPulse!=null)DirectPulse();
@@ -491,6 +508,11 @@ namespace EveOS
                             last=PublishContacts(run,profile,stamp);
                             samples++;
                             if(last.Stable)stable++;
+                            if(maneuver!=null && !maneuver.Done){
+                                try{maneuver.Observe(Frame,stamp,lastHuge,last);}
+                                finally{run.Maneuver(maneuver.Report(),maneuver.Signature);}
+                                if(maneuver.StopRun){reason=maneuver.Detail;break;}
+                            }
                         }else{
                             var rows=OverviewSensor.Read(profile.Image);
                             if(link.Stopping || permit.Revoked || !channel.Current){reason="revoked";break;}
@@ -512,11 +534,15 @@ namespace EveOS
                     }
                 }
             }finally{
+                if(maneuver!=null && !maneuver.Done){
+                    maneuver.Revoke(run.StopReason??reason);
+                    run.Maneuver(maneuver.Report(),maneuver.Signature);
+                }
                 verified=false;awaitingFrame=true;fullCombatFrame=false;
                 audit("tactical shadow end="+reason+" samples="+samples+" effects="+(channel.Effects-initial));
             }
             return new {success=true,contentItems=new[]{new {type="inputText",text=Json.Encode(new {
-                status="shadow",shadowOnly=true,targetSelection=selector.Policy.Report(),reason,samples,stableSamples=stable,limitMs=duration,
+                status=maneuver==null?"shadow":"released",shadowOnly=maneuver==null,targetSelection=selector.Policy.Report(),reason,samples,stableSamples=stable,limitMs=duration,
                 elapsedMs=watch.ElapsedMilliseconds,effects=channel.Effects-initial,freshFullFrameRequired=true,
                 lastDecision=last==null || reason!="elapsed"?null:last.Summary(),monitors=Monitors.Summary()})}}};
         }
@@ -547,7 +573,7 @@ namespace EveOS
             bool power;
             return CombatDuration(order,out power)>0;
         }
-        static bool TypeCell(int x,int y){
+        internal static bool TypeCell(int x,int y){
             return x>=1570 && x<=1646 && y>=221 && y<=277;
         }
         internal static bool CursorBlocksCombat(int x,int y){

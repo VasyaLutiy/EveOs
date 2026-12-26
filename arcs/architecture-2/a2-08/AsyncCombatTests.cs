@@ -526,6 +526,7 @@ namespace EveOS
                 Console.WriteLine("PASS "+Host+" Huge observed, maneuver blocked");
             }
             Tracking();
+            ContactManeuvers();
         }
         // A labelled Demo pair, not a live binding heuristic. The panel and
         // both captions independently name Sansha's Savage. The two HUD crops
@@ -653,6 +654,7 @@ namespace EveOS
                 if(args.Length==2 && args[0]=="--replay54")Replay54(args[1]);
                 else if(args.Contains("--step0"))StepZero(60);
                 else if(args.Contains("--tracking"))Tracking();
+                else if(args.Contains("--contact"))ContactManeuvers();
                 else Trials(args.Contains("--long"));
 #endif
                 return 0;
