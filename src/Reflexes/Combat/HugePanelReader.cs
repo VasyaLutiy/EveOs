@@ -10,6 +10,9 @@ using Header=EveOS.HugeOverview.Header;
 namespace EveOS {
     // Pixel readers shared with the capture-only bench. No input capability.
     static partial class HugePanelReader {
+        // MCP runs in the pilot workspace. Both the calibration tree and
+        // the project-relative image names in rows.csv belong to this EXE.
+        static readonly string ProjectDirectory=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));
         static string Root;
         static string FileName(string id,string part){return Path.Combine(Root,"samples",id+"-"+part+".png");}
         sealed class Raster {
@@ -84,7 +87,7 @@ namespace EveOS {
             bank.Clear();
             foreach(string line in File.ReadLines(Path.Combine(Root,"../radial-ocr/rows.csv")).Skip(1)){
                 var fields=line.Split(',');
-                using(var im=new Bitmap(fields[1])){
+                using(var im=new Bitmap(Path.Combine(ProjectDirectory,fields[1]))){
                     var b=new Raster(im);
                     for(int i=0;i<3;i++){
                         int left=1746-int.Parse(fields[2]),row=226+19*i-int.Parse(fields[3]);
@@ -560,7 +563,7 @@ namespace EveOS {
         }
 
         static readonly Lazy<bool> ready=new Lazy<bool>(()=> {
-            Root="arcs/architecture-2/a2-08/ar-00/huge-hud";
+            Root=Path.Combine(ProjectDirectory,"arcs/architecture-2/a2-08/ar-00/huge-hud");
             try{Prepare();PrepareMotion();return true;}
             catch(IOException){return false;}
             catch(InvalidDataException){return false;}

@@ -12,3 +12,5 @@
 /assets/motion/astero-speed.csv -text whitespace=cr-at-eol
 /navigator/*.tsv -text whitespace=cr-at-eol
 /pilot/skills/**/SKILL.md -text
+# Stamp the actual archive commit when Starter prepares a PR.
+/src/Flight/Pilot/CombatRun.cs export-subst

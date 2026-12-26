@@ -208,6 +208,13 @@ namespace EveOS
             clicked.Dispose();resume.Dispose();
         }
         static void Protocol(){
+            var direct=Json.Parse(Json.Encode(MissionStage.AsyncTool("combat_reflex_async",null))).AsMap()["description"] as string;
+            var trial=Json.Parse(Json.Encode(MissionStage.AsyncTool("combat_reflex_async","[Combat120] direct"))).AsMap()["description"] as string;
+            var flight=Json.Parse(Json.Encode(MissionStage.AsyncTool("eveos_combat_reflex_async",null))).AsMap()["description"] as string;
+            Verify(direct.Contains("explicit operator request") && direct.Contains("omit target") &&
+                direct.Contains("trackingOnly=true") && direct.Contains("only exchange or stop") &&
+                !direct.Contains("Never during observation-only tasks") && !trial.Contains("omit target") &&
+                flight.Contains("Never during observation-only tasks"),"timing scope in MCP catalog");
             var r=new CombatRun(new Map{{"requestId","demo"}},10000,true,x=>new Map());
             for(int i=1;i<=75;i++)r.Publish(i,i,new {index=i},i.ToString());
             var first=Meta(r.Read(0));
@@ -367,7 +374,65 @@ namespace EveOS
             Verify(!tracker.Observe(rows,2801).Stable,"reset after stale age");
             Console.WriteLine("PASS "+Host+" contact interval and age");
         }
+        static void StepZero(int seconds){
+            var stats=new TrackingTiming();
+            stats.Add(500,null,"layout",missing:true);
+            var single=Json.Parse(Json.Encode(stats.Report())).AsMap()["gap"].AsMap();
+            Verify(Equals(single["count"],0) && single["maxMs"]==null && single["p95Ms"]==null,"no invented gap");
+            stats.Add(501,500,"invalid_capture");
+            stats.Add(200,501,"layout");
+            stats.Add(100,700,"watch");
+            stats.Add(300,701,"watch");
+            var check=Json.Parse(Json.Encode(stats.Report())).AsMap();
+            var age=check["age"].AsMap();var gap=check["gap"].AsMap();
+            Verify(Equals(check["layout"],2) && Equals(check["calibrationMissing"],1) && Equals(check["invalidCapture"],1) &&
+                Equals(age["over500"],1) && Equals(age["p50Ms"],300) && Equals(age["p95Ms"],501) &&
+                Equals(gap["over500"],3) && Equals(gap["over700"],1) && Equals(gap["p50Ms"],501) &&
+                Equals(gap["maxMs"],701),"strict bounds and nearest rank");
+            var series=new TrackingTiming();
+            for(int i=20;i>0;i--)series.Add(i,null,"watch");
+            Verify(Equals(Json.Parse(Json.Encode(series.Report())).AsMap()["age"].AsMap()["p95Ms"],19),"p95 below max");
+
+            using(var t=new AsyncCombatTests(false,true)){
+                const string path="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Keep30Shift-";
+                using(var g=Graphics.FromImage(t.panel.TestBoard))
+                using(var panel=new Bitmap(path+"panel.png"))
+                using(var ship=new Bitmap(path+"hud.png")){
+                    g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
+                    g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
+                }
+                // Simulate the MCP launch from a workspace with no local calibration.
+                string cwd=Directory.GetCurrentDirectory();
+                try{
+                    Directory.SetCurrentDirectory(Path.GetTempPath());
+                    Verify(Equals(t.Start(seconds,true,true)["trackingOnly"],true),"tracking only");
+#if !DIRECT_PILOT
+                    // The Flight director normally pulses the permit independently
+                    // of model exchanges. Keep that link alive on the Demo host.
+                    while(!t.jobs.Current.Done && t.jobs.Current.Remaining>0){
+                        t.permit.Pulse();
+                        Thread.Sleep(250);
+                    }
+#endif
+                    t.jobs.Current.Join();
+                }finally{Directory.SetCurrentDirectory(cwd);}
+                var last=t.Read();
+                Verify(last.Str("reason")=="elapsed" && last.Get("result")!=null,"step 0 terminated "+Json.Encode(last));
+                var result=last["result"].AsMap();
+                var timing=result["timing"].AsMap();
+                int n=(int)last["samples"];
+                Verify(n>=2 && Equals(result["samples"],n) && Equals(result.Get("effects"),0) &&
+                    t.owner.Effects==0 && last.Str("reason")=="elapsed" &&
+                    Equals(timing["age"].AsMap()["count"],n) && Equals(timing["gap"].AsMap()["count"],n-1) &&
+                    Equals(timing["gap"].AsMap()["maxMs"],last["maxGapMs"]) &&
+                    Equals(timing["layout"],0) && Equals(timing["calibrationMissing"],0) &&
+                    Equals(timing["npcFrames"],n) && timing.ContainsKey("buildCommit") &&
+                    Json.Encode(timing)==Json.Encode(t.Read()["result"].AsMap()["timing"]),"complete final timing "+Json.Encode(result));
+                Console.WriteLine("PASS "+Host+" step 0 samples="+n+" effects=0 "+Json.Encode(timing));
+            }
+        }
         static void Trials(bool longPause){
+            StepZero(3);
             ContactTiming();
             HugeGeometry();
             Protocol();
@@ -586,6 +651,7 @@ namespace EveOS
                 Readiness(args);
 #else
                 if(args.Length==2 && args[0]=="--replay54")Replay54(args[1]);
+                else if(args.Contains("--step0"))StepZero(60);
                 else if(args.Contains("--tracking"))Tracking();
                 else Trials(args.Contains("--long"));
 #endif
