@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -48,7 +49,9 @@ namespace EveOS
 
         // The world.
         internal double RangeM=31000,OwnMps,ClosingMps=217;
-        internal bool Ordered,Obeys=true,Escapes,Locked=true,OtherCard,Second,Falling,Empty,Orbit30;
+        internal bool Ordered,Obeys=true,Escapes,Locked=true,OtherCard,Second,Falling,Empty,Orbit30,BlindCard;
+        // The operator may move the Overview window down.
+        internal int LowerPx;
         internal string Dead="";
         // One spoilt picture: "crowd", "blank" or "cards".
         internal string Spoil;
@@ -56,10 +59,19 @@ namespace EveOS
         int escapes;
         long last;
 
-        internal ShowClient(string folder){
-            root=folder;
+        // Cards of two other recordings, with whatever stood below the distance:
+        // a number of the tactical grid, and the icon the client draws there for
+        // a module that works on the target.
+        readonly string[] cards;
+        static readonly int[,] scavenger={{1,27000},{2,25000},{4,24000},{8,23000},{14,22000},{19,21000},{21,19000},{23,18000},{24,16000},{28,15000},
+            {29,13000},{31,12000},{33,9959},{36,8428},{38,6995},{39,5737},{41,4794},{44,4373}},
+            webbed={{44,9602},{51,9264},{55,8933},{57,8550},{59,8133},{62,7695},{66,7244},{68,6787},{70,6328},{72,5871},{76,5420},{77,4978},{79,4550},{81,4144}};
+        // How long one capture takes. The live client is slower than this one.
+        internal int CaptureMs;
+        internal ShowClient(string folder,string[] other){
+            root=folder;cards=other;
             Panel.Hand(1200,300);
-            Panel.OnCapture=()=>{var old=Panel.TestBoard;Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
+            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
             Panel.AfterEffect=Feel;
         }
         void Feel(string kind,int code){
@@ -107,6 +119,12 @@ namespace EveOS
         }
         // The icon of a running module lives, so its frames are played in turn.
         int Phase(long? since,int from,int to){return since.HasValue?from+(int)((Now-since.Value)/Pace)%(to-from+1):555;}
+        Bitmap Strip(string folder,int frame){
+            string name=Path.Combine(folder,frame.ToString("0000")+"-1.png");
+            Bitmap b;
+            if(!cache.TryGetValue(name,out b))cache[name]=b=new Bitmap(name);
+            return b;
+        }
         Bitmap Part(int frame,int part){
             string name=frame.ToString("0000")+"-"+part+".png";
             Bitmap b;
@@ -129,10 +147,19 @@ namespace EveOS
                 Put(g,Near(rowAt,RangeM),2,Distance);
                 Put(g,Near(radialAt,-ClosingMps),2,Speeds);
                 if(Locked){
-                    Put(g,Near(cardAt,RangeM),2,CardText);
+                    if(cards==null)Put(g,Near(cardAt,RangeM),2,CardText);
+                    else g.DrawImage(web.HasValue || scrambler.HasValue?Strip(cards[1],Near(webbed,RangeM)):Strip(cards[0],Near(scavenger,RangeM)),new Rectangle(1420,0,100,140),480,0,100,140,GraphicsUnit.Pixel);
+                    // The client draws a working module right below the distance.
+                    if(cards==null && (web.HasValue || scrambler.HasValue))
+                        Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16));
+                    if(BlindCard)g.FillRectangle(Brushes.Black,1420,108,100,32);
                     if(OtherCard){Put(g,1140,2,Card,-88);g.FillRectangle(Brushes.Black,1376+45,0,95,130);}
                 }
                 if(Second || spoil=="crowd")Put(g,1140,2,new Rectangle(0,215,544,19),0,19);
+                if(LowerPx>0)using(var table=board.Clone(new Rectangle(1376,141,544,440),board.PixelFormat)){
+                    g.FillRectangle(Brushes.Black,1376,141,544,LowerPx);
+                    g.DrawImage(table,new Rectangle(1376,141+LowerPx,544,440),0,0,544,440,GraphicsUnit.Pixel);
+                }
                 // The shield of the recording, played fast: 100 % to 69 %.
                 int hud=falling.HasValue?losing[Math.Min(losing.Length-1,(int)((Now-falling.Value)/200))]:555;
                 Put(g,hud,3,new Rectangle(0,0,640,406));
@@ -172,8 +199,8 @@ namespace EveOS
         internal long EndedAt;
         internal Exception Failed;
 
-        internal ShowBench(string record,Blueprint b,ShipPassport ship){
-            Client=new ShowClient(record);
+        internal ShowBench(string record,string[] cards,Blueprint b,ShipPassport ship){
+            Client=new ShowClient(record,cards);
             folder=Path.Combine(Path.GetTempPath(),"show-test-"+Guid.NewGuid().ToString("N"));
             files=new ChaseWriter(folder,false);
             // The simulator keeps its lock in a file of its own after a panic.
@@ -228,6 +255,7 @@ namespace EveOS
     static class ReflexShowTests
     {
         static string record;
+        static string[] cards;
         static Blueprint plan;
         static ShipPassport ship;
         static int failed;
@@ -239,14 +267,15 @@ namespace EveOS
             if(wrong!=null)failed++;
             Console.WriteLine((wrong==null?"PASS ":"FAIL ")+name+" ("+(t.ElapsedMilliseconds/1000.0).ToString("0.0",BlueprintWords.Ru)+" с)"+(wrong==null?"":"\r\n  "+wrong));
         }
-        static ShowBench Bench(){return new ShowBench(record,use??plan,ship);}
+        static ShowBench Bench(bool other=false){return new ShowBench(record,other?cards:null,use??plan,ship);}
         static Blueprint use;
 
         // The whole minute with the very blueprint of the show: order, drive,
         // web, scrambler, the enemy slips away and is caught again.
-        static string Whole(){
-            using(var b=Bench()){
+        static string Whole(Action<ShowClient> how=null,bool other=false){
+            using(var b=Bench(other)){
                 b.Client.Escapes=true;
+                if(how!=null)how(b.Client);
                 b.Go();
                 string end=b.Finish(90000);
                 Console.WriteLine(b.Text);
@@ -263,7 +292,24 @@ namespace EveOS
                 return b.Sounds.SequenceEqual(new[]{true,false})?null:"sounds";
             }
         }
+        // Real cards with the icon of a web, moved by one line up and down.
+        static string Lines(){
+            foreach(string file in Directory.GetFiles(cards[1],"*-1.png").OrderBy(x=>x).Skip(30))
+                using(var card=new Bitmap(file)){
+                    var two=HugePanelReader.ReadCardArea(card).Single().Distance;
+                    foreach(int by in new[]{-14,15})using(var moved=card.Clone(new Rectangle(0,0,580,140),PixelFormat.Format24bppRgb)){
+                        using(var g=Graphics.FromImage(moved)){
+                            g.FillRectangle(Brushes.Black,480,82,100,58);
+                            g.DrawImage(card,new Rectangle(480,96+by,100,140-96-Math.Max(0,by)),480,96,100,140-96-Math.Max(0,by),GraphicsUnit.Pixel);
+                        }
+                        var other=HugePanelReader.ReadCardArea(moved).Single().Distance;
+                        if(other!=two)return Path.GetFileName(file)+" by "+by+": "+other+" instead of "+two;
+                    }
+                }
+            return null;
+        }
         // Waits for the first order, then the event, then the end.
+        // want may name two ends, the mouse and its button come from one hand.
         static string Stop(string want,Action<ShowBench> happens,int withinMs,string after="W+card",int laterMs=300){
             using(var b=Bench()){
                 b.Go();
@@ -273,12 +319,12 @@ namespace EveOS
                 happens(b);
                 string end=b.Finish(20000);
                 long took=b.EndedAt-at;
-                if(end!=want)return "ended "+end+" instead of "+want+": "+b.Tail();
+                if(!want.Split(' ').Contains(end))return "ended "+end+" instead of "+want+": "+b.Tail();
                 if(took>withinMs)return "took "+took+" ms";
                 var late=b.Client.Log.Where(x=>x.Key>at+withinMs).ToArray();
                 if(late.Length>0)return "pressed later "+late[0].Value;
                 Console.WriteLine("  "+want+": конец через "+took+" мс");
-                return b.Text.Contains(ShowWords.End(want))?null:"report "+b.Text;
+                return b.Text.Contains(ShowWords.End(end))?null:"report "+b.Text;
             }
         }
         // The hand comes while the reflex holds a key of its own.
@@ -303,14 +349,22 @@ namespace EveOS
             record=args[0];
             plan=Blueprint.Parse(File.ReadAllText(args[1]));
             ship=ShipPassport.Parse(File.ReadAllText(args[2]));
-            string only=args.Length>3?args[3]:"";
+            cards=args[3]=="-"?null:args[3].Split('|');
+            string only=args.Length>4?args[4]:"";
             FrameWatch.Warm();
             Action<string,Func<string>> run=(name,test)=>{if(name.IndexOf(only,StringComparison.OrdinalIgnoreCase)>=0)Check(name,test);};
 
-            run("whole minute, the enemy slips away and is caught again",Whole);
+            run("whole minute, the enemy slips away and is caught again",()=>Whole());
+            // Live a picture took .35 to .47 s from capture to numbers.
+            run("whole minute with the slow pictures of the live client",()=>Whole(c=>c.CaptureMs=330));
+            run("whole minute, no distance on the card at all",()=>Whole(c=>c.BlindCard=true));
+            run("whole minute, the Overview window 20 px lower",()=>Whole(c=>{c.LowerPx=20;c.BlindCard=true;}));
+            if(cards!=null)run("the distance is read below a name of one, two and three lines",Lines);
+            if(cards!=null)run("whole minute, a grid number and module icons below the card",()=>Whole(null,true));
+
 
             run("stop: the mouse moved",()=>Stop("operator_mouse",b=>b.Client.Panel.Hand(1100,420),250,"W+card",2500));
-            run("stop: a mouse button",()=>Stop("operator_button",b=>{var c=b.Client.Panel.Cursor;b.Client.Panel.Hand(c.X,c.Y,2);},250,"W+card",2500));
+            run("stop: a mouse button",()=>Stop("operator_button operator_mouse",b=>{var c=b.Client.Panel.Cursor;b.Client.Panel.Hand(c.X,c.Y,2);},250,"W+card",2500));
             run("stop: Esc",()=>Stop("operator_key",b=>{var c=b.Client.Panel.Cursor;b.Client.Panel.Hand(c.X,c.Y,27);},250,"W+card",2500));
             run("stop: another window",()=>Stop("focus_lost",b=>b.Client.Panel.InBackground=true,250,"W+card",2500));
             run("stop: Ctrl+Shift+F12",()=>Stop("panic",b=>b.Owner.Panic(),400,"W+card",2500));
@@ -387,6 +441,46 @@ namespace EveOS
                     return ok?null:"never began, ended "+end+": "+b.Tail();
                 }
             });
+            // Whatever the operator does before the first gesture, it only waits.
+            run("the hand of the operator before the first gesture, 30 times",()=>{
+                using(var b=Bench()){
+                    b.Client.Locked=false;
+                    b.Go(200000);
+                    for(int i=0;i<30;i++){
+                        // Into the running grant, at another moment of the picture each time.
+                        if(!b.Until(()=>b.Owner.Mode==ControlMode.Pilot,8000))return "gone after "+i+", ended "+b.End+": "+b.Tail();
+                        Thread.Sleep(20+i*13%170);
+                        int x=1000+i%2*60;
+                        if(i%4==0)b.Client.Panel.Hand(x,360,27);
+                        else if(i%4==1)b.Client.Panel.InBackground=true;
+                        else if(i%4==2)b.Client.Panel.Hand(x,360,1);
+                        else b.Client.Panel.Hand(x,360);
+                        if(!b.Until(()=>b.Owner.Mode==ControlMode.Paused,3000))return "no pause at "+i+", ended "+b.End;
+                        b.Client.Panel.InBackground=false;
+                        b.Client.Panel.Hand(x,360);
+                    }
+                    if(b.Owner.Effects!=0)return "pressed";
+                    b.Client.Locked=true;
+                    bool ok=b.Until(()=>b.Client.At("W+card").Length>0,20000);
+                    b.Show.Halt("ctrl_c");
+                    string end=b.Finish(10000);
+                    return ok && end=="ctrl_c"?null:"never began, ended "+end+": "+b.Tail();
+                }
+            });
+            foreach(string last in new[]{"ctrl_c","panic"}){
+                string why=last;
+                run("ends the wait at once: "+why,()=>{
+                    using(var b=Bench()){
+                        b.Client.Locked=false;
+                        b.Go(60000);
+                        if(!b.Until(()=>b.Owner.Mode==ControlMode.Pilot,8000))return "no grant";
+                        b.Client.Panel.Hand(1000,360);
+                        b.Show.Halt(why);
+                        string end=b.Finish(1500);
+                        return end==why && b.Owner.Effects==0?null:"ended "+end;
+                    }
+                });
+            }
             run("gives up when nothing comes",()=>{
                 using(var b=Bench()){
                     b.Client.Locked=false;
