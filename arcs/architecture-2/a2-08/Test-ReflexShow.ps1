@@ -44,6 +44,18 @@ try {
     if($code -ne 3){throw "A pipe started the show, exit $code"}
     "     exit 3: $("$said".Trim() -split "`n" | Select-Object -Last 1)"
     'PASS a pipe cannot start the show'
+    # A blueprint for a group passes the check and stays on the ground.
+    $many="bin\ShowGroup-$PID.json"
+    try {
+        $plan=[IO.File]::ReadAllText((Resolve-Path docs\blueprints\astero.json).ProviderPath)
+        [IO.File]::WriteAllText("$PWD\$many",([regex]'"version"').Replace($plan,'"max_enemies": 3, "version"',1))
+        $ErrorActionPreference='Continue'
+        'SHOW' | & .\bin\EveOS.ReflexShow.exe --ship docs\blueprints\astero.ship.json --blueprint $many 2>&1 | Out-String -OutVariable said | Out-Null
+        $code=$LASTEXITCODE
+        $ErrorActionPreference='Stop'
+        if($code -ne 3 -or "$said" -notmatch 'max_enemies'){throw "A group blueprint was not refused, exit $code"}
+    } finally {Remove-Item -LiteralPath $many -ErrorAction SilentlyContinue}
+    'PASS a blueprint for a group stays on the bench'
 
     if(!$Record){'SKIP the flight on the simulator: give -Record';return}
     $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}

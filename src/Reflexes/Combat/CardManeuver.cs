@@ -67,7 +67,7 @@ namespace EveOS
         internal CardManeuver(PilotChannel channel,string request,int cardRef,string mode,Func<long> clock,
             Func<bool> valid,Action<string> log=null,bool again=false)
         {
-            if(cardRef<1 || (mode!="W" && mode!="E") )throw new ArgumentException("invalid_card_order");
+            if(cardRef<1 || (mode!="W" && mode!="E"))throw new ArgumentException("invalid_card_order");
             pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;retarget=again;
             lastGood=now();
             expires=lastGood+OrderMs;

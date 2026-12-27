@@ -594,6 +594,8 @@ namespace EveOS
             string busy=Busy();
             if(busy!=null)return No(BlueprintWords.Capital(ShowWords.End(busy))+"."+(busy=="input_host_locked"?" "+ShowWords.Locked:""));
             if(check){Console.WriteLine("Готово к показу. Окно игры не запрашивалось, ничего не нажато.");return 0;}
+            // On the bench only, until the operator decides about a group (#124).
+            if(b.Group)return No("Чертёж для группы врагов, а показ против группы в игре ещё не разрешён. Нужен чертёж, где max_enemies нет или он равен 1.");
             // Only a person at the console starts it, never a pipe.
             if(Console.IsInputRedirected)return No("Слово набирает только человек в окне программы.");
             Console.WriteLine("Рефлекс минуту будет сам нажимать клавиши и мышь в EVE. Остановится сразу, если двинуть мышь, нажать её кнопку или Esc, либо уйти из окна игры.");

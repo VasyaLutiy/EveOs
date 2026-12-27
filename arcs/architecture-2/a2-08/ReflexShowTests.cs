@@ -600,7 +600,7 @@ namespace EveOS
             foreach(int which in new[]{0,2}){
                 int place=which;
                 run("group: another enemy dies, card "+(place+1)+", the target stays",()=>{
-                    using(var b=Pack(3,9000,14000,8000)){
+                    using(var b=Pack(3,20000,14000,26000)){
                         b.Client.Target=b.Client.Selected=b.Client.Slots[1];b.Client.RangeM=14000;
                         b.Go();
                         if(!Holds(b,-1))return Quit(b,"not held");
@@ -608,6 +608,23 @@ namespace EveOS
                         b.Client.Kill(b.Client.Slots[place]);
                         bool ended=b.Until(()=>b.End!=null,9000);
                         return Quit(b,ended?"stopped":b.Client.Log.Any(x=>x.Key>at+300 && x.Value!="Alt+F1")?"given again":null);
+                    }
+                });
+            }
+            // On its way in the target passed both others at their very distance.
+            // Which row is whose is lost then: one more order, no module.
+            foreach(int which in new[]{0,2}){
+                int place=which;
+                run("group: another enemy dies after the target passed it, card "+(place+1)+", one more order",()=>{
+                    using(var b=Pack(3,9000,14000,8000)){
+                        b.Client.Target=b.Client.Selected=b.Client.Slots[1];b.Client.RangeM=14000;
+                        b.Go();
+                        if(!Holds(b,-1))return Quit(b,"not held");
+                        long at=b.Client.Now;
+                        b.Client.Kill(b.Client.Slots[place]);
+                        bool ended=b.Until(()=>b.End!=null,15000);
+                        var after=b.Client.Log.Where(x=>x.Key>at+300 && x.Value!="Alt+F1").Select(x=>x.Value).ToArray();
+                        return Quit(b,ended?"stopped":after.Length>1 || after.Any(x=>x!="W+card")?"after it "+string.Join(" ",after):null);
                     }
                 });
             }
