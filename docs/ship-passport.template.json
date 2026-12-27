@@ -1,4 +1,5 @@
 {
+  "name": null,
   "shieldHp": null,
   "armorHp": null,
   "hullHp": null,
@@ -6,9 +7,15 @@
   "module": null,
   "moduleMps": null,
   "moduleSlot": null,
+  "moduleCycleS": null,
+  "moduleAutoRepeat": null,
   "alignS": null,
   "lockRangeM": null,
   "weapons": [
     { "name": "weapon", "charge": "loaded charge", "loaded": true, "main": true, "fullM": null, "limitM": null, "minM": null }
+  ],
+  "tackle": [
+    { "kind": "scrambler", "name": null, "rangeM": null, "slot": null },
+    { "kind": "web", "name": null, "rangeM": null, "slot": null }
   ]
 }
