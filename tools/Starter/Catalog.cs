@@ -118,7 +118,7 @@ namespace EveOS.Starter
                     Run("Привязать Telegram","--setup",null),Run("Запустить Telegram","--start","--permissions")),
                 new Runner("flight","Run-Pilot","Тренажёр пилота","Виртуальная панель. Режимы с моделью используют Codex. Офлайн-тест не вызывает модель.",
                     Job("Офлайн-тест","--test"),Job("Только сборка","--build-only"),
-                    Job("Проверить CLI","--check"),Run("Сценарий DOCK","--run DOCK","--check"),
+                    Job("Проверить CLI","--check"),Job("Проверить изоляцию","--isolation"),Run("Сценарий DOCK","--run DOCK","--check"),
                     Run("Сценарий UNDOCK","--run UNDOCK","--check"),Run("Проверка с моделью","--verify","--check")),
 
                 new Runner("observe","Diagnostics","Диагностика","Локальные журналы EveOS. Сводка последних ошибок читается из error.log. Для разбора вызовов нужен собранный модуль Mouse.",

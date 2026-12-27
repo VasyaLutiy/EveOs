@@ -78,12 +78,8 @@ namespace EveOS
             try {
                 using(var rpc=new PilotRpc(folder)) {
                     PilotProgram.Initialize(rpc);
-                    string thread=PilotProgram.IsolatedThread(rpc.Sync("thread/start",new {
-                        cwd=folder,model=PilotProgram.Model,modelProvider="openai",ephemeral=true,
-                        isolatedDynamicTools=true,allowProviderModelFallback=false,environments=new object[0],
-                        sandbox="read-only",approvalPolicy="never",dynamicTools=tools==null?new object[0]:tools.Catalog,
-                        baseInstructions=role,developerInstructions=Prompts.Read(tools!=null?"senior-tools":"read-only")
-                    }));
+                    string thread=PilotProgram.StartThread(rpc,folder,tools==null?new object[0]:tools.Catalog,
+                        role,Prompts.Read(tools!=null?"senior-tools":"read-only"));
                     stop.ThrowIfCancellationRequested();
                     string turn=rpc.Sync("turn/start",new {threadId=thread,model=PilotProgram.Model,effort="low",
                         outputSchema=schema,input=input})["turn"].AsMap().Str("id");

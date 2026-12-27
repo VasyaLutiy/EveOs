@@ -17,6 +17,10 @@ namespace EveOS
         readonly StreamWriter input;
         readonly BlockingCollection<string> lines=new BlockingCollection<string>();
         int sequence;
+#if FLIGHT_CHECKS
+        // Isolation check only. A disposable Codex home instead of the operator's.
+        internal static string TestHome;
+#endif
         internal PilotRpc(string folder)
         {
             var cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -32,6 +36,12 @@ namespace EveOS
             foreach(string key in new[]{"OPENAI_API_KEY","CODEX_API_KEY","OPENAI_BASE_URL","OPENROUTER_API_KEY",
                 "WAVESPEED_API_KEY","EVE_BRIDGE_KEY","CODEX_THREAD_ID","CODEX_SESSION_ID","CODEX_HOME"})
                 start.EnvironmentVariables.Remove(key);
+#if FLIGHT_CHECKS
+            if(TestHome!=null) {
+                start.EnvironmentVariables["CODEX_HOME"]=TestHome;
+                start.EnvironmentVariables["NO_PROXY"]="127.0.0.1";
+            }
+#endif
             process=new Process { StartInfo=start };
             process.OutputDataReceived+=(s,e)=>{ if(e.Data==null) lines.CompleteAdding(); else lines.Add(e.Data); };
             process.ErrorDataReceived+=(s,e)=>{}; // Never forward account paths, rollout text or tool data.
