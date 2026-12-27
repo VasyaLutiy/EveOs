@@ -54,6 +54,7 @@ namespace EveOS
         public string Detail {get;private set;}
         public bool Done {get{return phase==Phase.Done && !left.HasValue;}}
         public bool AwaitingFeedback {get{return phase==Phase.Feedback;}}
+        internal int Gestures {get{return gestures;}}
         public bool StopRun {get;private set;}
         public int InputMs {get;private set;}
 
@@ -68,7 +69,7 @@ namespace EveOS
         }
 
         public object Report(){
-            return new {requestId=RequestId,cardRef=Card,status=Status,detail=Detail,done=Done,inputEnabled=pilot.Simulation,
+            return new {requestId=RequestId,cardRef=Card,status=Status,detail=Detail,done=Done,inputEnabled=pilot.Simulation || pilot.ShowOpen,
                 key,modeBefore,gestures,distanceBeforeM=before,distanceAfterM=after,selectedItemM=item,
                 captureToGestureMs=captureToGesture,gestureMs,confirmedMs,cursorReturned=gestures>0?(bool?)returned:null,
                 retarget=retarget?new {activeBefore,rangeBeforeKm=rangeBefore,hintSeen=hint,keyToClickMs=keyToClick,keepAtMs=KeepAt}:null};
@@ -139,24 +140,31 @@ namespace EveOS
             return phase==Phase.Feedback?Feedback(captured,huge,tracker,t):Prepare(frame,captured,huge,tracker,t,idle);
         }
 
+        // A ship may follow no order at all. That is a known state as well, and a
+        // new caption after it proves as much as a changed one.
+        static string Mode(HugePanelReader.Measurement huge){
+            return huge.Mode??(huge.Caption==HugePanelReader.CaptionState.None?"none":huge.Caption==HugePanelReader.CaptionState.Other?"other":null);
+        }
+
         string Prepare(int frame,long captured,HugePanelReader.Measurement huge,CardTracker tracker,CardTracker.Track t,bool idle)
         {
             string wait=t.Card.Covered?"card_covered":!t.Card.Active.HasValue?"active_unknown":!t.Card.Distance.HasValue?"distance_unread":
-                huge.Mode==null?"mode_unread":null;
+                Mode(huge)==null?"mode_unread":null;
             if(wait!=null){samples=0;return State("await_card",wait);}
             // Without a change of mode the gesture could never be confirmed.
             if(huge.Mode==key && !retarget)return Finish("already_in_mode");
             if(!idle){samples=0;return State("await_operator","mouse_moving");}
-            if(huge.Mode!=modeBefore || t.Card.Active!=activeBefore){
-                modeBefore=huge.Mode;activeBefore=t.Card.Active;rangeBefore=null;samples=0;
+            if(Mode(huge)!=modeBefore || t.Card.Active!=activeBefore){
+                modeBefore=Mode(huge);activeBefore=t.Card.Active;rangeBefore=null;samples=0;
             }
             rangeBefore=huge.RangeKm??rangeBefore;
             if(++samples<2)return State("verify_again");
             before=t.Card.Distance;
             long at=now();
             captureToGesture=(int)(at-captured);
-            // Closed until the #9 bench and a separate operator decision.
-            if(!pilot.Simulation)return Finish("input_closed","would_send_"+key);
+            // Closed until the #9 bench and a separate operator decision. The one
+            // exception is the show the operator starts by hand, see ShowOpen.
+            if(!pilot.Simulation && !pilot.ShowOpen)return Finish("input_closed","would_send_"+key);
             gestures++;
             phase=Phase.Feedback;
             sentAt=at;

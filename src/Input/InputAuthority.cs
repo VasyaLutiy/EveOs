@@ -23,6 +23,14 @@ namespace EveOS
         internal string SessionId { get { return session.Id; } }
         // The device type decides this, never an order, a flag or a build define.
         internal bool Simulation { get { return session.MouseSimulation; } }
+#if REFLEX_SHOW
+        // The operator allowed one show on the live client (#119, 2026-12-27).
+        // Only Show-Reflex.cmd defines the symbol, and its program sets this
+        // after the operator typed the word. Everywhere else the reflex stays shut.
+        internal bool ShowOpen {get;set;}
+#else
+        internal bool ShowOpen {get{return false;}}
+#endif
         internal void HidePressKeys(){session.ShowPressKeys=false;}
         // For the caller of the next modified click. Null switches it off.
         internal void UnderKey(Action<System.Drawing.Bitmap> look){session.UnderKey=look;}

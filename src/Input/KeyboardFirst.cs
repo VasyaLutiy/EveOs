@@ -94,6 +94,11 @@ namespace EveOS
         internal Dictionary<string,string> SlotKeys(){
             return slots.ToDictionary(s=>s.Str("slot"),s=>s.Str("key"));
         }
+        // Null when the module has no key or, on the classic HUD, two places.
+        internal string SlotOf(string module){
+            var bound=slots.Where(s=>s.Str("module")==module).ToArray();
+            return bound.Length==1?bound[0].Str("slot"):null;
+        }
         internal string[] Modules {get{return slots.Select(s=>s.Str("module")).Distinct().ToArray();}}
         internal void Restrict(HashSet<string> allowed,HashSet<string> positions){
             grantedSlots=positions;

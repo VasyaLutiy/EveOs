@@ -121,6 +121,8 @@ namespace EveOS.Starter
                     Job("Офлайн-тест","--test"),Job("Только сборка","--build-only"),
                     Job("Проверить CLI","--check"),Job("Проверить изоляцию","--isolation"),Run("Сценарий DOCK","--run DOCK","--check"),
                     Run("Сценарий UNDOCK","--run UNDOCK","--check"),Run("Проверка с моделью","--verify","--check")),
+                new Runner("flight","Show-Reflex","Показ рефлекса","Рефлекс сам летит минуту по чертежу, без Малой. Начнёт только после слова SHOW в своём окне, остановится от движения мыши. Берёт .local\\ships\\current.json и .local\\blueprints\\current.json. Окно DirectPilot сначала закрой.",
+                    Run("Одна минута","--ship current --blueprint current","--ship current --blueprint current --check")),
 
                 new Runner("observe","Diagnostics","Диагностика","Локальные журналы EveOS. Сводка последних ошибок читается из error.log. Для разбора вызовов нужен собранный модуль Mouse.",
                     Job("Последние 20 ошибок","errors",null,"Показать"),Job("Сводка вызовов","",null,"Показать")),
@@ -136,6 +138,8 @@ namespace EveOS.Starter
                 new Runner("observe","Watch-Hold","Держать дистанцию","Оператор летит сам, программа советует, как удержать назначенного врага в коридоре, и пишет отчёт для разбора. Паспорт корабля берёт из .local\\ships\\current.json. Ввода в игру нет.",
                     Run("12–20 км  ·  5 минут","--ship current --min 12 --max 20 --seconds 300","--ship current --min 12 --max 20 --check"),
                     Run("20–30 км  ·  5 минут","--ship current --min 20 --max 30 --seconds 300","--ship current --min 20 --max 30 --check")),
+                new Runner("observe","Watch-Blueprint","Чертёж боя","Оператор летит сам, программа пишет, что и когда сделал бы рефлекс по чертежу. Берёт .local\\ships\\current.json и .local\\blueprints\\current.json. Ввода в игру нет.",
+                    Run("5 минут","--ship current --blueprint current --seconds 300","--ship current --blueprint current --check")),
                 new Runner("observe","Check-Shield","Сверка щита","Сравнивает щит на последней записи самописца HUD с журналом боя игры. Без подключения к клиенту.",
                     Job("Последняя запись HUD","",null,"Сверить")),
 
