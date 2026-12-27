@@ -61,9 +61,12 @@ namespace EveOS {
             return seen*4>=all*3;
         }
         static int? CardDistance(Raster b,int cx){
-            // The name takes one to three lines, the distance is always last.
+            // The name takes one to three lines and the distance stands below it.
+            // Anything may stand near it, a range of the tactical grid for one.
+            // A line that is no distance says nothing about the others. Two
+            // lines with different distances are a contradiction.
+            int? found=null;
             foreach(int row in new[]{131,116,102}){
-                if(Split(b,cx-43,row-7,86,15,0,90).Count==0)continue;
                 // Neighbouring digits touch at a low threshold. Above 80 the
                 // slashed zero erodes into an eight, so stop there. Require
                 // agreement and never pick between two numbers.
@@ -75,9 +78,11 @@ namespace EveOS {
                     if(agreed.HasValue && agreed!=value)return null;
                     agreed=value;votes++;
                 }
-                return votes>=2?agreed:null;
+                if(votes<2)continue;
+                if(found.HasValue && found!=agreed)return null;
+                found=agreed;
             }
-            return null;
+            return found;
         }
         // The font has one digit pitch, so a lost digit leaves a visible gap.
         static int? CardNumber(List<Glyph> ink,int row){
