@@ -1,0 +1,21 @@
+{
+  "name": "Astero",
+  "shieldHp": 600,
+  "armorHp": 650,
+  "hullHp": 700,
+  "cruiseMps": 420,
+  "module": "mwd",
+  "moduleMps": 2800,
+  "moduleSlot": 1,
+  "moduleCycleS": 10,
+  "moduleAutoRepeat": false,
+  "alignS": 3.4,
+  "lockRangeM": 40000,
+  "weapons": [
+    { "name": "Drones", "charge": null, "loaded": true, "main": true, "fullM": 25000, "limitM": 25000, "minM": null }
+  ],
+  "tackle": [
+    { "kind": "scrambler", "name": null, "rangeM": 8200, "slot": 2 },
+    { "kind": "web", "name": null, "rangeM": 10000, "slot": 4 }
+  ]
+}

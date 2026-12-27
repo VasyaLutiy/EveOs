@@ -129,7 +129,8 @@ namespace EveOS
             internal HugePanelReader.CaptionState Caption {get;set;}
             // The other order is to stop.
             internal bool Stopping {get;set;}
-            internal int? RangeKm {get;set;}
+            internal int? RangeM {get;set;}
+            internal int? RangeKm {get{return RangeM/Km;} set{RangeM=value*Km;}}
             internal int? OwnMps {get;set;}
             internal bool? MwdOn {get;set;}
             // No sensor yet. Unknown does not forbid MWD, a known value does.
@@ -207,7 +208,7 @@ namespace EveOS
         // Since when Keep is written. A held key shows it for one frame.
         long? keepAt;
         long modeAt,ownAt;
-        int? rangeKm,addressee,settling,own,selection;
+        int? rangeM,addressee,settling,own,selection;
         // The highest steady speed seen without MWD, or the one that was given.
         int cruise;
         int steady;
@@ -275,7 +276,7 @@ namespace EveOS
         internal int[] Fitting(int cardM){return tracks.Where(t=>Fits(t,cardM,last.Value)).Select(t=>t.Ref).ToArray();}
         // Null when it was not read on this frame.
         internal string Order {get{return order;}}
-        internal int? OrderRangeM {get{return rangeKm*Km;}}
+        internal int? OrderRangeM {get{return rangeM;}}
         internal int? OrderOn {get{return addressee;}}
         internal int? Selection {get{return selection;}}
 
@@ -441,7 +442,7 @@ namespace EveOS
                 Describe(p,ordered,o);
                 if(ordered.Distance<intent.LimitM+SwitchM || p.ForecastM<intent.LimitM){
                     p.IsThreat=true;
-                    return rangeKm.HasValue?Press(p,o,ordered,"next_cycle"):Hold(p,"range_unread");
+                    return rangeM.HasValue?Press(p,o,ordered,"next_cycle"):Hold(p,"range_unread");
                 }
                 if(ordered.Closing<=0)return Hold(p,"clear");
             }
@@ -543,8 +544,8 @@ namespace EveOS
         // Keep at Range is on the threat. Is flying away fast enough?
         Proposal Run(Proposal p,Observation o,Track threat,bool fast,bool fleeing){
             if(order==null)return Hold(p,"order_unread");
-            if(!rangeKm.HasValue)return Hold(p,"range_unread");
-            int range=rangeKm.Value*Km;
+            if(!rangeM.HasValue)return Hold(p,"range_unread");
+            int range=rangeM.Value;
             if(threat.Distance>range && range<intent.LimitM)return Say(p,"range_below_limit");
             if(!fast)return Hold(p,p.EnemyMps.HasValue?"slow_enemy":"speed_unread");
             // Coasting after a cycle. Our speed says nothing before the turn is
@@ -560,7 +561,7 @@ namespace EveOS
             // The edge was seen up to one frame late.
             if(o.At-cycleAt<CycleMs-TickMs || o.At-pressedAt<CycleMs)return Hold(p,"mwd_cycle");
             // Beyond its range Keep flies towards the enemy, and so would MWD.
-            if(threat.Forecast(MwdStartMs)>rangeKm*Km)return Hold(p,"order_still_approaches");
+            if(threat.Forecast(MwdStartMs)>rangeM)return Hold(p,"order_still_approaches");
             if(o.Scrambled==true && intent.Propulsion!=Propulsion.Afterburner)return Say(p,"scrambled");
             if(o.CapacitorPct<MinCapacitorPct)return Say(p,"capacitor_low");
             if(!intent.AllowMwd)return Say(p,"mwd_not_allowed");
@@ -571,7 +572,7 @@ namespace EveOS
         void Describe(Proposal p,Track t,Observation o){
             p.Enemy=t.Ref;p.DistanceM=t.Distance;p.ClosingMps=t.Closing;p.ClosingFrom=t.From;
             p.ForecastM=t.Forecast(TurnMs);p.EnemyMps=t.Speed;p.EnemyFrom=t.Speed.HasValue?"velocity":null;
-            p.RangeM=rangeKm*Km;
+            p.RangeM=rangeM;
             p.OrderOn=order==null?"unread":o.Mode==null?"nobody":!addressee.HasValue?"unknown":addressee==t.Ref?"threat":"other";
         }
 
@@ -697,10 +698,10 @@ namespace EveOS
             if(Asking(o))askedAt=o.At;
             if(order!=null){
                 bool lost=mode==null || o.At-modeAt>GapMs && !(selectedAt<=modeAt);
-                bool issued=!lost && (order!=mode || o.RangeKm.HasValue && rangeKm.HasValue && o.RangeKm!=rangeKm);
-                if(order!=mode)rangeKm=null;
+                bool issued=!lost && (order!=mode || o.RangeM.HasValue && rangeM.HasValue && o.RangeM!=rangeM);
+                if(order!=mode)rangeM=null;
                 mode=order;modeAt=o.At;
-                if(o.RangeKm.HasValue)rangeKm=o.RangeKm;
+                if(o.RangeM.HasValue)rangeM=o.RangeM;
                 if(lost || o.Mode==null)addressee=settling=null;
                 else if(issued){addressee=null;issuedAt=o.At;wanted=null;settling=selected==null?(int?)null:selected.Ref;settleLate=selected==null;}
                 else if(settleLate && selected!=null && o.At-issuedAt<=GapMs){settling=selected.Ref;settleLate=false;}
@@ -717,7 +718,7 @@ namespace EveOS
             keepAt=order=="E"?keepAt??o.At:order==null?keepAt:null;
             if(addressee.HasValue)askedKeep=false;
             var target=mode=="E"?tracks.FirstOrDefault(t=>t.Ref==addressee):null;
-            if(target==null || !rangeKm.HasValue || target.Distance>=rangeKm*Km)fleeingSince=null;
+            if(target==null || !rangeM.HasValue || target.Distance>=rangeM)fleeingSince=null;
             else if(!fleeingSince.HasValue)fleeingSince=o.At;
             if(target==null || !(target.Speed>cruise)){chaser=null;chasePicture=null;}
             else if(seen!=null){

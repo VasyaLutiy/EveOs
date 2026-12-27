@@ -1,0 +1,51 @@
+# Offline. The show (#119) on the simulator, with the pixels of one local
+# recording. Nothing here can reach the game: the simulator has no native input.
+# -Record: folder of cmd_runners\observe recording 2026-12-27 15:29, not published.
+param([string]$Record='',[string]$Blueprint='astero-show-1',[string]$Ship='astero',[string]$Only='')
+$ErrorActionPreference='Stop'
+$csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
+Push-Location (Join-Path $PSScriptRoot '..\..\..')
+try {
+    # Only one build may open the live client to the reflex.
+    $open=@($targets | Where-Object {($_.Args -join ' ') -match 'REFLEX_SHOW'})
+    if($open.Count -ne 1 -or $open[0].Entry -ne 'cmd_runners\flight\Show-Reflex.cmd'){throw "REFLEX_SHOW in: $($open.Entry)"}
+    $set=@(Get-ChildItem src,tools -Recurse -Filter *.cs | Select-String -Pattern 'ShowOpen\s*=[^=]' | ForEach-Object {$_.Path | Split-Path -Leaf} | Sort-Object -Unique)
+    if("$set" -ne 'ReflexShow.cs'){throw "ShowOpen is set in: $set"}
+    $all=[Reflection.BindingFlags]'Instance,Static,Public,NonPublic'
+    foreach($entry in 'cmd_runners\build\build-pilot.cmd','cmd_runners\flight\Run-Flight.cmd','cmd_runners\flight\Run-Pilot.cmd'){
+        $one=@($targets | Where-Object {$_.Entry -eq $entry})
+        if(!$one.Count){throw "Missing $entry"}
+        $exe="bin\ShowClosed-$PID-$([IO.Path]::GetFileNameWithoutExtension($entry)).exe"
+        try {
+            $options=@($one[0].Args | Where-Object {$_ -notmatch '^/out:'})
+            & $csc "/out:$exe" @options
+            if($LASTEXITCODE){throw "$entry build failed"}
+            $type=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $exe).ProviderPath)).GetType('EveOS.PilotChannel')
+            $gate=$type.GetProperty('ShowOpen',$all)
+            if($gate.CanWrite){throw "$entry can open the live client"}
+            # ldc.i4.0, ret: the getter is the constant false.
+            if((($gate.GetGetMethod($true).GetMethodBody().GetILAsByteArray()) -join ' ') -ne '22 42'){throw "$entry does not answer a plain false"}
+        } finally {Remove-Item -LiteralPath $exe -ErrorAction SilentlyContinue}
+        "PASS $entry stays closed"
+    }
+
+    $show=$open[0].Args
+    & $csc @show
+    if($LASTEXITCODE){throw 'Show build failed'}
+    $ErrorActionPreference='Continue'
+    # Without a person at the console it refuses and has pressed nothing.
+    'SHOW' | & .\bin\EveOS.ReflexShow.exe --ship docs\blueprints\astero.ship.json --blueprint docs\blueprints\astero.json 2>&1 | Out-String -OutVariable said | Out-Null
+    $code=$LASTEXITCODE
+    $ErrorActionPreference='Stop'
+    if($code -ne 3){throw "A pipe started the show, exit $code"}
+    "     exit 3: $("$said".Trim() -split "`n" | Select-Object -Last 1)"
+    'PASS a pipe cannot start the show'
+
+    if(!$Record){'SKIP the flight on the simulator: give -Record';return}
+    $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}
+    & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS /main:EveOS.ReflexShowTests /out:bin\ReflexShowTests.exe @test "$PSScriptRoot\ReflexShowTests.cs"
+    if($LASTEXITCODE){throw 'Test build failed'}
+    & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $Only
+    if($LASTEXITCODE){throw 'Reflex show tests failed'}
+} finally {Pop-Location}

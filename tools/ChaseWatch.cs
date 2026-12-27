@@ -348,7 +348,7 @@ namespace EveOS
         static object Facts(ChaseSight.Reading r){
             var o=r.Seen;
             // A null stays null. All rows, also those without an enemy icon.
-            return new {mode=o.Mode,caption=o.Caption.ToString(),stopping=o.Stopping,issue=r.Panel.Issue,rangeKm=o.RangeKm,ownMps=o.OwnMps,
+            return new {mode=o.Mode,caption=o.Caption.ToString(),stopping=o.Stopping,issue=r.Panel.Issue,rangeKm=o.RangeKm,rangeM=o.RangeM,ownMps=o.OwnMps,
                 mwdOn=o.MwdOn,mwdGlow=Math.Round(r.Glow,1),scrambled=o.Scrambled,capacitorPct=o.CapacitorPct,
                 rows=r.Panel.Contacts==null?null:r.Panel.Contacts.Select(c=>new {y=c.Row,icon=c.Icon.ToString(),
                     enemy=c.Hostile,immobile=c.Immobile,bracket=c.Bracket.ToString(),selected=c.Selected,inCaption=c.InCaption,distanceM=c.Distance,velocityMps=c.Velocity,radialMps=c.Radial}).ToArray(),

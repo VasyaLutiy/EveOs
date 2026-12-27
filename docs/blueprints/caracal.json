@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "ship": "Caracal",
+  "preflight": [
+    {
+      "what": "Уставка орбиты",
+      "value": "15 км, проверить до выхода из дока",
+      "why": "С уставкой 30 км ракеты не достанут",
+      "setting": "orbit",
+      "metres": 15000
+    },
+    {
+      "what": "Форсаж",
+      "value": "Выключен, автоповтор включён",
+      "why": "Включит правило после приказа",
+      "setting": null,
+      "metres": null
+    }
+  ],
+  "maneuver": { "kind": "orbit", "client_range_m": 15000, "corridor_min_m": 10000, "corridor_max_m": 19000, "why": "Ракеты достают с запасом, а враг вблизи не держит корабль на месте" },
+  "rules": [
+    {
+      "id": "shield_low",
+      "when": [
+        { "signal": "shield_pct", "op": "<=", "value": 40 }
+      ],
+      "hold_s": 0.8,
+      "action": "alert",
+      "module": null,
+      "text": "Щит 40 % или меньше. Реши, уходим ли.",
+      "cooldown_s": 20,
+      "why": "Крейсер уходит медленно, решать надо рано"
+    },
+    {
+      "id": "orbit",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0.4,
+      "action": "order_maneuver",
+      "module": null,
+      "text": null,
+      "cooldown_s": 3,
+      "why": "Занять дистанцию, вернуть потерянный приказ"
+    },
+    {
+      "id": "afterburner",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 1 },
+        { "signal": "mwd_or_ab_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0.4,
+      "action": "module_on",
+      "module": "mwd_or_ab",
+      "text": null,
+      "cooldown_s": 10,
+      "why": "Скорость нужна всю орбиту, сигнатуру форсаж не раздувает"
+    },
+    {
+      "id": "too_far",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 1 },
+        { "signal": "seconds_since_order", "op": ">=", "value": 8 },
+        { "signal": "target_distance_m", "op": ">", "value": 19000 },
+        { "signal": "target_closing_mps", "op": "<=", "value": 50 }
+      ],
+      "hold_s": 4,
+      "action": "alert",
+      "module": null,
+      "text": "Дальше 19 км и не сближаемся. Проверь цель.",
+      "cooldown_s": 20,
+      "why": "Ракеты скоро не достанут"
+    }
+  ],
+  "missing": [
+    "Хватит ли конденсатора на форсаж и защиту вместе"
+  ],
+  "weak_points": [
+    "Орбита вокруг одного врага не держит дистанцию до остальных"
+  ]
+}

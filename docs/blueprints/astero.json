@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "ship": "Astero",
+  "preflight": [
+    {
+      "what": "Уставка орбиты",
+      "value": "3500 м, проверить до выхода из дока",
+      "why": "С уставкой 30 км скрамблер и сетка не достанут",
+      "setting": "orbit",
+      "metres": 3500
+    },
+    {
+      "what": "MWD",
+      "value": "Выключен, автоповтор выключен",
+      "why": "Одного цикла хватает, второй пронесёт мимо цели",
+      "setting": null,
+      "metres": null
+    },
+    {
+      "what": "Дроны",
+      "value": "Запустить, когда цель ближе 25 км",
+      "why": "Дронами управляет пилот",
+      "setting": null,
+      "metres": null
+    }
+  ],
+  "maneuver": { "kind": "orbit", "client_range_m": 3500, "corridor_min_m": 1500, "corridor_max_m": 7000, "why": "Вся орбита внутри скрамблера, и по быстрому кораблю труднее попасть" },
+  "rules": [
+    {
+      "id": "shield_urgent",
+      "when": [
+        { "signal": "shield_time_left_s", "op": "<=", "value": 12 }
+      ],
+      "hold_s": 0.8,
+      "action": "alert",
+      "module": null,
+      "text": "Щит кончится за 12 с. Чинись или уходи.",
+      "cooldown_s": 12,
+      "why": "Пилоту нужно время решить"
+    },
+    {
+      "id": "scramble",
+      "when": [
+        { "signal": "target_distance_m", "op": "<=", "value": 8200 },
+        { "signal": "scrambler_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0,
+      "action": "module_on",
+      "module": "scrambler",
+      "text": null,
+      "cooldown_s": 5,
+      "why": "Держать цель, как только достаёт"
+    },
+    {
+      "id": "web",
+      "when": [
+        { "signal": "target_distance_m", "op": "<=", "value": 10000 },
+        { "signal": "web_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0,
+      "action": "module_on",
+      "module": "web",
+      "text": null,
+      "cooldown_s": 5,
+      "why": "Замедлить цель ещё на подходе"
+    },
+    {
+      "id": "orbit",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0.4,
+      "action": "order_maneuver",
+      "module": null,
+      "text": null,
+      "cooldown_s": 5,
+      "why": "Сближаться сразу, вернуть потерянный приказ"
+    },
+    {
+      "id": "mwd_pulse",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 1 },
+        { "signal": "seconds_since_order", "op": ">=", "value": 2 },
+        { "signal": "target_distance_m", "op": ">=", "value": 27000 },
+        { "signal": "target_closing_mps", "op": "<=", "value": 800 },
+        { "signal": "mwd_or_ab_active", "op": "==", "value": 0 }
+      ],
+      "hold_s": 0.8,
+      "action": "module_on",
+      "module": "mwd_or_ab",
+      "text": null,
+      "cooldown_s": 30,
+      "why": "Один рывок издалека, вблизи он пронесёт мимо"
+    },
+    {
+      "id": "stalled",
+      "when": [
+        { "signal": "order_active", "op": "==", "value": 1 },
+        { "signal": "seconds_since_order", "op": ">=", "value": 15 },
+        { "signal": "target_distance_m", "op": ">", "value": 8200 },
+        { "signal": "target_closing_mps", "op": "<=", "value": 50 }
+      ],
+      "hold_s": 5,
+      "action": "alert",
+      "module": null,
+      "text": "Не сближаемся. Проверь погоню или возьми управление.",
+      "cooldown_s": 20,
+      "why": "Цель держится дальше скрамблера"
+    }
+  ],
+  "missing": [
+    "Скорость и дальность стрельбы врага"
+  ],
+  "weak_points": [
+    "Между сеткой и скрамблером меньше 2 км, на быстром подходе они включатся почти вместе"
+  ]
+}
