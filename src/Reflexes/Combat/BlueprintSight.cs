@@ -73,6 +73,43 @@ namespace EveOS
         // Another enemy in the caption, on two pictures in a row.
         bool otherBefore;
 
+        // A group. When a target dies its card and its row go apart, up to 1.3 s
+        // in either order, and the card may leave a gap for a moment (recorded).
+        // Whoever is active by then, the hands wait this long for the proof.
+        const int LossMs=3000;
+        // Longer than a caption was seen to outlive its target.
+        const int LagMs=1500;
+        // The row of the target and those of all others, when it was last known.
+        int? kin;
+        long kinAt;
+        readonly HashSet<int> others=new HashSet<int>();
+        // The order was seen on the target, and when it was seen to end.
+        bool placed;
+        long placedAt;
+        long? endedAt;
+        // Since when the cards say that the target is not where it was.
+        // looked is the picture before that one: while a module is being pressed
+        // there are none for up to four seconds, and that time proves nothing.
+        long? oddAt;
+        long looked;
+        // Rows on the last legible pictures, and a card more, seen once.
+        readonly List<KeyValuePair<long,int>> had=new List<KeyValuePair<long,int>>();
+        int more;
+        // What the last target may have left on the screen: the caption and the
+        // modules on it. They say nothing about this target until they were seen
+        // to end. By module: looks in a row that saw it at rest.
+        bool leftOrder;
+        readonly Dictionary<Module,int> leftOn=new Dictionary<Module,int>();
+        int offs;
+        // The target our own gesture gave the order for. Names repeat, so the
+        // caption alone cannot tell which of them it means.
+        int? given;
+        bool givenSeen;
+        long? unsureAt;
+        // The caller gave the order on the card of this target, and nobody else
+        // gives orders meanwhile.
+        internal void Given(){given=target;givenSeen=leftOrder=false;offs=0;unsureAt=null;}
+
         // tolerant: another fit is told, but does not take the hands away.
         readonly bool tolerant;
         internal BlueprintSight(Blueprint b,ShipPassport passport,long untilMs=long.MaxValue,bool forgive=false){
@@ -89,6 +126,10 @@ namespace EveOS
             var seen=o.Seen;
             long at=seen.At;
             who.Observe(seen);
+            if(plan.Group && seen.Rows!=null){
+                had.Add(new KeyValuePair<long,int>(at,seen.Rows.Length));
+                had.RemoveAll(x=>x.Key<looked-LossMs);
+            }
             CheckPassport(o);
             var v=new View();
             var r=v.Readings=new RuleTable.Readings{At=at,Values=new Dictionary<string,double?>()};
@@ -117,9 +158,18 @@ namespace EveOS
             set(Blueprint.OwnSpeed,seen.OwnMps);
             FollowShield(o,at,v);
             Level(v,Blueprint.Capacitor,o.CapacitorPct,o.CapacitorIssue=="capacitor_scale_unverified");
-            foreach(var m in o.On)set(Blueprint.Active(m.Key),m.Value.HasValue?(m.Value.Value?1:0):(double?)null);
+            foreach(var m in o.On){
+                bool? on=m.Value;
+                if(leftOn.ContainsKey(m.Key)){
+                    leftOn[m.Key]=on==false?leftOn[m.Key]+1:on==true?0:leftOn[m.Key];
+                    if(leftOn[m.Key]>=2)leftOn.Remove(m.Key);
+                    else on=null;
+                }
+                set(Blueprint.Active(m.Key),on.HasValue?(on.Value?1:0):(double?)null);
+            }
 
             FollowOrder(seen,row,at,v);
+            if(!oddAt.HasValue)looked=at;
             r.Stop=at>=until?"time_over":o.Capsule?"capsule":null;
             r.NoHands=Passport=="stale" && !tolerant?"passport_stale":!target.HasValue?"no_target":v.Issue;
             if(SettingM.HasValue && !plan.Inside(SettingM.Value))r.Blocked=new Dictionary<string,string>{{Blueprint.ManeuverAction,"setting_outside_corridor"}};
@@ -152,8 +202,52 @@ namespace EveOS
             mismatch=no;
         }
 
-        void Assign(string by,View v){target=++Assignments;enemy=null;lastM=null;orderedAt=null;v.Assigned=by;otherBefore=false;}
-        void Lose(View v){if(target.HasValue)v.Lost="target_lost";target=enemy=null;count=0;}
+        void Assign(string by,View v){
+            target=++Assignments;enemy=null;lastM=null;orderedAt=null;v.Assigned=by;otherBefore=false;
+            given=null;unsureAt=null;kin=null;placed=false;endedAt=null;Settled();
+            if(!plan.Group || by=="start")return;
+            leftOrder=true;offs=0;
+            // The drive works on the ship itself, the others on a target.
+            foreach(Module m in Enum.GetValues(typeof(Module)))if(m!=Module.Propulsion)leftOn[m]=0;
+        }
+        void Lose(View v){if(target.HasValue)v.Lost="target_lost";target=enemy=null;count=0;oddAt=null;}
+        // What is on the list now is no news for the next change.
+        void Settled(){
+            oddAt=null;more=0;
+            if(had.Count>0){var now=had.Last();had.Clear();had.Add(now);had.Add(now);}
+        }
+        // One picture may lie, so both the many and the few need two of them.
+        bool Fewer(){
+            if(had.Count<3)return false;
+            int most=had.Select(x=>x.Value).OrderByDescending(x=>x).ElementAt(1);
+            return had.Skip(had.Count-2).All(x=>x.Value<most);
+        }
+        // A card of the group went, or another place is active. Did the target
+        // go, or another enemy, or did somebody choose? Null while it is open.
+        // A card and a row that went together prove that somebody is gone. That
+        // it was the target is told by the rows left, which were all followed as
+        // others before, or by its order, which ends with it (recorded).
+        string Fate(ChaseRule.Observation o,TargetCard card,CardTracker.Track track,long at){
+            if(o.Rows==null)return null;
+            // A row without a distance may be anybody's.
+            bool read=o.Rows.All(r=>r.Distance.HasValue);
+            var left=who.Known.ToArray();
+            bool followed=kin.HasValue && looked-kinAt<=LossMs,alive=followed && left.Any(t=>t.Ref==kin);
+            int gone=count-o.Cards.Length;
+            if(gone>0){
+                if(read && alive && track!=null && Row(track,o)==kin)return "same";
+                if(Fewer()){
+                    if(!alive && (read && followed && left.All(t=>others.Contains(t.Ref)) || endedAt>=looked-LossMs))return "after_loss";
+                    // The cards behind a gap move up, the active one with them.
+                    bool place=card.Slot<=slot && card.Slot>=slot-gone;
+                    if(place && alive && card.Distance.HasValue && who.Fitting(card.Distance.Value).Contains(kin.Value))return "same";
+                    // The order outlived the loss, so its enemy should live. That
+                    // is no proof, and everything is given anew.
+                    if(place && placed && placedAt-oddAt>=LagMs)return "again";
+                }
+            }
+            return at-oddAt<(read?LossMs:3*LossMs)?null:gone>0 && !alive?"unclear":"operator";
+        }
         // The designated enemy is the active card. Cards keep their places while
         // their number does not change, so a card without a legible distance, or
         // one behind a window, is still the same enemy. Only a sign of a change
@@ -172,7 +266,9 @@ namespace EveOS
                 return null;
             }
             emptyAt=null;
-            fewer|=target.HasValue && o.Cards.Length<count;
+            bool less=target.HasValue && o.Cards.Length<count;
+            if(!plan.Group)fewer|=less;
+            else if(less)oddAt=oddAt??at;
             var card=o.Cards.FirstOrDefault(c=>c.Active==true);
             if(card==null){
                 // As many cards as before, and nobody has left its place.
@@ -182,6 +278,12 @@ namespace EveOS
             }
             var track=who.Locked.FirstOrDefault(t=>t.Card.Slot==card.Slot);
             if(!target.HasValue)Assign("start",v);
+            else if(plan.Group && (less || card.Slot!=slot)){
+                oddAt=oddAt??at;
+                string fate=Fate(o,card,track,at);
+                if(fate==null){v.Issue="target_unproven";return null;}
+                if(fate=="same")Settled();else Assign(fate,v);
+            }
             else if(fewer){
                 // The cards have moved up. Only the row of Overview can tell
                 // that this is still the same enemy.
@@ -190,18 +292,29 @@ namespace EveOS
             }
             else if(card.Slot!=slot)Assign("operator",v);
             else if(at-placeAt>GapMs){
-                if(!card.Distance.HasValue){v.Issue="card_distance_unread";return null;}
-                // One card and one enemy, before and now, need no distance.
-                bool only=o.Cards.Length==1 && count==1 && o.Rows!=null && o.Rows.Length==1 && alone;
+                // One card and one enemy, before and now, need no distance. Nor does
+                // a group with as many cards as before and the same place active:
+                // a loss takes a card away.
+                bool only=plan.Group?o.Cards.Length==count:o.Cards.Length==1 && count==1 && o.Rows!=null && o.Rows.Length==1 && alone;
+                if(!card.Distance.HasValue && !(plan.Group && only)){v.Issue="card_distance_unread";return null;}
                 if(at-placeAt>PauseMs || !only && (!lastM.HasValue || Math.Abs(card.Distance.Value-lastM.Value)>CardTracker.StepM))Assign("unclear",v);
             }
             if(o.Rows!=null)alone=o.Rows.Length==1;
-            count=o.Cards.Length;slot=card.Slot;placeAt=at;fewer=false;
+            // One card more on a single picture is none.
+            more=o.Cards.Length>count?more+1:0;
+            if(!plan.Group || v.Assigned!=null || more!=1)count=o.Cards.Length;
+            slot=card.Slot;placeAt=at;fewer=false;oddAt=null;
             // A row that was found stays the enemy's while it can be followed.
             var linked=track==null?null:Row(track,o);
+            // In a group a row that is not read may be the one.
+            if(plan.Group && linked!=enemy && (o.Rows==null || o.Rows.Any(r=>!r.Distance.HasValue)))linked=null;
             var old=who.Known.FirstOrDefault(t=>t.Ref==enemy);
             if(linked.HasValue)enemy=linked;
             else if(old==null || card.Distance.HasValue && at-old.ReadAt<=GapMs && !who.Fitting(card.Distance.Value).Contains(old.Ref))enemy=null;
+            if(enemy.HasValue && who.Known.Any(t=>t.Ref==enemy)){
+                kin=enemy;kinAt=at;
+                others.Clear();others.UnionWith(who.Known.Select(t=>t.Ref).Where(x=>x!=enemy));
+            }
             return card;
         }
         // Names repeat, so only the distance tells which row belongs to a card.
@@ -227,14 +340,27 @@ namespace EveOS
             v.OrderRangeM=v.Order=="E" || v.Order=="W"?who.OrderRangeM:null;
             bool ours=v.Order==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),other=false;
             if(ours && v.OrderRangeM.HasValue)SettingM=v.OrderRangeM;
+            // An order that was seen to end is nobody's, two pictures in a row.
+            if(ours){offs=0;givenSeen=true;}
+            else if((v.Order!=null || o.Caption==HugePanelReader.CaptionState.None) && ++offs>=2){
+                leftOrder=false;unsureAt=null;
+                if(givenSeen)given=null;
+                if(placed){placed=false;endedAt=at;}
+            }
             double? active=null;
-            if(ours && target.HasValue && row!=null){
-                bool read=o.Rows!=null,named=read && row.Row.InCaption==true && o.Rows.Count(r=>r.InCaption!=false)==1;
-                v.OrderOn=named || who.OrderOn==row.Ref?"target":read && row.Row.InCaption==false || who.OrderOn.HasValue?"other":"unknown";
+            if(ours && target.HasValue && (row!=null || plan.Group)){
+                bool read=o.Rows!=null && row!=null,named=read && row.Row.InCaption==true && o.Rows.Count(r=>r.InCaption!=false)==1;
+                bool off=read && row.Row.InCaption==false;
+                v.OrderOn=leftOrder?"unknown":given.HasValue?off?"other":"target":row==null?"unknown":
+                    named || who.OrderOn==row.Ref?"target":off || who.OrderOn.HasValue?"other":"unknown";
+                if(v.OrderOn=="target"){placed=true;placedAt=at;endedAt=null;}
                 // One line of the tactical grid through a name spoils it once.
                 other=v.OrderOn=="other";
                 if(other && !otherBefore)v.OrderOn="unknown";
                 active=v.OrderOn=="other"?0:v.OrderOn!="target" || !v.OrderRangeM.HasValue?(double?)null:plan.Inside(v.OrderRangeM.Value)?1:0;
+                // In a group an order that nobody can place is given anew.
+                if(!plan.Group || v.OrderOn!="unknown" || other)unsureAt=null;
+                else if(at-(unsureAt=unsureAt??at)>=LossMs)active=0;
             }
             else if(!ours && target.HasValue && v.Order!=null)active=0;
             otherBefore=other;

@@ -18,7 +18,9 @@ namespace EveOS
     // The virtual client of the show. Every pixel is cut from one local
     // recording of a real fight, the client only decides which piece is shown:
     // caption, speed, module icons, the row and the card of the only enemy.
-    // It obeys nothing but the keys and clicks that reach the simulator.
+    // It obeys nothing but the keys and clicks that reach the simulator. A group
+    // is put together from the same pieces: a row and a card for each enemy, all
+    // with one name. No recording shows several cards of a group on black space.
     sealed class ShowClient : IDisposable
     {
         // Frame of the recording and the number a person reads in it.
@@ -37,6 +39,45 @@ namespace EveOS
         static readonly Rectangle Caption=new Rectangle(170,45,310,70),Speed=new Rectangle(76,332,58,28),
             Distance=new Rectangle(30,215,64,19),Speeds=new Rectangle(325,215,215,19),CardText=new Rectangle(45,108,95,20),Card=new Rectangle(45,0,95,130);
         static readonly Point Portrait=new Point(1469,38);
+
+        // One of a group. The active one lives in RangeM and ClosingMps.
+        internal sealed class Foe {internal double RangeM;internal bool Row=true;internal long? RowEnds;}
+        // Cards from the right, null is the gap a dead one leaves for a moment.
+        internal readonly List<Foe> Slots=new List<Foe>(),Rows=new List<Foe>();
+        internal Foe Target,Selected;
+        long? gapEnds,captionEnds;
+        // The caption or the web of a dead target that will not go away.
+        internal bool CaptionStays,WebStays;
+        // The modules the blueprint uses. The enemy runs once they are all on.
+        internal string Needs="24";
+        internal void Group(params double[] ranges){
+            foreach(double m in ranges){var f=new Foe{RangeM=m};Slots.Add(f);Rows.Add(f);}
+            Target=Selected=Slots[0];RangeM=Target.RangeM;
+        }
+        // Next picture: the client has another active card.
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<Action> Next=new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        void Activate(Foe f){Target.RangeM=RangeM;Target=f;if(f!=null)RangeM=f.RangeM;}
+        // As recorded: the card goes at once or leaves a gap, the row goes up to
+        // 1.3 s before or .8 s after it. Then the caption goes with the row.
+        internal void Kill(Foe f,bool gap=false,bool rowFirst=false){
+            Next.Enqueue(()=>{
+                f.RowEnds=Now+(rowFirst?0:800);
+                bool active=f==Target;
+                Action card=()=>{
+                    int i=Slots.IndexOf(f);
+                    if(gap){Slots[i]=null;gapEnds=Now+1200;}else Slots.RemoveAt(i);
+                    if(!active)return;
+                    Activate(Slots.FirstOrDefault(x=>x!=null)??new Foe{RangeM=RangeM});
+                    Selected=null;scrambler=null;if(!WebStays)web=null;
+                };
+                if(active && !CaptionStays)captionEnds=f.RowEnds;
+                if(rowFirst)later=new KeyValuePair<long,Action>(Now+1000,card);else card();
+            });
+        }
+        KeyValuePair<long,Action> later;
+        internal void Choose(Foe f){Next.Enqueue(()=>{Activate(f);Selected=f;});}
+        internal void Unlock(){Next.Enqueue(()=>Slots.Clear());}
+        internal int Slot {get{return Target==null?0:Math.Max(0,Slots.IndexOf(Target));}}
 
         readonly string root;
         readonly Dictionary<string,Bitmap> cache=new Dictionary<string,Bitmap>();
@@ -58,6 +99,7 @@ namespace EveOS
         long? mwd,scrambler,web,away,falling;
         int escapes;
         long last;
+        bool coasts;
 
         // Cards of two other recordings, with whatever stood below the distance:
         // a number of the tactical grid, and the icon the client draws there for
@@ -86,9 +128,9 @@ namespace EveOS
             }
             if(kind=="button.down"){
                 var c=Panel.Cursor;
-                bool card=Math.Abs(c.X-Portrait.X)<12 && Math.Abs(c.Y-Portrait.Y)<12;
+                bool card=Math.Abs(c.X-Portrait.X+88*Slot)<12 && Math.Abs(c.Y-Portrait.Y)<12;
                 what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":"nothing");
-                if(what=="W+card" && Locked && Obeys)Ordered=true;
+                if(what=="W+card" && Locked && Obeys){Ordered=true;captionEnds=null;Selected=Target;}
             }
             if(what!=null)lock(Log)Log.Add(new KeyValuePair<long,string>(Now,what));
             if(Pressed!=null)Pressed(what??kind+" "+code);
@@ -104,9 +146,15 @@ namespace EveOS
             double s=(now-last)/1000.0;
             last=now;
             if(mwd.HasValue && now-mwd>MwdMs)mwd=null;
-            double wish=!Ordered?0:mwd.HasValue?1829:415;
+            Action change;
+            while(Next.TryDequeue(out change))change();
+            if(later.Value!=null && now>=later.Key){later.Value();later=new KeyValuePair<long,Action>();}
+            if(now>=gapEnds){Slots.RemoveAll(x=>x==null);gapEnds=null;}
+            if(now>=captionEnds){Ordered=false;coasts=true;captionEnds=null;}
+            Rows.RemoveAll(f=>now>=f.RowEnds);
+            double wish=!Ordered?coasts?415:0:mwd.HasValue?1829:415;
             OwnMps+=Math.Max(-900*s,Math.Min((mwd.HasValue?900:200)*s,wish-OwnMps));
-            if(Escapes && escapes==0 && scrambler.HasValue && web.HasValue && now-scrambler>4000){away=now;escapes++;}
+            if(Escapes && escapes==0 && Needs.All(c=>c=='2'?now-scrambler>4000:now-web>4000)){away=now;escapes++;}
             if(away.HasValue && mwd.HasValue && mwd>away)away=null;
             ClosingMps=away.HasValue?(RangeM<12500?-1000:43):RangeM<=5200?0:!Ordered?217:mwd.HasValue?1746:619;
             RangeM-=ClosingMps*s;
@@ -144,9 +192,12 @@ namespace EveOS
                 g.Clear(Color.Black);
                 // 1140: the table with the enemy in front, one card. 550: before the lock.
                 Put(g,Locked?1140:550,2,new Rectangle(0,0,544,610));
-                Put(g,Near(rowAt,RangeM),2,Distance);
-                Put(g,Near(radialAt,-ClosingMps),2,Speeds);
-                if(Locked){
+                if(Target!=null)Pack(g,board,spoil);
+                else{
+                    Put(g,Near(rowAt,RangeM),2,Distance);
+                    Put(g,Near(radialAt,-ClosingMps),2,Speeds);
+                }
+                if(Locked && Target==null){
                     if(cards==null)Put(g,Near(cardAt,RangeM),2,CardText);
                     else g.DrawImage(web.HasValue || scrambler.HasValue?Strip(cards[1],Near(webbed,RangeM)):Strip(cards[0],Near(scavenger,RangeM)),new Rectangle(1420,0,100,140),480,0,100,140,GraphicsUnit.Pixel);
                     // The client draws a working module right below the distance.
@@ -180,6 +231,46 @@ namespace EveOS
                 if(spoil=="cards")g.FillRectangle(Brushes.Black,1376,0,170,130);
             }
             return board;
+        }
+        // Sorted by distance, as the table of the operator is.
+        void Pack(Graphics g,Bitmap board,string spoil){
+            Target.RangeM=RangeM;
+            int i=0;
+            var rows=Rows.OrderBy(f=>f.RangeM).ToArray();
+            g.FillRectangle(Brushes.Black,1376,215,544,19*rows.Length);
+            foreach(var f in rows.Skip(spoil=="fewer"?1:0)){
+                Put(g,1140,2,new Rectangle(0,215,544,19),0,19*i);
+                Put(g,Near(rowAt,f.RangeM),2,Distance,0,19*i);
+                Put(g,Near(radialAt,f==Target?-ClosingMps:0),2,Speeds,0,19*i);
+                if(f!=Selected){
+                    // The highlight turned into the plain ground, white stays white.
+                    var row=new Rectangle(1376,215+19*i,544,19);
+                    Color bg=board.GetPixel(1376+300,215+19*i+2),plain=board.GetPixel(1376+300,215+19*rows.Length+190);
+                    Func<int,int,float> k=(a,b)=>(255f-b)/(255f-a);
+                    float kr=k(bg.R,plain.R),kg=k(bg.G,plain.G),kb=k(bg.B,plain.B);
+                    using(var copy=board.Clone(row,board.PixelFormat))using(var less=new ImageAttributes()){
+                        less.SetColorMatrix(new ColorMatrix{Matrix00=kr,Matrix11=kg,Matrix22=kb,Matrix40=1-kr,Matrix41=1-kg,Matrix42=1-kb});
+                        g.DrawImage(copy,row,0,0,544,19,GraphicsUnit.Pixel,less);
+                    }
+                }
+                i++;
+            }
+            g.FillRectangle(Brushes.Black,940,0,580,140);
+            for(int s=0;s<Slots.Count-(spoil=="fewer"?1:0);s++){
+                var f=Slots[s];
+                if(f==null)continue;
+                if(f==Target)Put(g,1140,2,Card,-88*s);
+                else g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*s,0,95,108),480,0,95,108,GraphicsUnit.Pixel);
+                Put(g,Near(cardAt,f.RangeM),2,CardText,-88*s);
+                if(f==Target && (web.HasValue || scrambler.HasValue))
+                    Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16),-88*s);
+                if(f==Target && BlindCard)g.FillRectangle(Brushes.Black,1420-88*s,108,95,32);
+            }
+        }
+        Bitmap Strip(string name){
+            Bitmap b;
+            if(!cache.TryGetValue(name,out b))cache[name]=b=new Bitmap(name);
+            return b;
         }
         public void Dispose(){foreach(var b in cache.Values)b.Dispose();if(Panel.TestBoard!=null)Panel.TestBoard.Dispose();}
     }
@@ -275,17 +366,25 @@ namespace EveOS
         static string Whole(Action<ShowClient> how=null,bool other=false){
             using(var b=Bench(other)){
                 b.Client.Escapes=true;
+                // What this blueprint switches on, by the keys of the client.
+                Func<EveOS.Blueprint.Module,bool> uses=m=>(use??plan).Rules.Any(r=>r.Act==EveOS.Blueprint.Act.ModuleOn && r.Module==m);
+                bool web=uses(EveOS.Blueprint.Module.Web),scram=uses(EveOS.Blueprint.Module.Scrambler);
+                b.Client.Needs=(scram?"2":"")+(web?"4":"");
+                var tackle=new[]{web?"Alt+F4":null,scram?"Alt+F2":null}.Where(x=>x!=null).ToArray();
+                if(tackle.Length==0)return "this blueprint holds nobody, the enemy would never slip away";
                 if(how!=null)how(b.Client);
                 b.Go();
                 string end=b.Finish(90000);
                 Console.WriteLine(b.Text);
                 if(end!="time_over")return "ended "+end+": "+b.Tail();
-                var first=b.Client.Log.Select(x=>x.Value).Take(4).ToArray();
-                if(String.Join(" ",first)!="W+card Alt+F1 Alt+F4 Alt+F2")return "order "+b.Client.Sent;
-                long lost=b.Client.Log[3].Key;
+                int all=2+tackle.Length;
+                var first=b.Client.Log.Select(x=>x.Value).Take(all).ToArray();
+                if(String.Join(" ",first)!="W+card Alt+F1 "+String.Join(" ",tackle))return "order "+b.Client.Sent;
+                foreach(string key in new[]{"Alt+F2","Alt+F4"}.Except(tackle))if(b.Client.At(key).Length>0)return "nobody asked for "+key+" "+b.Client.Sent;
+                long lost=b.Client.Log[all-1].Key;
                 if(!b.Client.At("Alt+F1").Any(t=>t>lost))return "no return "+b.Client.Sent;
                 long back=b.Client.At("Alt+F1").First(t=>t>lost);
-                if(!b.Client.At("Alt+F4").Any(t=>t>back) || !b.Client.At("Alt+F2").Any(t=>t>back))return "not caught again "+b.Client.Sent;
+                if(tackle.Any(key=>!b.Client.At(key).Any(t=>t>back)))return "not caught again "+b.Client.Sent;
                 if(b.Client.At("W+card").Length!=1)return "order repeated "+b.Client.Sent;
                 long took=b.EndedAt-b.Client.Log[0].Key;
                 if(took<58000 || took>61500)return "lasted "+took;
@@ -327,6 +426,112 @@ namespace EveOS
                 return b.Text.Contains(ShowWords.End(end))?null:"report "+b.Text;
             }
         }
+        // The very blueprint of the show, allowed to fight so many.
+        static Blueprint For(int enemies){
+            var b=Blueprint.Parse(text);
+            b.MaxEnemies=enemies;
+            return b;
+        }
+        static string text;
+        static ShowBench Pack(int most,params double[] ranges){
+            var b=new ShowBench(record,null,For(most),ship);
+            b.Client.Group(ranges);
+            return b;
+        }
+        static string[] Tackle(){
+            return plan.Rules.Where(r=>r.Act==Blueprint.Act.ModuleOn && r.Module!=Blueprint.Module.Propulsion).Select(r=>r.Module==Blueprint.Module.Web?"Alt+F4":"Alt+F2").Distinct().ToArray();
+        }
+        // The order and everything that holds a target were given, all after at.
+        static bool Holds(ShowBench b,long at,int ms=30000){
+            return b.Until(()=>new[]{"W+card"}.Concat(Tackle()).All(k=>b.Client.At(k).Any(t=>t>at)),ms);
+        }
+        static string Quit(ShowBench b,string wrong){
+            b.Show.Halt("ctrl_c");
+            string end=b.Finish(10000);
+            Console.WriteLine("  "+b.Client.Sent);
+            return wrong!=null?wrong+", ended "+end+", "+b.Client.Sent+": "+b.Tail():end=="ctrl_c"?null:"ended "+end+": "+b.Tail();
+        }
+        // The target dies: everything is given anew, and nothing before the
+        // death is proven.
+        static string Dies(double[] ranges,bool gap,bool rowFirst){
+            using(var b=Pack(3,ranges)){
+                b.Go();
+                if(!Holds(b,-1))return Quit(b,"first target not held");
+                Thread.Sleep(1500);
+                int left=ranges.Length;
+                while(--left>0){
+                    long at=b.Client.Now;
+                    b.Client.Kill(b.Client.Target,gap,rowFirst);
+                    if(!Holds(b,at))return Quit(b,"next target not held, left "+left);
+                    long first=b.Client.Log.First(x=>x.Key>at).Key-at;
+                    Console.WriteLine("  осталось "+left+", первое нажатие через "+first+" мс");
+                    if(first<800)return Quit(b,"pressed before the loss was proven");
+                    Thread.Sleep(1500);
+                }
+                // The last one. Nothing is left to do.
+                b.Client.Kill(b.Client.Target);
+                string end=b.Finish(8000);
+                Console.WriteLine("  "+b.Client.Sent);
+                Console.WriteLine(b.Text);
+                if(end!="target_lost")return "ended "+end+": "+b.Tail();
+                foreach(string k in new[]{"W+card"}.Concat(Tackle()))if(b.Client.At(k).Length!=ranges.Length)return k+" "+b.Client.At(k).Length+" times: "+b.Client.Sent;
+                return null;
+            }
+        }
+        static string Format(){
+            Func<string,string> with=v=>text.Replace("\"version\"","\"max_enemies\": "+v+", \"version\"");
+            if(Blueprint.Parse(text).MaxEnemies!=1)return "without the field "+Blueprint.Parse(text).MaxEnemies;
+            foreach(int n in new[]{1,3,Blueprint.MostEnemies})if(Blueprint.Parse(with(n.ToString())).MaxEnemies!=n)return "not "+n;
+            foreach(string bad in new[]{"0","-1","2.5",(Blueprint.MostEnemies+1).ToString(),"\"3\"","null","true"})
+                try{Blueprint.Parse(with(bad));return "accepted "+bad;}
+                catch(Blueprint.FormatError e){if(e.Refusal.Where!="max_enemies" || BlueprintWords.Refuse(e.Refusal)=="")return bad+": "+e.Refusal;}
+            return null;
+        }
+        // Rows and their times of a recorded fight of another ship, in groups of
+        // up to five. The light nebula hides the cards from the reader, so whose
+        // card stands where and which one is active was read by eye.
+        // Frame, cards from the right, active place. A letter is a name in Rows.
+        static readonly string[][] fight={
+            new[]{"460 EMFS 2","469 EMFS 3","470 EMFSC 3","485 EMSC 3","491 ESC 2","493 EC 1","496 EC 0","507 E 0","512",
+                "MFESC MFESC MESC ESC EC E","460 485 486 491 493 508"},
+            new[]{"684 DPB 0","695 DB 0","712 DB 1","713 B 0","723 BA 0","736 BA 1","747 A 0","750",
+                "BPAD BAD BA A","684 694 711 745"}};
+        static string Recorded(string folder,bool order){
+            var said=new List<string>();
+            var all=ChaseSight.Recording(folder).ToArray();
+            foreach(var part in fight){
+                var steps=part.Take(part.Length-2).Select(x=>x.Split(' ')).ToArray();
+                var names=part[part.Length-2].Split(' ');
+                var since=part[part.Length-1].Split(' ').Select(int.Parse).ToArray();
+                int from=int.Parse(steps[0][0]),to=int.Parse(steps.Last()[0]);
+                var sight=new BlueprintSight(For(Blueprint.MostEnemies),ship,long.MaxValue,true);
+                foreach(var e in all.Where(x=>x.N>=from && x.N<=to))
+                    using(var c=new Bitmap(e.Files+"-1.png"))using(var p=new Bitmap(e.Files+"-2.png"))using(var s=new Bitmap(e.Files+"-3.png")){
+                        var look=BlueprintEyes.Read(ChaseSight.Read(c,p,s,e.At),s,ship);
+                        var o=look.Seen;
+                        var step=steps.Last(x=>x.Length>1 && int.Parse(x[0])<=e.N);
+                        string rows=names[since.Count(n=>n<=e.N)-1];
+                        if(o.Rows==null || o.Rows.Length!=rows.Length)return e.N+": rows "+(o.Rows==null?"unread":o.Rows.Length+", by eye "+rows);
+                        o.Cards=step[1].Select((who,i)=>new TargetCard{Slot=i,Portrait=new Point(1469-88*i,38),Active=i==int.Parse(step[2]),
+                            Distance=rows.IndexOf(who)<0?null:o.Rows[rows.IndexOf(who)].Distance}).ToArray();
+                        // The order stands until the row of its enemy goes.
+                        o.Mode=order && e.N<711?"W":null;o.RangeM=o.Mode==null?(int?)null:2000;
+                        o.Caption=o.Mode==null?HugePanelReader.CaptionState.None:HugePanelReader.CaptionState.Unread;
+                        var v=sight.Observe(look);
+                        if(order && (e.N==from || v.Assigned=="again"))sight.Given();
+                        if(v.Assigned!=null)said.Add(e.N+" "+v.Assigned);
+                        if(v.Lost!=null)said.Add(e.N+" "+v.Lost);
+                    }
+            }
+            string told=String.Join(", ",said);
+            Console.WriteLine("  "+told);
+            // By eye: the pilot chose at 469, 485, 493 and 736, the target died at
+            // 712. Its row is as far as the one of an enemy that lives, so only
+            // the end of the order tells who is gone.
+            string want="460 start, 473 operator, 489 unclear, 500 operator, 684 start, "+(order?"700 again, 713 after_loss":"712 unclear")+", 742 operator";
+            return told==want?null:"expected "+want;
+        }
+
         // The hand comes while the reflex holds a key of its own.
         static string Inside(string key,string wants){
             using(var b=Bench()){
@@ -347,10 +552,11 @@ namespace EveOS
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
             record=args[0];
-            plan=Blueprint.Parse(File.ReadAllText(args[1]));
+            text=File.ReadAllText(args[1]);
+            plan=Blueprint.Parse(text);
             ship=ShipPassport.Parse(File.ReadAllText(args[2]));
             cards=args[3]=="-"?null:args[3].Split('|');
-            string only=args.Length>4?args[4]:"";
+            string only=args.Length>4 && args[4]!="-"?args[4]:"",group=args.Length>5?args[5]:"-";
             FrameWatch.Warm();
             Action<string,Func<string>> run=(name,test)=>{if(name.IndexOf(only,StringComparison.OrdinalIgnoreCase)>=0)Check(name,test);};
 
@@ -362,6 +568,122 @@ namespace EveOS
             if(cards!=null)run("the distance is read below a name of one, two and three lines",Lines);
             if(cards!=null)run("whole minute, a grid number and module icons below the card",()=>Whole(null,true));
 
+            run("format: the number of enemies",Format);
+            if(group!="-")foreach(bool with in new[]{false,true}){
+                bool order=with;
+                run("group: a recorded fight, who died and who was chosen, "+(order?"with":"without")+" an order",()=>Recorded(group,order));
+            }
+            run("group: two enemies of one name, the target dies",()=>Dies(new[]{12000.0,9000},false,false));
+            run("group: three, the row goes first and the card leaves a gap",()=>Dies(new[]{9000.0,14000,8000},true,true));
+            run("group: three, the row goes last",()=>Dies(new[]{7000.0,12000,9500},true,false));
+            run("group: a whole minute with a loss in it",()=>{
+                using(var b=Pack(2,12000,9000)){
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    b.Client.Kill(b.Client.Target);
+                    string end=b.Finish(90000);
+                    long took=b.EndedAt-b.Client.Log[0].Key;
+                    return end=="time_over" && took>=58000 && took<=61500 && b.Client.At("W+card").Length==2?null:"ended "+end+" after "+took+", "+b.Client.Sent+": "+b.Tail();
+                }
+            });
+            run("group: another card is active and the last target lives, stop",()=>{
+                using(var b=Pack(3,9000,14000,8000)){
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    long at=b.Client.Now;
+                    b.Client.Choose(b.Client.Slots[1]);
+                    string end=b.Finish(12000);
+                    Console.WriteLine("  конец через "+(b.EndedAt-at)+" мс");
+                    return end=="target_changed" && b.Client.Log.All(x=>x.Key<at+300)?null:"ended "+end+", "+b.Client.Sent+": "+b.Tail();
+                }
+            });
+            foreach(int which in new[]{0,2}){
+                int place=which;
+                run("group: another enemy dies, card "+(place+1)+", the target stays",()=>{
+                    using(var b=Pack(3,9000,14000,8000)){
+                        b.Client.Target=b.Client.Selected=b.Client.Slots[1];b.Client.RangeM=14000;
+                        b.Go();
+                        if(!Holds(b,-1))return Quit(b,"not held");
+                        long at=b.Client.Now;
+                        b.Client.Kill(b.Client.Slots[place]);
+                        bool ended=b.Until(()=>b.End!=null,9000);
+                        return Quit(b,ended?"stopped":b.Client.Log.Any(x=>x.Key>at+300 && x.Value!="Alt+F1")?"given again":null);
+                    }
+                });
+            }
+            // Then nobody can tell whose order it is, so it is given once more.
+            run("group: the caption of the dead target stays",()=>{
+                using(var b=Pack(3,7000,5500)){
+                    b.Client.CaptionStays=true;
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    long at=b.Client.Now;
+                    b.Client.Kill(b.Client.Target);
+                    if(!Holds(b,at))return Quit(b,"not given again");
+                    Thread.Sleep(9000);
+                    return Quit(b,b.Client.At("W+card").Length==2?null:"again and again");
+                }
+            });
+            run("group: a web that still glows is not this target's and is not touched",()=>{
+                using(var b=Pack(3,7000,5500)){
+                    if(!Tackle().Contains("Alt+F4"))return null;
+                    b.Client.WebStays=true;
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    long at=b.Client.Now;
+                    b.Client.Kill(b.Client.Target);
+                    if(!b.Until(()=>b.Client.At("W+card").Any(t=>t>at),15000))return Quit(b,"no order");
+                    Thread.Sleep(6000);
+                    return Quit(b,b.Client.At("Alt+F4").Length==1?null:"pressed a running web");
+                }
+            });
+            run("group: all cards are gone, enemies are left",()=>{
+                using(var b=Pack(3,9000,14000)){
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    b.Client.Unlock();
+                    string end=b.Finish(8000);
+                    return end=="target_lost"?null:"ended "+end;
+                }
+            });
+            run("group: one enemy more than allowed",()=>{
+                using(var b=Pack(2,9000,14000)){
+                    b.Go();
+                    if(!Holds(b,-1))return Quit(b,"not held");
+                    b.Client.Next.Enqueue(()=>b.Client.Rows.Add(new ShowClient.Foe{RangeM=20000}));
+                    string end=b.Finish(8000);
+                    return end=="more_enemies"?null:"ended "+end;
+                }
+            });
+            run("group: does not begin with more than allowed, nor with a blueprint for one",()=>{
+                foreach(int most in new[]{1,2})using(var b=Pack(most,9000,14000,8000)){
+                    b.Go(6000);
+                    string end=b.Finish(12000);
+                    if(end!="waited_too_long" || b.Owner.Effects!=0)return "for "+most+" ended "+end+", "+b.Client.Sent;
+                }
+                return null;
+            });
+            run("group: two rows fit the card, no distance is borrowed",()=>{
+                using(var b=Pack(3,5200,5700)){
+                    b.Client.BlindCard=true;
+                    b.Go(6000);
+                    string end=b.Finish(12000);
+                    return end=="waited_too_long" && b.Owner.Effects==0?null:"ended "+end+", "+b.Client.Sent;
+                }
+            });
+            run("group: one bad picture does not end the show",()=>{
+                using(var b=Pack(3,12000,9000,14000)){
+                    b.Go();
+                    if(!b.Until(()=>b.Client.At("W+card").Length>0,20000))return Quit(b,"never ordered");
+                    foreach(string kind in new[]{"crowd","blank","cards","fewer"}){
+                        Thread.Sleep(900);
+                        b.Client.Spoil=kind;
+                    }
+                    bool held=Holds(b,-1);
+                    Thread.Sleep(3500);
+                    return Quit(b,!held?"not held":b.Client.At("W+card").Length>1?"order given again":null);
+                }
+            });
 
             run("stop: the mouse moved",()=>Stop("operator_mouse",b=>b.Client.Panel.Hand(1100,420),250,"W+card",2500));
             run("stop: a mouse button",()=>Stop("operator_button operator_mouse",b=>{var c=b.Client.Panel.Cursor;b.Client.Panel.Hand(c.X,c.Y,2);},250,"W+card",2500));

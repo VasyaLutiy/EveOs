@@ -103,6 +103,13 @@ namespace EveOS
         internal Step[] Preflight;
         internal Order Maneuver;
         internal int ClientRangeM,MinM,MaxM;
+        // So many enemies in Overview the reflex may fight, one after another.
+        // The bound is not about any ship: a whole group of five was recorded,
+        // rows and cards, and the cards have six places. One place stays free,
+        // so that a card that is gone is never one that did not fit.
+        internal const int MostEnemies=5;
+        internal int MaxEnemies=1;
+        internal bool Group {get{return MaxEnemies>1;}}
         internal Rule[] Rules;
         internal string[] Missing,WeakPoints;
         internal bool Inside(int m){return m>=MinM && m<=MaxM;}
@@ -119,7 +126,8 @@ namespace EveOS
         }
 
         // Every field is required, one that is not known is an error: a typing
-        // mistake must not pass for a rule that never fires.
+        // mistake must not pass for a rule that never fires. Only the number of
+        // enemies may be missing, then it is one, as before that field existed.
         internal static Blueprint Parse(string json){
             object data;
             try{data=Json.Parse(json);}
@@ -129,7 +137,10 @@ namespace EveOS
             // Before anything else: another version may have other fields.
             if(!m.ContainsKey("version"))throw new FormatError("missing_field","version");
             if(!(m["version"] is int) || (int)m["version"]!=Version)throw new FormatError("unknown_version","version",Convert.ToString(m["version"],CultureInfo.InvariantCulture));
-            Exactly(m,"","version","ship","preflight","maneuver","rules","missing","weak_points");
+            const string crowd="max_enemies";
+            var fields=new List<string>{"version","ship","preflight","maneuver","rules","missing","weak_points"};
+            if(m.ContainsKey(crowd))fields.Add(crowd);
+            Exactly(m,"",fields.ToArray());
             var move=Object(m,"maneuver","maneuver");
             Exactly(move,"maneuver.","kind","client_range_m","corridor_min_m","corridor_max_m","why");
             var b=new Blueprint{Ship=Text(m,"ship","",96),
@@ -145,6 +156,11 @@ namespace EveOS
                 MinM=Metres(move,"corridor_min_m","maneuver.").Value,MaxM=Metres(move,"corridor_max_m","maneuver.").Value,Why=Text(move,"why","maneuver.",2000),
                 Rules=Objects(m,"rules","",MaxRules).Select((r,i)=>ReadRule(r,"rules["+i+"].")).ToArray(),
                 Missing=Texts(m,"missing"),WeakPoints=Texts(m,"weak_points")};
+            if(m.ContainsKey(crowd)){
+                double most=Number(m,crowd,"");
+                if(most!=Math.Floor(most) || most<1 || most>MostEnemies)throw new FormatError("bad_enemies",crowd,"1–"+MostEnemies);
+                b.MaxEnemies=(int)most;
+            }
             if(b.Rules.Length==0)throw new FormatError("empty","rules");
             var twice=b.Rules.GroupBy(r=>r.Id).FirstOrDefault(g=>g.Count()>1);
             if(twice!=null)throw new FormatError("duplicate_rule","rules",twice.Key);
