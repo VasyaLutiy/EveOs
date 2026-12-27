@@ -191,7 +191,7 @@ namespace EveOS
                 h.Mwd=="unknown" && h.Cloak=="unknown" && h.Propulsion==null;
         }
         // The keys of the middle row in the operator's binding file.
-        static readonly string[] MiddleKeys={"Alt+F1","Alt+F2","Alt+F3",null,null,null,null,null};
+        static readonly string[] MiddleKeys={"Alt+F1","Alt+F2","Alt+F3","Alt+F4",null,null,null,null};
         // The binding file with its two oldest modules only.
         static string PlainFit(){
             var file=Json.Parse(File.ReadAllText(KeyboardProfile.PathName())).AsMap();
@@ -202,7 +202,7 @@ namespace EveOS
         static Map[] MiddleRows(object report){
             var rows=Json.Parse(Json.Encode(report)).AsMap().Items("middleSlots",8).Select(v=>v.AsMap()).ToArray();
             if(!rows.Select(r=>r.Str("slot")).SequenceEqual(Enumerable.Range(1,8).Select(n=>"middle-"+n)) ||
-                rows.Where((r,i)=>!Equals(r.Get("systemRestriction"),i==3?"Alt+F4":null)).Any())
+                rows.Where((r,i)=>!Equals(r.Get("systemRestriction"),i==3 && !Equals(r.Get("key"),"Alt+F4")?"Alt+F4":null)).Any())
                 throw new Exception("Expected eight ordered middle slots and one system restriction");
             return rows;
         }
@@ -319,7 +319,10 @@ namespace EveOS
             var occupied=MiddleRows(empty.Keyboard.Fit(HugeMwdFrame("idle",1116)))[2];
             Assert(occupied.Str("reason")=="binding_conflict" && occupied.Str("presence")=="present",
                 "a positive identification conflicts with an empty declaration");
-            foreach(string invalid in new[]{verified.Replace("operator","candidate"),verified.Replace("Ctrl+F6","Alt+F4"),
+            string fourKey=verified.Replace("Ctrl+F6","Alt+F4");
+            Assert(load(fourKey).Resolve("Alt+F4").SequenceEqual(new[]{18,115}),"Alt+F4 only by the operator's binding on middle-4");
+            foreach(string invalid in new[]{verified.Replace("operator","candidate"),fit.Replace("Alt+F1","Alt+F4"),
+                fourKey.Replace("middle-4","middle-2"),fourKey.Replace("middle-4","lower-1"),fourKey.Replace("operator","client"),fourKey.Replace("operator","candidate"),
                 fit.Insert(fit.IndexOf('{')+1,"\"emptySlots\":[\"middle-1\"],"),fit.Replace("upper-2","middle-1")}){
                 bool rejected=false;
                 try{load(invalid);}catch(ArgumentException){rejected=true;}
@@ -913,7 +916,7 @@ namespace EveOS
         // Module, slot, key and the chord it sends. The slots and keys are data.
         static readonly string[][] Fitted={
             new[]{"mwd","middle-1","Alt+F1"},new[]{"scrambler","middle-2","Alt+F2"},new[]{"injector","middle-3","Alt+F3"},
-            new[]{"web","middle-4","Ctrl+F4"},new[]{"repair","lower-1","Ctrl+F1"}};
+            new[]{"web","middle-4","Alt+F4"},new[]{"repair","lower-1","Ctrl+F1"}};
         static string ModuleFit(Action<Map> change=null){
             var file=Json.Parse(PlainFit()).AsMap();
             file["modules"]=file.Items("modules",12).Concat(Fitted.Skip(1).Select(f=>(object)new Map{
@@ -1120,7 +1123,7 @@ namespace EveOS
             };
             string next="ending";
             demo.AfterEffect=(kind,code)=>{
-                if(kind=="key.down" && code==keys.Resolve("Ctrl+F4")[1]){presses++;phase=next;since.Restart();}
+                if(kind=="key.down" && code==keys.Resolve("Alt+F4")[1]){presses++;phase=next;since.Restart();}
             };
             var session=new Session("mouse",demo,true,keys,true);
             service=new Server("mouse",session);
@@ -2570,7 +2573,7 @@ namespace EveOS
             ClassicCalibration();
             ClassicEffects();
             string yaml=File.ReadAllText(PilotProfile.PathName());
-            string fit=File.ReadAllText(KeyboardProfile.PathName());
+            string fit=PlainFit();
             foreach(var which in new[]{"wrong-mwd","unsupported","wrong-cloak","duplicate","moved","alternate","swap",
                                       "wrong-huge","duplicate-huge","swap-huge","alt-release","alt-release-huge"}){
                 bool huge=which.EndsWith("-huge"),cloak=which=="wrong-cloak" || which=="swap-huge";
@@ -2658,13 +2661,13 @@ namespace EveOS
             };
             var window=Call("get_window",new Map());
             Assert(window.Get("keyboard")!=null && new[]{"F2","Alt+F1","Ctrl+B","Ctrl+Space","Alt+D","F9","L","S","D","V","Shift+R"}
-                .All(keys.Names.Contains) && !keys.Names.Contains("Alt+F4"),"Keyboard First profile and existing controls");
+                .All(keys.Names.Contains),"Keyboard First profile and existing controls");
             var invalid=Json.Parse(File.ReadAllText(KeyboardProfile.PathName())).AsMap();
             invalid.Items("modules",12)[0].AsMap()["key"]="Alt+F4";
             bool denied=false;
             try{new KeyboardProfile(invalid,p,new System.Collections.Generic.Dictionary<string,int[]>());}
             catch(ArgumentException){denied=true;}
-            Assert(denied,"Alt+F4 rejected in slot config");
+            Assert(denied,"Alt+F4 rejected outside middle-4");
             var crop=new Map{{"regions",new object[]{new Map{{"name","HUD"},{"x",520},{"y",830},{"width",440},{"height",190}}}}};
             Func<Map> request=()=>{
                 var f=Call("screenshot",crop,false,2);

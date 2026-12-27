@@ -22,6 +22,10 @@
       "key": "Alt+F3", "source": "operator", "date": "2026-12-27"
     },
     {
+      "module": "web", "slot": "middle-4",
+      "key": "Alt+F4", "source": "operator", "date": "2026-12-27"
+    },
+    {
       "module": "repair", "slot": "lower-1",
       "key": "Ctrl+F1", "source": "operator", "date": "2026-12-27"
     },

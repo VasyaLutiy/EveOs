@@ -61,14 +61,18 @@ namespace EveOS
                 if((s.Str("source")!="candidate" && s.Str("source")!="operator" && s.Str("source")!="client") ||
                     !seen.Add(module+"."+x) || !(other || module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
                     module=="cloak" && x==hud.Cloak.X))throw new ArgumentException("invalid_module_slot");
-                // A remap must still be one of the bounded function chords. Never Alt+F4.
+                // A remap must still be one of the bounded function chords.
                 if(emptySlots.Contains(slot) || (slot=="middle-4" && s.Str("source")=="candidate"))
                     throw new ArgumentException("invalid_module_slot");
-                if(key=="Alt+F4")throw new ArgumentException("invalid_module_key");
+                // Alt+F4 closes another window if one is in front. The operator allowed it
+                // on 2026-12-27 for middle-4, with the same input guard as any other key.
+                bool closing=key=="Alt+F4";
+                if(closing && (slot!="middle-4" || s.Str("source")!="operator"))
+                    throw new ArgumentException("invalid_module_key");
                 if(!seen.Add(slot) || !System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A(upper|middle|lower)-[1-8]\z") ||
                     !System.Text.RegularExpressions.Regex.IsMatch(key,@"\A((Ctrl|Alt)\+)?F[1-8]\z"))
                     throw new ArgumentException("invalid_module_key");
-                extra.Add(key,CombatProfile.Codes(key));
+                extra.Add(key,closing?new[]{Step.Code("Alt"),Step.Code("F4")}:CombatProfile.Codes(key));
             }
             if(extra.Keys.Any(keys.ContainsKey))throw new ArgumentException("duplicate_keyboard_binding");
             foreach(var pair in extra)keys.Add(pair.Key,pair.Value);

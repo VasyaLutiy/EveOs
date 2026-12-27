@@ -63,7 +63,7 @@ namespace EveOS
                 else if(source=="candidate"){status="verify_binding";reason="binding_unconfirmed";}
                 else status="recheck";
                 result[n-1]=new {slot,visibility,presence,observedModule,state,module,key,source,binding,
-                    missionAllowed,systemRestriction=n==4?"Alt+F4":null,status,reason};
+                    missionAllowed,systemRestriction=n==4 && key!="Alt+F4"?"Alt+F4":null,status,reason};
             }
             return result;
         }
