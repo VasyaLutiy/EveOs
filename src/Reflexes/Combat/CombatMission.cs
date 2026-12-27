@@ -242,8 +242,10 @@ namespace EveOS
         object RunCombat(Map args)
         {
             bool trial=CombatOrder(link.MissionOrder);
-            int duration=ValidateCombat(args,link.MissionOrder,Frame,policy);
-            PilotProgram.Verify(fullCombatFrame && (!trial || !trialUsed),"combat_denied");
+            // A watching run needs no picture of the caller, it takes its own.
+            bool watching=backgroundCombat!=null && backgroundCombat.Tracking;
+            int duration=ValidateCombat(args,link.MissionOrder,watching?args.Num("frame",1,int.MaxValue):Frame,policy);
+            PilotProgram.Verify((watching || fullCombatFrame) && (!trial || !trialUsed),"combat_denied");
             if(trial)trialUsed=true;
             string target=args.Str("target"),keys=args.Str("allowed");
             bool pulse=(bool)args["mwd"];
@@ -444,17 +446,20 @@ namespace EveOS
             var sample=new {trackingOnly=true,inputEnabled=false,hudTargetConfirmed=motionState.Target.HasValue,
                 motionTargetRef=motionState.Target,motion=motionState.Report(huge.Evidence,stamp,stamp,now),
                 overview=decision.Report(rows),cards=cardTracker.Report(),selectedKm=huge.SelectedKm,velocityColumnsDx=huge.ColumnShift,
+                // The client may keep the old order of the rows meanwhile.
+                cursorOnOverview=frameCursor.HasValue && Overview.Contains(frameCursor.Value),
                 mode=huge.Mode,setpointKm=huge.RangeKm,motionIssue=huge.Issue,shieldPct=hud.Shield,
                 huge=hud.Huge==null?null:hud.Huge.Report(),ageMs=age};
             run.Publish(Frame,stamp,sample,motionState.Target+"/"+motionState.Reason+"/"+(motionState.UnknownMs>=2000)+"/"+
                 decision.Reason+"/"+decision.ChoiceRef+"/"+decision.SelectedRef+"/"+huge.Mode+"/"+huge.RangeKm+"/"+huge.Issue+"/"+hud.Shield,
-                decision.Reason,huge.Issue=="calibration_missing",rows!=null && Array.Exists(rows,r=>r.Icon!=NpcIcon.Unknown));
+                decision.Reason,huge.Issue=="calibration_missing",rows!=null && Array.Exists(rows,r=>r.Icon!=NpcIcon.Unknown),
+                sample.cursorOnOverview);
             return decision;
         }
         // A diagnostic delegation has no CombatExecutor. Reuse the same
         // capture/authority checks, but never build an input-enabled order.
         object ObserveTactical(int duration){
-            var permit=CheckCombatReady(false);
+            var permit=CheckCombatReady(false,backgroundCombat!=null);
             Monitors=DirectMonitors??channel.CombatMonitors();
             var run=backgroundCombat;
             if(run!=null){
@@ -506,9 +511,28 @@ namespace EveOS
                     long stamp=run==null?0:run.Now;
                     using(var profile=new CombatFrameProfile{FullOverview=true}){
                         Map block;
-                        string issue=CaptureObservation(profile,true,true,out block);
+                        string issue;
+                        bool skip=false;
+                        try{issue=CaptureObservation(profile,true,true,out block);}
+                        catch(Exception){
+                            // The capture itself can be the first to meet the loss.
+                            if(run==null || !run.Stopping && !link.Stopping && !permit.Revoked && channel.Current)throw;
+                            reason=run.Stopping?run.StopReason??"elapsed":channel.LostControl?"control_lost":"revoked";
+                            break;
+                        }
+                        if(run!=null && OperatorMouse(issue)){
+                            // Nothing of a prepared gesture survives the operator's
+                            // mouse. Watching alone sends nothing and goes on.
+                            if(maneuver!=null && !maneuver.Done){
+                                maneuver.Revoke(issue);
+                                run.Maneuver(maneuver.Report(),maneuver.Signature);
+                            }
+                            skip=issue=="input_busy";
+                            if(skip)run.Skip(issue,stamp);
+                            issue=null;
+                        }
                         if(issue!=null){reason=issue;break;}
-                        if(run!=null){
+                        if(run!=null && !skip){
                             if(!channel.Current || link.Stopping){reason="revoked";break;}
                             if(run.Stopping){reason=run.StopReason??"elapsed";break;}
                             last=PublishContacts(run,profile,stamp);
@@ -523,7 +547,7 @@ namespace EveOS
                                 finally{run.Maneuver(maneuver.Report(),maneuver.Signature);}
                                 if(maneuver.StopRun){reason=maneuver.Detail;break;}
                             }
-                        }else{
+                        }else if(run==null){
                             var rows=OverviewSensor.Read(profile.Image);
                             if(link.Stopping || permit.Revoked || !channel.Current){reason="revoked";break;}
                             if(watch.ElapsedMilliseconds>=duration)break;
@@ -586,8 +610,15 @@ namespace EveOS
         internal static bool TypeCell(int x,int y){
             return x>=1570 && x<=1646 && y>=221 && y<=277;
         }
+        static readonly System.Drawing.Rectangle Overview=System.Drawing.Rectangle.FromLTRB(1376,150,1920,1008);
         internal static bool CursorBlocksCombat(int x,int y){
             return x>=1376 && y>=150 && !TypeCell(x,y);
+        }
+        // Stops any gesture. Only a held button also makes a frame unusable for
+        // watching: the camera or a window may be moving. Lost focus is not
+        // here, it ends the run.
+        static bool OperatorMouse(string issue){
+            return issue=="input_busy" || issue=="cursor_outside" || issue=="cursor_on_overview";
         }
         internal static void KeepTypeCursor(string order,Map args){
             if(CombatOrder(order) && Equals(args.Get("kind"),"left") && !args.ContainsKey("modifier") &&
@@ -632,24 +663,27 @@ namespace EveOS
             Frame=meta.Num("frameId",Frame+1,int.MaxValue);
             profile.Source=Frame;
             CombatFrameProfile.Mark("other");
+            if(local)PilotProgram.Verify(profile.ImageId==Frame,"combat_frame_mismatch");
+            else block=blocks[1].AsMap();
             if(live){
                 var cursor=meta["cursor"].AsMap();
                 frameCursor=cursor.Get("x") is int && cursor.Get("y") is int?
                     new System.Drawing.Point((int)cursor["x"],(int)cursor["y"]):(System.Drawing.Point?)null;
-                if(!Equals(meta.Get("dpi"),120) || !Equals(cursor.Get("insideClient"),true) ||
-                    !Equals(cursor.Get("leftPressed"),false) || !Equals(cursor.Get("rightPressed"),false) ||
+                if(!Equals(meta.Get("dpi"),120) ||
+                    !Equals(meta.Get("clientWidth"),1920) || !Equals(meta.Get("clientHeight"),1008)){
+                    ReleaseCombat();return "layout";
+                }
+                if(!Equals(cursor.Get("leftPressed"),false) || !Equals(cursor.Get("rightPressed"),false) ||
                     !Equals(cursor.Get("middlePressed"),false)){
                     ReleaseCombat();return "input_busy";
                 }
-                if(!Equals(meta.Get("clientWidth"),1920) || !Equals(meta.Get("clientHeight"),1008)){
-                    ReleaseCombat();return "layout";
+                if(!Equals(cursor.Get("insideClient"),true)){
+                    ReleaseCombat();return "cursor_outside";
                 }
                 if(CursorBlocksCombat(cursor.Num("x",0,1919),cursor.Num("y",0,1007))){
                     ReleaseCombat();return "cursor_on_overview";
                 }
             }
-            if(local)PilotProgram.Verify(profile.ImageId==Frame,"combat_frame_mismatch");
-            else block=blocks[1].AsMap();
             return null;
         }
         string SampleProfiled(Func<Map,Map> analyze,bool live,CombatFrameProfile profile,Func<System.Drawing.Bitmap,Map> local,CombatVision vision)
@@ -733,11 +767,11 @@ namespace EveOS
             if(Monitors!=null)audit(Monitors.Counts());
             audit("combat released");
         }
-        FlightPermit CheckCombatReady(bool mwd)
+        FlightPermit CheckCombatReady(bool mwd,bool watching=false)
         {
             var permit=link.Live;
             PilotProgram.Verify(permit!=null && permit.Used && !permit.Revoked && !link.Stopping &&
-                !failed && identified && observed && verified && !awaitingFrame && combat==null &&
+                !failed && identified && (watching || observed && verified && !awaitingFrame) && combat==null &&
                 policy.Dispatch && policy.Pilot("click") && policy.Pilot("shortcut") && (!mwd || policy.Pilot("press_key")),
                 "combat_denied");
             return permit;

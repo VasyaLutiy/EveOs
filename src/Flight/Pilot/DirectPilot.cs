@@ -67,7 +67,7 @@ namespace EveOS
                         PilotProgram.Verify(!stopped && !session.Halted && !session.ReleaseFailed &&
                             !session.LostControl && !token.IsCancellationRequested,"control_unavailable");
                         PilotProgram.Verify(directUsed==0 && !CombatScanActive,"combat_denied");
-                        PilotProgram.Verify(session.CurrentFull(session.DirectFrame),"fresh_full_frame_required");
+                        PilotProgram.Verify(MissionStage.Watching(request) || session.CurrentFull(session.DirectFrame),"fresh_full_frame_required");
                         int ms;
                         var order=MissionStage.AsyncBand(request,directOrder??"direct",session.DirectFrame,RolePolicy.Current,out ms);
                         var window=session.ScanDevice as EveWindow;
@@ -124,9 +124,11 @@ namespace EveOS
             if(Alert)return Denied("dscan_alert");
             if(scanTimer!=null)return Denied("dscan_running");
             if(stopped || session.Halted)return Denied("stopped");
-            if(!session.CurrentFull(session.DirectFrame))
+            // DirectMission takes its own window and FULL before any run.
+            bool watching=job!=null && job.Tracking;
+            if(!watching && !session.CurrentFull(session.DirectFrame))
                 return Denied("fresh_full_frame_required");
-            try {MissionStage.ValidateCombat(args,scope,session.DirectFrame);}
+            try {MissionStage.ValidateCombat(args,scope,watching?args.Num("frame",1,1):session.DirectFrame);}
             catch(Exception){
                 string target=args.Get("target") as string;
                 if(trace!=null){trace.Status="rejected";trace.Reason="combat_scope";trace.Stage="guard";}

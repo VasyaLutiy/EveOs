@@ -159,7 +159,7 @@ namespace EveOS
             if(track)args.Remove("target");
             Verify(Call(new Map(args){{"other",1}}).Str("status")=="rejected","unknown field");
             var bad=new Map(args);bad["frame"]=frame+1;
-            Verify(Call(bad).Str("status")=="rejected","bad FULL");
+            if(!track)Verify(Call(bad).Str("status")=="rejected","bad FULL");
             bad=new Map(args);bad["mwd"]=true;
             Verify(Call(bad).Str("status")=="rejected","MWD");
             var watch=Stopwatch.StartNew();
@@ -661,6 +661,7 @@ namespace EveOS
                         args.Where(a=>a.StartsWith("cruise=")).Select(a=>(int?)int.Parse(a.Substring(7))).FirstOrDefault(),
                         args.Select(ChaseSight.Propulsion).FirstOrDefault(p=>p.HasValue)??ChaseRule.Propulsion.Unknown);
                 else if(args.Contains("--contact"))ContactManeuvers();
+                else if(args.Contains("--watch"))OperatorMouse(args.Length>1?int.Parse(args[1]):-1);
                 else Trials(args.Contains("--long"));
 #endif
                 return 0;

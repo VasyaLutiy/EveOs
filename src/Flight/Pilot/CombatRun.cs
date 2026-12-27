@@ -55,7 +55,7 @@ namespace EveOS
                     "Otherwise use only for authorized combat tasks. ":
                     "For sustained range control within the current authorized task. Never during observation-only tasks. ")+
                 "Astero 317 only. On Huge a contact alone never grants movement. shieldPct is always null on Huge, expected and not a reason to stop. The operator watches shield. Read latest.huge.defence.shield.pct (plusMinus, reason if null). shieldArcWhitePct is approximate. "+
-                (trial?"": "From a fresh FULL frame omit target to track contacts even before an encounter. This grants no movement. At stopped read result.timing (buildCommit, age, gap, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. "+
+                (trial?"": "To track contacts even before an encounter omit target, no FULL frame is needed then. This grants no movement. The operator's mouse does not end such a run, but revokes an active order. A held button skips frames, see paused, skippedFrames and ageMs. With latest.cursorOnOverview=true rows are read, their order may be old. Focus loss ends the run. At stopped read result.timing (buildCommit, age, gap, skipped, cursorOnOverview, invalidCapture, layout, calibrationMissing, npcFrames) and result.effects. "+
                     "Within an authorized combat task, to request one W or E on a tracked hostile contact, exchange with new requestId, ifRevision, targetEpoch, basedOnFrame and change {objective:band,allowed:WE,contactRef}. Use contactRef from latest.overview.contacts, never a row or name. "+
                     "Then read maneuver. confirmed needs an observed mode change. On unconfirmed, contact_lost or inherited_mode_unverified reassess, never repeat automatically. input_closed means the live client accepts no reflex input yet. ")+
                 "Use objective band, allowed WE, mwd false. D-scan idle. "+
@@ -121,10 +121,16 @@ namespace EveOS
         internal readonly CombatRuns Jobs=new CombatRuns();
         CombatRun backgroundCombat;
 
+        // Without a target a run only watches: no input, its own frames, so it
+        // does not depend on what the caller has seen last.
+        internal static bool Watching(Map args){
+            return !args.ContainsKey("target") || Equals(args.Get("target"),TargetSelector.Target);
+        }
         internal static Map AsyncBand(Map args,string scope,int frame,RolePolicy policy,out int duration){
             var order=new Map(args);
             order.Remove("op");order.Remove("requestId");
             if(!order.ContainsKey("target"))order["target"]=TargetSelector.Target;
+            if(Watching(args))order["frame"]=frame=1;
             PilotProgram.Verify(order.Str("objective")=="band" &&
                 (order.Str("target")==TargetSelector.Target || !PveManeuver.IsGroup(order.Str("target"))) &&
                 !GroupOrder(scope),"band_only");
@@ -146,8 +152,9 @@ namespace EveOS
             var raw=Jobs.Call(args,request=>{
                 int ms;
                 var order=AsyncBand(request,link.MissionOrder,Frame,policy,out ms);
-                CheckCombatReady(false);
-                PilotProgram.Verify(fullCombatFrame && !trialUsed && channel.Current && !channel.ScanActive,"combat_denied");
+                bool watching=Watching(request);
+                CheckCombatReady(false,watching);
+                PilotProgram.Verify((watching || fullCombatFrame) && !trialUsed && channel.Current && !channel.ScanActive,"combat_denied");
                 PilotProgram.Verify(MissionClock==null || ReviewBudget(MissionClock())>=ms,"mission_deadline");
                 return new CombatRun(request,ms,false,r=>UnwrapMission(BackgroundMission(order,r)));
             });
@@ -172,14 +179,19 @@ namespace EveOS
     sealed class TrackingTiming
     {
         readonly List<long> ages=new List<long>(),gaps=new List<long>();
-        int invalidCapture,layout,calibrationMissing,npcFrames;
-        internal void Add(long age,long? gap,string reason,bool missing=false,bool npc=false){
+        int invalidCapture,layout,calibrationMissing,npcFrames,cursorFrames,busy,pauses;
+        long pausedMs,longestPause;
+        // The operator's mouse is neither a late frame nor a slow reader.
+        internal void Skip(){busy++;}
+        internal void Resume(long ms){pauses++;pausedMs+=ms;longestPause=Math.Max(longestPause,ms);}
+        internal void Add(long age,long? gap,string reason,bool missing=false,bool npc=false,bool cursor=false){
             ages.Add(age);
             if(gap.HasValue)gaps.Add(gap.Value);
             if(reason=="invalid_capture")invalidCapture++;
             if(reason=="layout")layout++;
             if(missing)calibrationMissing++;
             if(npc)npcFrames++;
+            if(cursor)cursorFrames++;
         }
         // Nearest rank. No interval exists until the second capture.
         static object Distribution(List<long> values){
@@ -194,7 +206,8 @@ namespace EveOS
             // checkout must not claim the current HEAD for an older binary.
             string stamp="$Format:%H$";
             return new {buildCommit=stamp.Length==40?stamp:null,age=Distribution(ages),
-                gap=Distribution(gaps),invalidCapture,layout,calibrationMissing,npcFrames};
+                gap=Distribution(gaps),invalidCapture,layout,calibrationMissing,npcFrames,cursorOnOverview=cursorFrames,
+                skipped=new {inputBusy=busy,pauses,totalMs=pausedMs,longestMs=longestPause}};
         }
     }
 
@@ -295,7 +308,7 @@ namespace EveOS
         internal string StopReason {get{lock(sync)return stop;}}
 
         internal CombatRun(Map args,int duration,bool passive,Func<CombatRun,Map> body){
-            tracking=!passive && (!args.ContainsKey("target") || Equals(args.Get("target"),TargetSelector.Target));
+            tracking=!passive && MissionStage.Watching(args);
             if(tracking)timing=new TrackingTiming();
             start=new Map(args);limit=duration;shadow=passive;execute=body;
             Receipt=Session.Report(new {state="accepted",run=Id,requestId=args.Str("requestId"),
@@ -343,6 +356,7 @@ namespace EveOS
             lock(sync)Finish(reason,final);
         }
         void Finish(string reason,Map final){
+            Resume(Now);
             result=final;finished=Now;
             if(timing!=null && result!=null)result["timing"]=timing.Report();
             if(stop==null)stop=reason;
@@ -386,11 +400,30 @@ namespace EveOS
             if(events.Count==64)events.Dequeue();
             events.Enqueue(new {seq=++seq,ms=Now,frameSeq=frame,capturedMs=captured,revision,kind,data});
         }
-        internal void Publish(int id,long at,object observation,string transition,string reason=null,
-            bool calibrationMissing=false,bool npc=false){
+        // A picture was taken and not read. Earlier data stays, its age grows.
+        string paused;
+        long pausedAt;
+        int skipped,pauseFrom;
+        internal void Skip(string reason,long at){
             lock(sync){
                 if(Done)return;
-                if(timing!=null)timing.Add(Now-at,captured<0?(long?)null:at-captured,reason,calibrationMissing,npc);
+                if(paused==null){paused=reason;pausedAt=at;pauseFrom=skipped;}
+                skipped++;
+                if(timing!=null)timing.Skip();
+            }
+        }
+        void Resume(long at){
+            if(paused==null)return;
+            if(timing!=null)timing.Resume(at-pausedAt);
+            Event("observation_skipped",new {reason=paused,frames=skipped-pauseFrom,sinceMs=pausedAt,ms=at-pausedAt});
+            paused=null;
+        }
+        internal void Publish(int id,long at,object observation,string transition,string reason=null,
+            bool calibrationMissing=false,bool npc=false,bool cursorOnOverview=false){
+            lock(sync){
+                if(Done)return;
+                if(timing!=null)timing.Add(Now-at,captured<0 || paused!=null?(long?)null:at-captured,reason,calibrationMissing,npc,cursorOnOverview);
+                Resume(at);
                 if(captured>=0)maxGap=Math.Max(maxGap,at-captured);
                 frame=id;captured=at;latest=observation;count++;
                 if(transition!=signature){signature=transition;Event("observation",observation);}
@@ -428,7 +461,8 @@ namespace EveOS
                     exchanges,distinctFramesRead=distinct,
                     changePending=pending,elapsedMs=Done?finished:Now,limitMs=limit,frameSeq=frame,
                     capturedMs=captured<0?(long?)null:captured,ageMs=captured<0?(long?)null:Now-captured,
-                    samples=count,maxGapMs=maxGap,latest,maneuver,after,through=seq,lost=Math.Max(0,oldest-after),
+                    samples=count,skippedFrames=skipped,paused=paused==null?null:new {reason=paused,sinceMs=Now-pausedAt},
+                    maxGapMs=maxGap,latest,maneuver,after,through=seq,lost=Math.Max(0,oldest-after),
                     events=events.Skip(Math.Max(0,after-oldest)).ToArray(),result};
             }
             return Session.Report(snapshot,false);
