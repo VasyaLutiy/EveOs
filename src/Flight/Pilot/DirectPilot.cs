@@ -55,11 +55,21 @@ namespace EveOS
                 scope+"Use frameId from a new full screenshot as frame. D-scan must be idle. ",directOrder)});
             if(!MissionStage.GroupOrder(directOrder))
                 permitted=permitted.Concat(new[]{MissionStage.AsyncTool("combat_reflex_async",directOrder)});
+#if REFLEX_PILOT
+            if(directOrder==null)permitted=permitted.Concat(new[]{FightTool()});
+#endif
             return new {tools=permitted.ToArray()};
         }
         readonly CombatRuns directJobs=new CombatRuns();
         // Status and stop must never queue behind the worker's outer capture lock.
-        object DirectDispatch(string name,Map args,CancellationToken token,CallTrace trace,long received){
+        internal object DirectDispatch(string name,Map args,CancellationToken token,CallTrace trace,long received){
+#if REFLEX_PILOT
+            var fighting=fight;
+            if(fighting!=null && !fighting.Done){
+                if(stopped || session.Halted || token.IsCancellationRequested)return Denied("stopped");
+                return FightBeside(fighting,name,args);
+            }
+#endif
             if(name=="combat_reflex_async"){
                 if(!DirectAllowed || MissionStage.GroupOrder(directOrder))return Denied("combat_denied");
                 return directJobs.Call(args,request=>{

@@ -10,13 +10,18 @@ $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
 Push-Location (Join-Path $PSScriptRoot '..\..\..')
 try {
-    # Only one build may open the live client to the reflex.
+    # The show and DirectPilot may open the live client to the reflex, each in its
+    # own way. DirectPilot only for a blueprint and only when started with --blueprint.
     $open=@($targets | Where-Object {($_.Args -join ' ') -match 'REFLEX_SHOW'})
     if($open.Count -ne 1 -or $open[0].Entry -ne 'cmd_runners\flight\Show-Reflex.cmd'){throw "REFLEX_SHOW in: $($open.Entry)"}
     $set=@(Get-ChildItem src,tools -Recurse -Filter *.cs | Select-String -Pattern 'ShowOpen\s*=[^=]' | ForEach-Object {$_.Path | Split-Path -Leaf} | Sort-Object -Unique)
-    if("$set" -ne 'ReflexShow.cs'){throw "ShowOpen is set in: $set"}
+    if("$set" -ne 'BlueprintTool.cs ReflexShow.cs'){throw "ShowOpen is set in: $set"}
+    $pilot=@($targets | Where-Object {($_.Args -join ' ') -match 'REFLEX_PILOT'})
+    if($pilot.Count -ne 1 -or $pilot[0].Entry -ne 'cmd_runners\build\build-pilot.cmd'){throw "REFLEX_PILOT in: $($pilot.Entry)"}
+    $set=@(Get-ChildItem src,tools -Recurse -Filter *.cs | Select-String -Pattern 'FightOpen\s*=[^=]' | ForEach-Object {$_.Line.Trim()})
+    if("$set" -ne 'server.FightOpen=blueprint;'){throw "FightOpen is set by: $set"}
     $all=[Reflection.BindingFlags]'Instance,Static,Public,NonPublic'
-    foreach($entry in 'cmd_runners\build\build-pilot.cmd','cmd_runners\flight\Run-Flight.cmd','cmd_runners\flight\Run-Pilot.cmd'){
+    foreach($entry in 'cmd_runners\flight\Run-Flight.cmd','cmd_runners\flight\Run-Pilot.cmd'){
         $one=@($targets | Where-Object {$_.Entry -eq $entry})
         if(!$one.Count){throw "Missing $entry"}
         $exe="bin\ShowClosed-$PID-$([IO.Path]::GetFileNameWithoutExtension($entry)).exe"
@@ -59,7 +64,7 @@ try {
 
     if(!$Record){'SKIP the flight on the simulator: give -Record';return}
     $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}
-    & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS /main:EveOS.ReflexShowTests /out:bin\ReflexShowTests.exe @test "$PSScriptRoot\ReflexShowTests.cs"
+    & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS /main:EveOS.ReflexShowTests /out:bin\ReflexShowTests.exe @test "$PSScriptRoot\ShowClient.cs" "$PSScriptRoot\ReflexShowTests.cs"
     if($LASTEXITCODE){throw 'Test build failed'}
     & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Cards.Count){(Resolve-Path $Cards).ProviderPath -join '|'}else{'-'}) $(if($Only){$Only}else{'-'}) $(if($Group){(Resolve-Path $Group).ProviderPath}else{'-'})
     if($LASTEXITCODE){throw 'Reflex show tests failed'}

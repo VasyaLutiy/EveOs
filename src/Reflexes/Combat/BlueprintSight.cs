@@ -110,6 +110,9 @@ namespace EveOS
         // gives orders meanwhile.
         internal void Given(){given=target;givenSeen=leftOrder=false;offs=0;unsureAt=null;}
 
+        // Beside a pilot another range of the client is told and flown, not refused.
+        internal bool AnySetting {get;set;}
+        bool Fits(int metres){return AnySetting || plan.Inside(metres);}
         // tolerant: another fit is told, but does not take the hands away.
         readonly bool tolerant;
         internal BlueprintSight(Blueprint b,ShipPassport passport,long untilMs=long.MaxValue,bool forgive=false){
@@ -172,7 +175,7 @@ namespace EveOS
             if(!oddAt.HasValue)looked=at;
             r.Stop=at>=until?"time_over":o.Capsule?"capsule":null;
             r.NoHands=Passport=="stale" && !tolerant?"passport_stale":!target.HasValue?"no_target":v.Issue;
-            if(SettingM.HasValue && !plan.Inside(SettingM.Value))r.Blocked=new Dictionary<string,string>{{Blueprint.ManeuverAction,"setting_outside_corridor"}};
+            if(SettingM.HasValue && !Fits(SettingM.Value))r.Blocked=new Dictionary<string,string>{{Blueprint.ManeuverAction,"setting_outside_corridor"}};
             return v;
         }
 
@@ -205,7 +208,8 @@ namespace EveOS
         void Assign(string by,View v){
             target=++Assignments;enemy=null;lastM=null;orderedAt=null;v.Assigned=by;otherBefore=false;
             given=null;unsureAt=null;kin=null;placed=false;endedAt=null;Settled();
-            if(!plan.Group || by=="start")return;
+            // After a lull too the screen may still tell of the last one.
+            if(!plan.Group || by=="start" && Assignments==1)return;
             leftOrder=true;offs=0;
             // The drive works on the ship itself, the others on a target.
             foreach(Module m in Enum.GetValues(typeof(Module)))if(m!=Module.Propulsion)leftOn[m]=0;
@@ -357,7 +361,7 @@ namespace EveOS
                 // One line of the tactical grid through a name spoils it once.
                 other=v.OrderOn=="other";
                 if(other && !otherBefore)v.OrderOn="unknown";
-                active=v.OrderOn=="other"?0:v.OrderOn!="target" || !v.OrderRangeM.HasValue?(double?)null:plan.Inside(v.OrderRangeM.Value)?1:0;
+                active=v.OrderOn=="other"?0:v.OrderOn!="target" || !v.OrderRangeM.HasValue?(double?)null:Fits(v.OrderRangeM.Value)?1:0;
                 // In a group an order that nobody can place is given anew.
                 if(!plan.Group || v.OrderOn!="unknown" || other)unsureAt=null;
                 else if(at-(unsureAt=unsureAt??at)>=LossMs)active=0;

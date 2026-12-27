@@ -6,7 +6,6 @@ using Act=EveOS.Blueprint.Act;
 using Condition=EveOS.RuleTable.Condition;
 using Module=EveOS.Blueprint.Module;
 using Op=EveOS.RuleTable.Op;
-using Refusal=EveOS.Blueprint.Refusal;
 using Rule=EveOS.Blueprint.Rule;
 using Signal=EveOS.Blueprint.Signal;
 
@@ -20,44 +19,44 @@ namespace EveOS
     {
         internal const double LongestHoldS=60,LongestCooldownS=600;
 
-        internal static Refusal[] Refusals(Blueprint b,ShipPassport ship){
-            var no=new List<Refusal>();
+        internal static Blueprint.Refusal[] Refusals(Blueprint b,ShipPassport ship){
+            var no=new List<Blueprint.Refusal>();
             if(ship.Name!=null && !String.Equals(ship.Name,b.Ship,StringComparison.OrdinalIgnoreCase))
-                no.Add(new Refusal("other_ship","ship",b.Ship+" / "+ship.Name));
+                no.Add(new Blueprint.Refusal("other_ship","ship",b.Ship+" / "+ship.Name));
             Corridor(b,ship,no);
             foreach(var r in b.Rules)CheckRule(r,ship,no);
             // The circle of a rule that is wrong by itself says nothing.
             if(no.Count==0){
                 string circle=Circle(b.Rules);
-                if(circle!=null)no.Add(new Refusal(circle=="?"?"too_complex":"rules_in_circle","rules",circle=="?"?null:circle));
+                if(circle!=null)no.Add(new Blueprint.Refusal(circle=="?"?"too_complex":"rules_in_circle","rules",circle=="?"?null:circle));
             }
             return no.ToArray();
         }
         // Accepted, but worth a word to the operator.
-        internal static Refusal[] Notes(Blueprint b,ShipPassport ship){
-            var all=new List<Refusal>();
-            if(ship.Name==null)all.Add(new Refusal("ship_not_compared","ship",b.Ship));
-            foreach(var w in ship.MainWeapons.Where(w=>b.MaxM>w.FullM))all.Add(new Refusal("beyond_full_range","maneuver.corridor_max_m",w.Label+", "+M(w.FullM.Value)));
-            foreach(var w in ship.MainWeapons.Where(w=>b.MinM<w.MinM))all.Add(new Refusal("below_minimum_range","maneuver.corridor_min_m",w.Label+", "+M(w.MinM.Value)));
+        internal static Blueprint.Refusal[] Notes(Blueprint b,ShipPassport ship){
+            var all=new List<Blueprint.Refusal>();
+            if(ship.Name==null)all.Add(new Blueprint.Refusal("ship_not_compared","ship",b.Ship));
+            foreach(var w in ship.MainWeapons.Where(w=>b.MaxM>w.FullM))all.Add(new Blueprint.Refusal("beyond_full_range","maneuver.corridor_max_m",w.Label+", "+M(w.FullM.Value)));
+            foreach(var w in ship.MainWeapons.Where(w=>b.MinM<w.MinM))all.Add(new Blueprint.Refusal("below_minimum_range","maneuver.corridor_min_m",w.Label+", "+M(w.MinM.Value)));
             return all.ToArray();
         }
 
         static Signal Of(Condition c){return Blueprint.Named(c.Signal);}
         static string M(double m){return m.ToString("0.###",CultureInfo.InvariantCulture)+" m";}
-        static void Corridor(Blueprint b,ShipPassport ship,List<Refusal> no){
-            if(b.MinM>=b.MaxM)no.Add(new Refusal("corridor_empty","maneuver",M(b.MinM)+" / "+M(b.MaxM)));
-            else if(!b.Inside(b.ClientRangeM))no.Add(new Refusal("setting_outside_corridor","maneuver.client_range_m",M(b.ClientRangeM)));
+        static void Corridor(Blueprint b,ShipPassport ship,List<Blueprint.Refusal> no){
+            if(b.MinM>=b.MaxM)no.Add(new Blueprint.Refusal("corridor_empty","maneuver",M(b.MinM)+" / "+M(b.MaxM)));
+            else if(!b.Inside(b.ClientRangeM))no.Add(new Blueprint.Refusal("setting_outside_corridor","maneuver.client_range_m",M(b.ClientRangeM)));
             // The step the pilot does in the client must be the one the rules
             // rely on, in numbers.
             var steps=b.Preflight.Where(s=>s.Setting==b.Maneuver).ToArray();
-            if(steps.Length==0)no.Add(new Refusal("setting_missing","preflight",Blueprint.Code(b.Maneuver)+" "+M(b.ClientRangeM)));
-            foreach(var s in steps.Where(s=>s.Metres!=b.ClientRangeM))no.Add(new Refusal("setting_differs","preflight",M(s.Metres.Value)+" / "+M(b.ClientRangeM)));
+            if(steps.Length==0)no.Add(new Blueprint.Refusal("setting_missing","preflight",Blueprint.Code(b.Maneuver)+" "+M(b.ClientRangeM)));
+            foreach(var s in steps.Where(s=>s.Metres!=b.ClientRangeM))no.Add(new Blueprint.Refusal("setting_differs","preflight",M(s.Metres.Value)+" / "+M(b.ClientRangeM)));
 
-            if(ship.Weapons==null || ship.MainWeapons.Length==0)no.Add(new Refusal("passport_lacks","maneuver.corridor_max_m","weapons"));
-            else foreach(var w in ship.Weapons.Where(w=>w.Lack!=null))no.Add(new Refusal("passport_lacks","maneuver.corridor_max_m",w.Label+": "+w.Lack));
-            foreach(var w in ship.MainWeapons.Where(w=>b.MaxM>w.LimitM))no.Add(new Refusal("beyond_weapon","maneuver.corridor_max_m",w.Label+", "+M(w.LimitM.Value)));
-            if(!ship.LockRangeM.HasValue)no.Add(new Refusal("passport_lacks","maneuver.corridor_max_m","lockRangeM"));
-            else if(b.MaxM>ship.LockRangeM)no.Add(new Refusal("beyond_lock","maneuver.corridor_max_m",M(ship.LockRangeM.Value)));
+            if(ship.Weapons==null || ship.MainWeapons.Length==0)no.Add(new Blueprint.Refusal("passport_lacks","maneuver.corridor_max_m","weapons"));
+            else foreach(var w in ship.Weapons.Where(w=>w.Lack!=null))no.Add(new Blueprint.Refusal("passport_lacks","maneuver.corridor_max_m",w.Label+": "+w.Lack));
+            foreach(var w in ship.MainWeapons.Where(w=>b.MaxM>w.LimitM))no.Add(new Blueprint.Refusal("beyond_weapon","maneuver.corridor_max_m",w.Label+", "+M(w.LimitM.Value)));
+            if(!ship.LockRangeM.HasValue)no.Add(new Blueprint.Refusal("passport_lacks","maneuver.corridor_max_m","lockRangeM"));
+            else if(b.MaxM>ship.LockRangeM)no.Add(new Blueprint.Refusal("beyond_lock","maneuver.corridor_max_m",M(ship.LockRangeM.Value)));
         }
 
         // Null when the ship has it, else why not.
@@ -67,14 +66,14 @@ namespace EveOS
         }
         internal static ShipPassport.Hold Kind(Module m){return m==Module.Web?ShipPassport.Hold.Web:ShipPassport.Hold.Scrambler;}
 
-        static void CheckRule(Rule r,ShipPassport ship,List<Refusal> no){
+        static void CheckRule(Rule r,ShipPassport ship,List<Blueprint.Refusal> no){
             string at="rules."+r.Id;
-            if(r.HoldS<0 || r.HoldS>LongestHoldS)no.Add(new Refusal("bad_time",at+".hold_s","0–"+LongestHoldS));
+            if(r.HoldS<0 || r.HoldS>LongestHoldS)no.Add(new Blueprint.Refusal("bad_time",at+".hold_s","0–"+LongestHoldS));
             // Shorter than a gesture is no pause at all.
-            if(r.CooldownS<Blueprint.GestureMs/1000.0 || r.CooldownS>LongestCooldownS)no.Add(new Refusal("bad_time",at+".cooldown_s",Blueprint.GestureMs/1000.0+"–"+LongestCooldownS));
+            if(r.CooldownS<Blueprint.GestureMs/1000.0 || r.CooldownS>LongestCooldownS)no.Add(new Blueprint.Refusal("bad_time",at+".cooldown_s",Blueprint.GestureMs/1000.0+"–"+LongestCooldownS));
             foreach(var m in r.When.Where(c=>Of(c).Of.HasValue).Select(c=>Of(c).Of.Value).Concat(r.Module.HasValue?new[]{r.Module.Value}:new Module[0]).Distinct()){
                 string absent=Absent(m,ship);
-                if(absent!=null)no.Add(new Refusal(absent,at,Blueprint.Code(m)));
+                if(absent!=null)no.Add(new Blueprint.Refusal(absent,at,Blueprint.Code(m)));
             }
             foreach(var c in r.When){
                 var s=Of(c);
@@ -82,17 +81,17 @@ namespace EveOS
                 string code=s.Binary?c.Op!=Op.Equal || c.Value!=0 && c.Value!=1?"not_binary":null:
                     c.Op==Op.Equal?"exact_number":c.Value<s.Min || c.Value>s.Max?"out_of_bounds":
                     c.Value<=s.Floor?"below_readable":s.AtLeast && !up?"count_not_complete":null;
-                if(code!=null)no.Add(new Refusal(code,at,c+(code=="below_readable"?", > "+s.Floor:"")));
+                if(code!=null)no.Add(new Blueprint.Refusal(code,at,c+(code=="below_readable"?", > "+s.Floor:"")));
             }
-            foreach(var g in r.When.GroupBy(c=>c.Signal).Where(g=>new Span(g).Empty))no.Add(new Refusal("never_true",at,String.Join(" & ",g)));
+            foreach(var g in r.When.GroupBy(c=>c.Signal).Where(g=>new Span(g).Empty))no.Add(new Blueprint.Refusal("never_true",at,String.Join(" & ",g)));
             var far=new Span(r.When.Where(c=>Of(c)==Blueprint.Distance));
-            if(ship.LockRangeM.HasValue && far.Lo>=ship.LockRangeM)no.Add(new Refusal("target_beyond_lock",at,far.Lo+" / "+M(ship.LockRangeM.Value)));
+            if(ship.LockRangeM.HasValue && far.Lo>=ship.LockRangeM)no.Add(new Blueprint.Refusal("target_beyond_lock",at,far.Lo+" / "+M(ship.LockRangeM.Value)));
             var state=r.Act==Act.OrderManeuver?Blueprint.Ordered:r.Module.HasValue?Blueprint.Active(r.Module.Value):null;
-            if(state!=null && r.When.Any(c=>Of(c)==state && c.Value==(r.Act==Act.ModuleOff?0:1)))no.Add(new Refusal("changes_nothing",at,state.Name));
+            if(state!=null && r.When.Any(c=>Of(c)==state && c.Value==(r.Act==Act.ModuleOff?0:1)))no.Add(new Blueprint.Refusal("changes_nothing",at,state.Name));
             if(r.Act==Act.ModuleOn && r.Module!=Module.Propulsion && Absent(r.Module.Value,ship)==null){
                 int? reach=ship.Held(Kind(r.Module.Value)).RangeM;
-                if(!reach.HasValue)no.Add(new Refusal("passport_lacks",at,Blueprint.Code(r.Module.Value)+": rangeM"));
-                else if(far.Hi>reach)no.Add(new Refusal("beyond_module",at,(double.IsInfinity(far.Hi)?"—":M(far.Hi))+" / "+M(reach.Value)));
+                if(!reach.HasValue)no.Add(new Blueprint.Refusal("passport_lacks",at,Blueprint.Code(r.Module.Value)+": rangeM"));
+                else if(far.Hi>reach)no.Add(new Blueprint.Refusal("beyond_module",at,(double.IsInfinity(far.Hi)?"—":M(far.Hi))+" / "+M(reach.Value)));
             }
         }
 

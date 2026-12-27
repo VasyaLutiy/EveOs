@@ -1,0 +1,293 @@
+#if !AUTHORITY_TESTS || !DIRECT_GUARD_TESTS
+#error Only for the offline Demo builds.
+#endif
+// Each test uses only a part of the client.
+#pragma warning disable 0649
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+namespace EveOS
+{
+    // The virtual client of the show. Every pixel is cut from one local
+    // recording of a real fight, the client only decides which piece is shown:
+    // caption, speed, module icons, the row and the card of the only enemy.
+    // It obeys nothing but the keys and clicks that reach the simulator. A group
+    // is put together from the same pieces: a row and a card for each enemy, all
+    // with one name. No recording shows several cards of a group on black space.
+    sealed class ShowClient : IDisposable
+    {
+        // Frame of the recording and the number a person reads in it.
+        static readonly int[,] rowAt={{555,32000},{561,31000},{571,30000},{577,29000},{582,28000},{586,27000},{590,26000},{594,25000},{597,24000},{598,23000},
+            {600,22000},{602,21000},{603,20000},{605,19000},{607,18000},{610,17000},{612,16000},{613,15000},{615,14000},{617,13000},{618,12000},{620,11000},
+            {621,9837},{622,8896},{623,7970},{1190,7892},{1183,7775},{1173,7551},{1199,7147},{1202,6830},{1204,6499},{1207,6168},{1211,5702},{1213,5427},
+            {1140,5187},{769,4837},{767,4545},{766,4235},{631,3890},{634,3758},{645,3462},{648,3232},{651,2971},{654,2689}};
+        static readonly int[,] cardAt={{555,32000},{564,31000},{575,30000},{580,29000},{584,28000},{590,27000},{592,26000},{594,25000},{598,24000},{600,23000},
+            {602,21000},{605,19000},{608,18000},{611,17000},{613,16000},{615,14000},{618,13000},{620,11000},{624,8871},{1188,7878},{1182,7695},{1198,7476},
+            {1200,7199},{1203,6890},{1204,6564},{1206,6237},{1211,5921},{1213,5626},{1215,5364},{1140,5184},{769,4408},{765,3792},{762,3188},{760,2601}};
+        static readonly int[,] radialAt={{555,-217},{567,-358},{573,-513},{586,-619},{611,-1497},{613,-1704},{623,-1746},{1140,8},{1178,-43},{1165,563},{753,494}};
+        static readonly int[,] ownAt={{555,0},{568,42},{570,129},{571,170},{572,212},{573,243},{575,285},{577,324},{579,347},{582,373},{588,400},{600,415},
+            {1155,432},{1156,604},{1157,728},{1159,1183},{1160,1339},{1162,1522},{1164,1678},{1168,1778},{1178,1829}};
+        static readonly int[] losing={555,641,654,659,686,691,707,728,734,766,768,881,905,918,957};
+        const int Pace=380,MwdMs=10000;
+        static readonly Rectangle Caption=new Rectangle(170,45,310,70),Speed=new Rectangle(76,332,58,28),
+            Distance=new Rectangle(30,215,64,19),Speeds=new Rectangle(325,215,215,19),CardText=new Rectangle(45,108,95,20),Card=new Rectangle(45,0,95,130);
+        static readonly Point Portrait=new Point(1469,38);
+
+        // One of a group. The active one lives in RangeM and ClosingMps.
+        internal sealed class Foe {internal double RangeM;internal bool Row=true;internal long? RowEnds;}
+        // Cards from the right, null is the gap a dead one leaves for a moment.
+        internal readonly List<Foe> Slots=new List<Foe>(),Rows=new List<Foe>();
+        internal Foe Target,Selected;
+        long? gapEnds,captionEnds;
+        // The caption or the web of a dead target that will not go away.
+        internal bool CaptionStays,WebStays;
+        // The modules the blueprint uses. The enemy runs once they are all on.
+        internal string Needs="24";
+        internal void Group(params double[] ranges){
+            foreach(double m in ranges){var f=new Foe{RangeM=m};Slots.Add(f);Rows.Add(f);}
+            Target=Selected=Slots[0];RangeM=Target.RangeM;
+        }
+        // Next picture: the client has another active card.
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<Action> Next=new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        void Activate(Foe f){Target.RangeM=RangeM;Target=f;if(f!=null)RangeM=f.RangeM;}
+        // As recorded: the card goes at once or leaves a gap, the row goes up to
+        // 1.3 s before or .8 s after it. Then the caption goes with the row.
+        internal void Kill(Foe f,bool gap=false,bool rowFirst=false){
+            Next.Enqueue(()=>{
+                f.RowEnds=Now+(rowFirst?0:800);
+                bool active=f==Target;
+                Action card=()=>{
+                    int i=Slots.IndexOf(f);
+                    if(gap){Slots[i]=null;gapEnds=Now+1200;}else Slots.RemoveAt(i);
+                    if(!active)return;
+                    Activate(Slots.FirstOrDefault(x=>x!=null)??new Foe{RangeM=RangeM});
+                    Selected=null;scrambler=null;if(!WebStays)web=null;
+                };
+                if(active && !CaptionStays)captionEnds=f.RowEnds;
+                if(rowFirst)later=new KeyValuePair<long,Action>(Now+1000,card);else card();
+            });
+        }
+        KeyValuePair<long,Action> later;
+        internal void Choose(Foe f){Next.Enqueue(()=>{Activate(f);Selected=f;});}
+        internal void Unlock(){Next.Enqueue(()=>Slots.Clear());}
+        internal int Slot {get{return Target==null?0:Math.Max(0,Slots.IndexOf(Target));}}
+
+        readonly string root;
+        readonly Dictionary<string,Bitmap> cache=new Dictionary<string,Bitmap>();
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        internal readonly Demo Panel=new Demo{Width=1920,Height=1008,TestDpi=120};
+        // What was pressed and when, counted from the birth of the client.
+        internal readonly List<KeyValuePair<long,string>> Log=new List<KeyValuePair<long,string>>();
+        internal Action<string> Pressed;
+        internal long Now {get{return clock.ElapsedMilliseconds;}}
+
+        // The world.
+        internal double RangeM=31000,OwnMps,ClosingMps=217;
+        internal bool Ordered,Obeys=true,Escapes,Locked=true,OtherCard,Second,Falling,Empty,Orbit30,BlindCard;
+        // The operator may move the Overview window down.
+        internal int LowerPx;
+        // A window over the cards and Overview.
+        internal volatile bool Covered;
+        internal string Dead="";
+        // One spoilt picture: "crowd", "blank" or "cards".
+        internal string Spoil;
+        long? mwd,scrambler,web,away,falling;
+        int escapes;
+        long last;
+        bool coasts;
+
+        // Cards of two other recordings, with whatever stood below the distance:
+        // a number of the tactical grid, and the icon the client draws there for
+        // a module that works on the target.
+        readonly string[] cards;
+        static readonly int[,] scavenger={{1,27000},{2,25000},{4,24000},{8,23000},{14,22000},{19,21000},{21,19000},{23,18000},{24,16000},{28,15000},
+            {29,13000},{31,12000},{33,9959},{36,8428},{38,6995},{39,5737},{41,4794},{44,4373}},
+            webbed={{44,9602},{51,9264},{55,8933},{57,8550},{59,8133},{62,7695},{66,7244},{68,6787},{70,6328},{72,5871},{76,5420},{77,4978},{79,4550},{81,4144}};
+        // How long one capture takes. The live client is slower than this one.
+        internal int CaptureMs;
+        internal ShowClient(string folder,string[] other){
+            root=folder;cards=other;
+            Panel.Hand(1200,300);
+            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
+            Panel.AfterEffect=Feel;
+        }
+        void Feel(string kind,int code){
+            string what=null;
+            if(kind=="key.down" && Panel.Held(18) && code>=112 && code<=115){
+                what="Alt+F"+(code-111);
+                if(Dead.IndexOf((char)('0'+code-111))<0){
+                    if(code==112)mwd=mwd??Now;
+                    if(code==113 && RangeM<9000)scrambler=scrambler??Now;
+                    if(code==115 && RangeM<10000)web=web??Now;
+                }
+            }
+            // The drone keys of the pilot.
+            if(kind=="key.down" && (code==70 || code==82) && Panel.Held(16))what="Shift+"+(char)code;
+            if(kind=="button.down" && Panel.Held(17)){
+                // Ctrl and a click on a row lock that enemy.
+                int row=(Panel.Cursor.Y-215)/19;
+                what="Ctrl+row "+row;
+                Next.Enqueue(()=>{
+                    var f=Rows.OrderBy(x=>x.RangeM).ElementAtOrDefault(row);
+                    if(f==null || Slots.Contains(f))return;
+                    bool first=Slots.Count==0;
+                    Slots.Add(f);
+                    if(first){Activate(f);Selected=f;}
+                });
+            }
+            else if(kind=="button.down"){
+                var c=Panel.Cursor;
+                bool card=Math.Abs(c.X-Portrait.X+88*Slot)<12 && Math.Abs(c.Y-Portrait.Y)<12;
+                what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":"nothing");
+                if(what=="W+card" && Locked && Obeys){Ordered=true;captionEnds=null;Selected=Target;}
+            }
+            if(what!=null)lock(Log)Log.Add(new KeyValuePair<long,string>(Now,what));
+            if(Pressed!=null)Pressed(what??kind+" "+code);
+        }
+        internal string Sent {get{lock(Log)return String.Join(" ",Log.Select(x=>x.Value));}}
+        internal long[] At(string what){lock(Log)return Log.Where(x=>x.Value==what).Select(x=>x.Key).ToArray();}
+
+        // The enemy comes, is held at about 5 km and, when told so, slips away
+        // past the ship: out of reach of web and scrambler, and stays there
+        // until the drive runs again.
+        void Live(){
+            long now=Now;
+            double s=(now-last)/1000.0;
+            last=now;
+            if(mwd.HasValue && now-mwd>MwdMs)mwd=null;
+            Action change;
+            while(Next.TryDequeue(out change))change();
+            if(later.Value!=null && now>=later.Key){later.Value();later=new KeyValuePair<long,Action>();}
+            if(now>=gapEnds){Slots.RemoveAll(x=>x==null);gapEnds=null;}
+            if(now>=captionEnds){Ordered=false;coasts=true;captionEnds=null;}
+            Rows.RemoveAll(f=>now>=f.RowEnds);
+            double wish=!Ordered?coasts?415:0:mwd.HasValue?1829:415;
+            OwnMps+=Math.Max(-900*s,Math.Min((mwd.HasValue?900:200)*s,wish-OwnMps));
+            if(Escapes && escapes==0 && Needs.All(c=>c=='2'?now-scrambler>4000:now-web>4000)){away=now;escapes++;}
+            if(away.HasValue && mwd.HasValue && mwd>away)away=null;
+            ClosingMps=away.HasValue?(RangeM<12500?-1000:43):RangeM<=5200?0:!Ordered?217:mwd.HasValue?1746:619;
+            RangeM-=ClosingMps*s;
+            if(RangeM>9000)scrambler=null;
+            if(RangeM>10000)web=null;
+            if(Falling)falling=falling??now;
+        }
+        static int Near(int[,] t,double v){
+            return t[Enumerable.Range(0,t.GetLength(0)).OrderBy(i=>Math.Abs(t[i,1]-v)).First(),0];
+        }
+        // The icon of a running module lives, so its frames are played in turn.
+        int Phase(long? since,int from,int to){return since.HasValue?from+(int)((Now-since.Value)/Pace)%(to-from+1):555;}
+        Bitmap Strip(string folder,int frame){
+            string name=Path.Combine(folder,frame.ToString("0000")+"-1.png");
+            Bitmap b;
+            if(!cache.TryGetValue(name,out b))cache[name]=b=new Bitmap(name);
+            return b;
+        }
+        Bitmap Part(int frame,int part){
+            string name=frame.ToString("0000")+"-"+part+".png";
+            Bitmap b;
+            if(!cache.TryGetValue(name,out b))cache[name]=b=new Bitmap(Path.Combine(root,name));
+            return b;
+        }
+        void Put(Graphics g,int frame,int part,Rectangle from,int dx=0,int dy=0){
+            var origin=part==2?ChaseSight.PanelArea:HugePanelReader.ShipArea;
+            g.DrawImage(Part(frame,part),new Rectangle(origin.X+from.X+dx,origin.Y+from.Y+dy,from.Width,from.Height),from.X,from.Y,from.Width,from.Height,GraphicsUnit.Pixel);
+        }
+        static Rectangle Icon(int slot){return new Rectangle(361+(int)Math.Round((slot-1)*53.4),256,53,58);}
+        Bitmap Draw(){
+            Live();
+            string spoil=Interlocked.Exchange(ref Spoil,null);
+            var board=new Bitmap(1920,1008);
+            using(var g=Graphics.FromImage(board)){
+                g.Clear(Color.Black);
+                // 1140: the table with the enemy in front, one card. 550: before the lock.
+                Put(g,Locked?1140:550,2,new Rectangle(0,0,544,610));
+                if(Target!=null)Pack(g,board,spoil);
+                else{
+                    Put(g,Near(rowAt,RangeM),2,Distance);
+                    Put(g,Near(radialAt,-ClosingMps),2,Speeds);
+                }
+                if(Locked && Target==null){
+                    if(cards==null)Put(g,Near(cardAt,RangeM),2,CardText);
+                    else g.DrawImage(web.HasValue || scrambler.HasValue?Strip(cards[1],Near(webbed,RangeM)):Strip(cards[0],Near(scavenger,RangeM)),new Rectangle(1420,0,100,140),480,0,100,140,GraphicsUnit.Pixel);
+                    // The client draws a working module right below the distance.
+                    if(cards==null && (web.HasValue || scrambler.HasValue))
+                        Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16));
+                    if(BlindCard)g.FillRectangle(Brushes.Black,1420,108,100,32);
+                    if(OtherCard){Put(g,1140,2,Card,-88);g.FillRectangle(Brushes.Black,1376+45,0,95,130);}
+                }
+                if(Second || spoil=="crowd")Put(g,1140,2,new Rectangle(0,215,544,19),0,19);
+                if(LowerPx>0)using(var table=board.Clone(new Rectangle(1376,141,544,440),board.PixelFormat)){
+                    g.FillRectangle(Brushes.Black,1376,141,544,LowerPx);
+                    g.DrawImage(table,new Rectangle(1376,141+LowerPx,544,440),0,0,544,440,GraphicsUnit.Pixel);
+                }
+                // The shield of the recording, played fast: 100 % to 69 %.
+                int hud=falling.HasValue?losing[Math.Min(losing.Length-1,(int)((Now-falling.Value)/200))]:555;
+                Put(g,hud,3,new Rectangle(0,0,640,406));
+                // Painted, not recorded: nine tenths of the shield arc are gone.
+                if(Empty){
+                    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    foreach(var ring in new[]{new{R=64f,Width=10f,Ink=Color.FromArgb(51,4,4)},new{R=73f,Width=8.5f,Ink=Color.FromArgb(125,41,44)}})
+                        using(var lost=new Pen(ring.Ink,ring.Width))g.DrawArc(lost,844-ring.R,888-ring.R,2*ring.R,2*ring.R,237,78);
+                }
+                if(Ordered && Orbit30)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Orbit-hud.png"))
+                    g.DrawImage(other,new Rectangle(620+Caption.X,602+Caption.Y,Caption.Width,Caption.Height),Caption.X,Caption.Y,Caption.Width,Caption.Height,GraphicsUnit.Pixel);
+                else Put(g,Ordered?1140:555,3,Caption);
+                Put(g,Near(ownAt,OwnMps),3,Speed);
+                Put(g,Phase(mwd,1151,1178),3,Icon(1));
+                Put(g,Phase(scrambler,641,652),3,Icon(2));
+                Put(g,Phase(web,630,652),3,Icon(4));
+                if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);
+                if(spoil=="blank")g.Clear(Color.Black);
+                if(spoil=="cards")g.FillRectangle(Brushes.Black,1376,0,170,130);
+            }
+            return board;
+        }
+        // Sorted by distance, as the table of the operator is.
+        void Pack(Graphics g,Bitmap board,string spoil){
+            Target.RangeM=RangeM;
+            int i=0;
+            var rows=Rows.OrderBy(f=>f.RangeM).ToArray();
+            g.FillRectangle(Brushes.Black,1376,215,544,19*rows.Length);
+            foreach(var f in rows.Skip(spoil=="fewer"?1:0)){
+                Put(g,1140,2,new Rectangle(0,215,544,19),0,19*i);
+                Put(g,Near(rowAt,f.RangeM),2,Distance,0,19*i);
+                Put(g,Near(radialAt,f==Target?-ClosingMps:0),2,Speeds,0,19*i);
+                if(f!=Selected){
+                    // The highlight turned into the plain ground, white stays white.
+                    var row=new Rectangle(1376,215+19*i,544,19);
+                    Color bg=board.GetPixel(1376+300,215+19*i+2),plain=board.GetPixel(1376+300,215+19*rows.Length+190);
+                    Func<int,int,float> k=(a,b)=>(255f-b)/(255f-a);
+                    float kr=k(bg.R,plain.R),kg=k(bg.G,plain.G),kb=k(bg.B,plain.B);
+                    using(var copy=board.Clone(row,board.PixelFormat))using(var less=new ImageAttributes()){
+                        less.SetColorMatrix(new ColorMatrix{Matrix00=kr,Matrix11=kg,Matrix22=kb,Matrix40=1-kr,Matrix41=1-kg,Matrix42=1-kb});
+                        g.DrawImage(copy,row,0,0,544,19,GraphicsUnit.Pixel,less);
+                    }
+                }
+                i++;
+            }
+            g.FillRectangle(Brushes.Black,940,0,580,140);
+            for(int s=0;s<Slots.Count-(spoil=="fewer"?1:0);s++){
+                var f=Slots[s];
+                if(f==null)continue;
+                if(f==Target)Put(g,1140,2,Card,-88*s);
+                else g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*s,0,95,108),480,0,95,108,GraphicsUnit.Pixel);
+                Put(g,Near(cardAt,f.RangeM),2,CardText,-88*s);
+                if(f==Target && (web.HasValue || scrambler.HasValue))
+                    Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16),-88*s);
+                if(f==Target && BlindCard)g.FillRectangle(Brushes.Black,1420-88*s,108,95,32);
+            }
+        }
+        Bitmap Strip(string name){
+            Bitmap b;
+            if(!cache.TryGetValue(name,out b))cache[name]=b=new Bitmap(name);
+            return b;
+        }
+        public void Dispose(){foreach(var b in cache.Values)b.Dispose();if(Panel.TestBoard!=null)Panel.TestBoard.Dispose();}
+    }
+}

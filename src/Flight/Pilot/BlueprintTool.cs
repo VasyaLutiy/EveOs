@@ -1,0 +1,391 @@
+#if REFLEX_PILOT
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+using Module=EveOS.Blueprint.Module;
+
+namespace EveOS
+{
+    // One fight that the pilot handed to the reflex (#129). The dispatcher only
+    // reads it, stops it and leaves calls for it. All input is on its own thread.
+    sealed class BlueprintRun
+    {
+        internal sealed class Call {internal string Name;internal Map Args;internal object Reply;}
+        // The longest a module press keeps the loop away from the pilot's call.
+        const int PickMs=9000;
+        readonly object sync=new object();
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        readonly Map request;
+        readonly Queue<object> events=new Queue<object>();
+        readonly List<object> early=new List<object>();
+        readonly Action<BlueprintRun> body;
+        internal readonly string Id=Guid.NewGuid().ToString("N").Substring(0,12),Name;
+        internal readonly int LimitMs;
+        internal readonly Blueprint Plan;
+        internal readonly ShipPassport Ship;
+        internal readonly object Receipt;
+        int seq;
+        Call side;
+        Thread thread;
+        BlueprintFlight flight;
+        ChaseWriter files;
+        string stop,end,alert;
+        internal volatile bool Done;
+        internal long Now {get{return clock.ElapsedMilliseconds;}}
+
+        internal BlueprintRun(Map args,int seconds,Blueprint b,ShipPassport ship,Action<BlueprintRun> work){
+            request=new Map(args);Name=args.Str("blueprint");LimitMs=seconds*1000;Plan=b;Ship=ship;body=work;
+            Receipt=Session.Report(new {state="accepted",run=Id,requestId=args.Str("requestId"),blueprint=Name,durationSec=seconds,
+                maneuver=BlueprintWords.Maneuver(b.Maneuver,b.ClientRangeM),maxEnemies=b.MaxEnemies,
+                detail="Принято. Как идёт, смотри в op=status. Рефлекс начнёт, когда EVE впереди и мышь две секунды неподвижна."},false);
+        }
+        internal bool Same(Map args){return request.Count==args.Count && request.All(x=>Equals(x.Value,args.Get(x.Key)));}
+        // Nothing runs before the pilot has the receipt.
+        internal void Begin(){
+            lock(sync){
+                if(thread!=null || Done)return;
+                thread=new Thread(()=>{
+                    try{body(this);}
+                    catch(Exception e){Console.Error.WriteLine("blueprint "+e.GetType().Name+" "+e.Message);Finish("program_error",null);}
+                    finally{lock(sync){Done=true;Monitor.PulseAll(sync);}}
+                }){IsBackground=true,Name="Blueprint"};
+                thread.Start();
+            }
+        }
+        internal void Attach(BlueprintFlight f,ChaseWriter w){
+            lock(sync){
+                flight=f;files=w;
+                foreach(var line in early)w.Line(line);
+                early.Clear();
+                if(stop!=null)f.Halt(stop);
+            }
+        }
+        // Never waits for the loop, only until no key can go down any more. The
+        // release of a key that is down is left to the owner of the input.
+        internal void Stop(string why){
+            BlueprintFlight f;
+            lock(sync){
+                if(Done || end!=null)return;
+                if(stop==null || why!="pilot_stop")stop=why;
+                if(thread==null){end=why;Done=true;return;}
+                f=flight;
+            }
+            if(f==null)return;
+            new Thread(()=>f.Halt(why)){IsBackground=true,Name="Blueprint stop"}.Start();
+            for(var t=Stopwatch.StartNew();t.ElapsedMilliseconds<500 && !f.Shut;)Thread.Sleep(2);
+        }
+        internal void Join(){
+            Thread t;
+            lock(sync)t=thread;
+            if(t!=null && t!=Thread.CurrentThread)t.Join();
+        }
+        internal void Say(string text){
+            lock(sync){
+                if(events.Count==128)events.Dequeue();
+                events.Enqueue(new {seq=++seq,atMs=Now,text});
+            }
+        }
+        internal void Finish(string why,string alarm){lock(sync){if(end==null){end=why;alert=alarm;}}}
+        // For the question what the reflex did while the pilot was thinking.
+        internal void Log(string name,string what,long from,long effects,string reason){
+            object line=new {type="pilot_call",utc=ChaseWriter.Stamp(DateTime.UtcNow.AddMilliseconds(from-Now)),name,what,ms=Now-from,inputEvents=effects,refused=reason};
+            lock(sync){
+                if(Done || end!=null)return;
+                if(files==null)early.Add(line);else files.Line(line);
+                if(flight!=null)flight.Report.Pilot(flight.Now-(Now-from),name+(what==null?"":" "+what)+(reason==null?"":", отказ: "+reason));
+            }
+        }
+        internal object Beside(string name,Map args){
+            lock(sync){
+                var f=flight;
+                if(Done || end!=null || stop!=null)return Server.FightNo("reflex_ended","Бой рефлекса заканчивается. Прочитай op=status и возьми свежий полный кадр.");
+                if(f==null || !f.Flying)return Server.FightNo("reflex_waiting","Рефлекс ещё не ведёт корабль. Причина в op=status, waitingFor. Нужен ввод самому, сначала op=stop.");
+                var call=side=new Call{Name=name,Args=new Map(args)};
+                long until=Now+PickMs;
+                while(call.Reply==null && !Done){
+                    Monitor.Wait(sync,50);
+                    if(side==call && (stop!=null || Now>until)){side=null;break;}
+                }
+                return call.Reply??Server.FightNo("reflex_busy","Вызов не выполнен, ничего не нажато. Смотри op=status.");
+            }
+        }
+        internal Call Take(){lock(sync){var c=side;side=null;return c;}}
+        internal void Answer(Call c,object reply){lock(sync){c.Reply=reply;Monitor.PulseAll(sync);}}
+
+        static string Lit(double? v){return !v.HasValue?"unread":v==1?"on":"off";}
+        internal object Read(int after){
+            lock(sync){
+                var f=flight;
+                var m=f==null?null:f.Latest;
+                var v=m==null?null:m.View;
+                bool over=Done || end!=null,began=f!=null && f.Report.Began;
+                string wait=over || stop!=null?null:!began?f==null?"still":f.Awaited??"still":m==null?"still":m.Wait;
+                bool idle=began && wait!=null && !over && v!=null && !v.Readings.Subject.HasValue;
+                string why=end??stop;
+                int oldest=seq-events.Count;
+                return Session.Report(new {run=Id,blueprint=Name,
+                    state=over?"stopped":stop!=null?"stopping":!began?"waiting_start":idle?"waiting_target":"flying",
+                    waitingFor=wait==null?null:idle?"захваченная активная цель. Ничего не нажимаю, захвати следующую или дай stop":ShowWords.Wait(wait),
+                    reason=why,detail=why==null?null:Server.FightEnd(why),alert,
+                    elapsedSec=Now/1000,limitSec=LimitMs/1000,
+                    target=v==null?null:v.Readings.Subject,distanceM=v==null?null:v[Blueprint.Distance],
+                    order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
+                    modules=v==null?null:Enum.GetValues(typeof(Module)).Cast<Module>().ToDictionary(x=>Blueprint.Code(x),x=>Lit(v[Blueprint.Active(x)])),
+                    shieldPct=v==null?null:v[Blueprint.Shield],enemies=v==null?null:v[Blueprint.Enemies],maxEnemies=Plan.MaxEnemies,
+                    ageMs=m==null || over?(long?)null:f.Now-m.At,gestures=f==null?0:f.Gestures,
+                    setting=new {blueprintM=Plan.ClientRangeM,clientM=m==null?null:m.ClientM},passport=m==null?null:m.Passport,
+                    after,through=seq,lost=Math.Max(0,oldest-after),events=events.Skip(Math.Max(0,after-oldest)).ToArray(),
+                    note=over || stop!=null?Server.FightNote:null},false);
+            }
+        }
+    }
+
+    sealed partial class Server
+    {
+        internal const string FightNote="Рефлекс больше ничего не нажимает. Корабль сохраняет последний приказ, модули остаются как есть. Перед своим вводом возьми свежий полный кадр.";
+        // Only the --blueprint flag of the launcher sets it.
+        internal bool FightOpen;
+        // Beside the program, the tests have their own.
+        internal string FightRoot=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..",".local"));
+        readonly Dictionary<string,BlueprintRun> fights=new Dictionary<string,BlueprintRun>();
+        volatile BlueprintRun fight;
+        bool Fighting {get{var r=fight;return r!=null && !r.Done;}}
+#if BLUEPRINT_TESTS
+        internal Func<InputAuthority> BenchOwner;
+        internal Func<InputAuthority,PilotChannel> BenchGrant;
+#endif
+
+        internal static object FightNo(string reason,string detail,string[] why=null){
+            return Session.Report(new {status="rejected",reason,detail,why,inputEvents=0},true);
+        }
+        static readonly Dictionary<string,string> fightEnds=new Dictionary<string,string>{
+            {"operator_mouse","оператор взял мышь или клавиатуру"},{"operator_button","оператор нажал кнопку мыши"},{"operator_key","оператор нажал Esc"},
+            {"pilot_stop","остановлено по твоей команде"},{"input_host_busy","ввод занят другой программой EveOS"},
+            {"waited_too_long","EVE не была впереди с неподвижной мышью целую минуту"}};
+        internal static string FightEnd(string code){string s;return fightEnds.TryGetValue(code,out s)?s:ShowWords.End(code);}
+
+        internal static object FightTool(){
+            return new {name="combat_blueprint",
+                description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web. "+
+                    "list: blueprints for this ship with limits and rules. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
+                    "status: state, target, order, modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
+                    "The reflex neither locks targets nor commands drones. Without a locked target it waits and presses nothing, and takes the next active card. "+
+                    "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",
+                annotations=new {readOnlyHint=false,destructiveHint=true},
+                inputSchema=new {type="object",additionalProperties=false,required=new[]{"op"},properties=new Map{
+                    {"op",new {type="string",@enum=new[]{"list","start","status","stop"}}},
+                    {"requestId",new {type="string",maxLength=96}},{"blueprint",new {type="string"}},
+                    {"durationSec",new {type="integer",minimum=15,maximum=600,@default=300}},
+                    {"run",new {type="string"}},{"after",new {type="integer",minimum=0}}}}};
+        }
+
+        // On the thread of the reader. Only start looks at the other calls.
+        void FightRequest(object id,Map args,long received){
+            var trace=log==null?null:log.Begin("combat_blueprint",args,received);
+            lock(gate){
+                object result=Fight(args);
+                try{Reply(id,result,trace);}
+                catch{MarkStopped("reply_failed");throw;}
+                FightDelivered(result);
+            }
+        }
+        internal void FightDelivered(object result){
+            var r=fight;
+            if(r!=null && ReferenceEquals(result,r.Receipt) && !stopped)r.Begin();
+        }
+        internal object Fight(Map args){
+            var r=fight;
+            try{
+                string op=args.Str("op");
+                if(op=="list"){args.Only("op");return FightList();}
+                if(op=="start")return FightStart(args);
+                if(op!="status" && op!="stop")return FightNo("invalid_op",null);
+                args.Only(op=="stop"?"op run":"op run after");
+                if(r==null)return FightNo("no_run","Бой рефлексу ещё не поручали.");
+                if(args.ContainsKey("run") && args.Str("run")!=r.Id)return FightNo("wrong_run","Текущий run: "+r.Id);
+                long from=r.Now;
+                if(op=="stop")r.Stop("pilot_stop");
+                int after=args.Num("after",0,int.MaxValue,0);
+                r.Log("combat_blueprint",op,from,0,null);
+                return r.Read(after);
+            }catch(ArgumentException e){return FightNo(e.Message,null);}
+        }
+
+        // Null when the blueprint may fly on this ship, else every reason.
+        string[] FightCheck(string name,out Blueprint b,out ShipPassport ship){
+            b=null;ship=null;
+            if(!Regex.IsMatch(name,@"\A[A-Za-z0-9_\-]+\z"))return new[]{"Имя чертежа берут из list."};
+            try{ship=ShipPassport.Parse(File.ReadAllText(Path.Combine(FightRoot,"ships","current.json")));}
+            catch(Exception e){return new[]{"Паспорт корабля .local\\ships\\current.json не принят: "+e.Message};}
+            try{b=Blueprint.Parse(File.ReadAllText(Path.Combine(FightRoot,"blueprints",name+".json")));}
+            catch(Blueprint.FormatError e){return new[]{BlueprintWords.Refuse(e.Refusal)};}
+            catch(Exception e){return new[]{"Чертёж не прочитан: "+e.Message};}
+            var no=BlueprintCheck.Refusals(b,ship).Select(BlueprintWords.Refuse).ToList();
+            if(BlueprintFlight.Danger(b).Length==0)no.Add("Нет сообщения о щите, а по нему бой заканчивается.");
+            string keys=BlueprintFlight.Keys(b,ship,session.Bindings);
+            if(keys!=null)no.Add("Клавиши не сходятся, "+keys+".");
+            return no.Count==0?null:no.ToArray();
+        }
+        object FightList(){
+            string folder=Path.Combine(FightRoot,"blueprints");
+            var all=new List<object>();
+            foreach(string file in Directory.Exists(folder)?Directory.GetFiles(folder,"*.json").OrderBy(x=>x,StringComparer.Ordinal).ToArray():new string[0]){
+                string name=Path.GetFileNameWithoutExtension(file);
+                Blueprint b;ShipPassport ship;
+                var no=FightCheck(name,out b,out ship);
+                if(no!=null)all.Add(new {name,ok=false,why=no});
+                else all.Add(new {name,ok=true,ship=b.Ship,maneuver=BlueprintWords.Maneuver(b.Maneuver,b.ClientRangeM),maxEnemies=b.MaxEnemies,
+                    rules=b.Rules.Select(r=>r.Id+": "+String.Join(", ",r.When.Select(BlueprintWords.Condition))+" → "+BlueprintWords.Action(r,b,ship)).ToArray()});
+            }
+            return Session.Report(new {status="ok",input=FightOpen?"open":"closed",blueprints=all},false);
+        }
+        object FightStart(Map args){
+            args.Only("op requestId blueprint durationSec");
+            string id=args.Str("requestId"),name=args.Str("blueprint");
+            BlueprintRun prior;
+            if(fights.TryGetValue(id,out prior))return prior.Same(args)?prior.Receipt:FightNo("request_conflict","Этот requestId уже был с другими полями.");
+            if(!FightOpen)return FightNo("input_closed","Бой рефлекса открыт только в сессии, запущенной в EveOS.Starter режимом «Бой с рефлексом».");
+            int seconds=args.Num("durationSec",15,600,300);
+            if(Fighting || directJobs.Busy || cancel!=null)return FightNo("combat_busy","Сначала дождись конца или останови текущее.");
+            if(stopped || session.Halted || session.ReleaseFailed)return Denied("stopped");
+            if(session.LostControl)return ControlLost();
+            Blueprint b;ShipPassport ship;
+            var no=FightCheck(name,out b,out ship);
+            if(no!=null)return FightNo("blueprint_refused","Чертёж не подходит, причины в why.",no);
+            if(!HugePanelReader.Ready)return FightNo("no_references","Нет локальных эталонов чтения экрана.");
+            if(b.Group && !RolePolicy.Current.Reflex("group") || !RolePolicy.Current.Reflex("mwd") && b.Rules.Any(r=>r.Module==Module.Propulsion))
+                return FightNo("combat_denied","Права пилота этого не разрешают.");
+            var window=session.ScanDevice as EveWindow;
+            if(!session.MouseSimulation && (window==null || window.SelectedPid<=0))return FightNo("window_required","Сначала focus_game.");
+            var run=new BlueprintRun(args,seconds,b,ship,FightWork);
+            fights.Add(id,run);
+            fight=run;
+            return run.Receipt;
+        }
+
+        void FightWork(BlueprintRun run){
+            ChaseSight.Warm();
+            lock(deviceGate){
+                // The timers of the pilot skip their turns until this lock is free.
+                session.InvalidateScanSource();
+                if(directHost!=null)directHost.Dispose();
+                string end="program_error";
+                BlueprintFlight flight=null;
+                try{
+                    var window=session.ScanDevice as EveWindow;
+                    int pid=window==null?0:window.SelectedPid,turn=0;
+                    string folder=Path.Combine(FightRoot,"chase","pilot-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+run.Id.Substring(0,4));
+                    Func<InputAuthority> open=()=>InputAuthority.Desktop(true);
+                    Func<InputAuthority,PilotChannel> grant=o=>{
+                        var c=o.GrantFlight("blueprint",run.Id+"-"+ ++turn,pid,session.Bindings,FightTools.Contains);
+                        c.ShowOpen=FightOpen;
+                        return c;
+                    };
+#if BLUEPRINT_TESTS
+                    if(session.MouseSimulation){open=BenchOwner;grant=BenchGrant;}
+#endif
+                    using(var files=new ChaseWriter(folder,!session.MouseSimulation)){
+                        files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),run=run.Id,blueprint=run.Name,limitMs=run.LimitMs,maxEnemies=run.Plan.MaxEnemies});
+                        using(var owner=open()){
+                            owner.Marker=line=>files.Line(new {type="control",utc=ChaseWriter.Stamp(DateTime.UtcNow),line});
+                            Device eyes=session.MouseSimulation?session.ScanDevice:new EveWindow(pid){PanicChord=true};
+                            flight=new BlueprintFlight(run.Plan,run.Ship,eyes,owner,()=>{var c=grant(owner);c.Drones(this);return c;},files,
+                                run.Say,session.MouseSimulation?(Action<bool>)(on=>{}):BlueprintFlight.Tones){Piloted=true,LimitMs=run.LimitMs};
+                            flight.Serve=c=>FightServe(run,flight,c);
+                            run.Attach(flight,files);
+                            try{end=flight.Run(60000);}
+                            catch(Exception e){
+                                owner.Pause();
+                                files.Line(new {type="error",error=e.ToString()});
+                                flight.Report.End(end,flight.Now,owner.Mode==ControlMode.Locked);
+                            }
+                        }
+                        run.Finish(end,end=="shield_low"?flight.Alarm:null);
+                        files.Line(new {type="end",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason=end,alert=end=="shield_low"?flight.Alarm:null,gestures=flight.Gestures});
+                        File.WriteAllText(Path.Combine(folder,"report.txt"),flight.Report.Text(),new UTF8Encoding(true));
+                    }
+                }catch(IOException e){end=e.Message=="input_host_busy"?e.Message:"program_error";Console.Error.WriteLine("blueprint "+e.Message);}
+                finally{
+                    run.Finish(end,null);
+                    bool sent=flight!=null && flight.Gestures>0;
+                    if(end=="operator_mouse" || end=="operator_button" || end=="operator_key")session.NoteGuardFailure("operator_input",true,sent);
+                    else if(end=="focus_lost")session.NoteGuardFailure("focus_lost",true,sent);
+                    else if(end=="control_lost" && flight!=null && flight.LossReason!=null)session.NoteGuardFailure(flight.LossReason);
+                    if(directHost!=null)try{directHost.Resume();}catch(Exception){session.StopScanFault(false);}
+                }
+            }
+        }
+        // The hands of the reflex and what the pilot may do beside it.
+        static readonly HashSet<string> FightTools=new HashSet<string>{"screenshot","click","hover","press_key","shortcut","drone","ship_telemetry","get_window"};
+        enum Beside {No,Look,Key,Lock}
+        Beside FightKind(string name,Map args){
+            string action=args.Get("action") as string;
+            if(name=="screenshot" || name=="get_window" || name=="ship_telemetry" && (action=="status" || action=="sample") ||
+                name=="drone" && (action=="status" || action=="drone_status"))return Beside.Look;
+            if(name=="drone" && (action=="launch" || action=="engage" || action=="recall"))return Beside.Key;
+            string key=args.Get("key") as string;
+            if(name=="press_key" && !args.ContainsKey("module") && (key=="F" || key=="Shift+F" || key=="Shift+R"))return Beside.Key;
+            // A lock moves neither the ship nor a module. The reflex takes the card.
+            bool named=name=="shortcut" && Equals(args.Get("command"),"lock_target"),
+                click=name=="click" && Equals(args.Get("kind"),"left") && args.ContainsKey("modifier") && Equals(args["modifier"],session.Bindings.Combat.Key("lock_target"));
+            return (named || click) && args.Get("x") is int && args.Get("y") is int && Session.OverviewTable.Contains((int)args["x"],(int)args["y"])?Beside.Lock:Beside.No;
+        }
+        object FightBeside(BlueprintRun run,string name,Map args){
+            if(FightKind(name,args)!=Beside.No)return run.Beside(name,args);
+            run.Log(name,Told(args),run.Now,0,"reflex_flying");
+            return FightNo("reflex_flying","Кораблём управляет рефлекс. Сначала combat_blueprint op=stop, затем свежий полный кадр. Без остановки доступны screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R и lock_target по строке Overview.");
+        }
+        static string Told(Map args){
+            foreach(string k in new[]{"action","command","module","key","modifier"})if(args.Get(k) is string)return (string)args[k];
+            return null;
+        }
+        // On the thread of the flight, between two pictures.
+        void FightServe(BlueprintRun run,BlueprintFlight flight,PilotChannel c){
+            var call=run.Take();
+            if(call==null)return;
+            object reply=null;
+            long from=run.Now,before=c.Effects;
+            try{
+                var args=new Map(call.Args);
+                var kind=FightKind(call.Name,args);
+                args.Remove("waitForActiveMs");
+                // The monitor of the pilot sleeps now, its last numbers are old.
+                if(call.Name=="ship_telemetry")args["action"]="sample";
+                if(kind!=Beside.Look){
+                    int frame=flight.Fresh();
+                    if(frame==0)throw new InvalidOperationException("capture_failed");
+                    args["sessionId"]=c.SessionId;args["sourceFrameId"]=frame;
+                    if(!args.ContainsKey("operationId"))args["operationId"]="pilot-"+Guid.NewGuid().ToString("N");
+                    args["waitAfterMs"]=Math.Min(1000,args.Num("waitAfterMs",0,60000,650));
+                }
+                if(kind==Beside.Lock)flight.Clicked(()=>reply=c.Call(call.Name,args),new Point((int)args["x"],(int)args["y"]));
+                else reply=c.Call(call.Name,args);
+            }catch(ArgumentException e){reply=FightNo(e.Message,null);}
+            catch(OperationCanceledException e){reply=FightNo(e.Message,null);}
+            catch(InvalidOperationException e){reply=FightNo(e.Message,null);}
+            finally{
+                reply=reply??FightNo("reflex_ended",null);
+                run.Log(call.Name,Told(call.Args),from,c.Effects-before,Equals(Field(reply,"isError"),true)?"смотри ответ":null);
+                run.Answer(call,reply);
+            }
+        }
+        // The panel the pilot has framed before stays framed.
+        internal void SameDrones(Server from){
+            droneBounds=from.droneBounds;distanceBounds=from.distanceBounds;controlRange=from.controlRange;
+            droneWidth=from.droneWidth;droneHeight=from.droneHeight;droneDpi=from.droneDpi;
+        }
+        void FightStop(string reason){
+            var r=fight;
+            if(r!=null)r.Stop(reason=="ctrl_shift_f12"?"panic":"pilot_exit");
+        }
+        void FightClose(){var r=fight;if(r!=null)r.Join();}
+    }
+}
+#endif

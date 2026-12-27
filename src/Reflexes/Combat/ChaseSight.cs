@@ -60,6 +60,10 @@ namespace EveOS
             if(glow>=88 && bright>=236)return true;
             return glow>=73 && glow<=79 && Math.Abs(bright-222)<=2?false:(bool?)null;
         }
+        // The first reading compiles the readers. Nobody should wait for that.
+        internal static void Warm(){
+            using(var a=new Bitmap(580,140))using(var b=new Bitmap(544,610))using(var c=new Bitmap(640,406))Read(a,b,c,0);
+        }
         internal static Reading Read(Bitmap cards,Bitmap panel,Bitmap ship,long at){
             using(var full=new Bitmap(1920,1008)){
                 using(var g=Graphics.FromImage(full)){

@@ -62,7 +62,7 @@ try {
     if(!$Replay.Count){return}
 
     $pilot=@($targets | Where-Object {$_.Entry -eq 'cmd_runners\build\build-pilot.cmd'})[0].Args | Where-Object {$_ -notmatch '^/(main|out):'}
-    & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests /out:bin\ChaseReplay.exe @pilot "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" "$PSScriptRoot\ChaseRuleTests.cs" src\Reflexes\Combat\ChaseSight.cs
+    & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,ASYNC_COMBAT_TESTS /main:EveOS.AsyncCombatTests /out:bin\ChaseReplay.exe @pilot "$PSScriptRoot\AsyncCombatTests.cs" "$PSScriptRoot\ContactManeuverTests.cs" "$PSScriptRoot\ChaseRuleTests.cs"
     if($LASTEXITCODE){throw 'Replay build failed'}
     $known=@();$told=@()
     if($Cruise){$known+="cruise=$Cruise";$told+='--cruise',$Cruise}
