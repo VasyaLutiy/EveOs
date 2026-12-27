@@ -34,20 +34,22 @@ namespace EveOS
         }
         internal static Intent ParseFlight(string answer)
         {
-            if(String.IsNullOrEmpty(answer) || answer.Length>3000) throw new InvalidDataException();
+            Check(!String.IsNullOrEmpty(answer) && answer.Length<=3000,"invalid_decision");
             var m=Json.Parse(answer).AsMap();
             m.Only("intent reply order skills");
             string order=m.Get("order") as string;
             string kind=m.Str("intent"),reply=m.Get("reply") as string;
             var skills=m.Get("skills") as object[];
-            if(!FlightKinds.Contains(kind) || reply==null || reply.Length>1200 ||
-                (kind=="chat" ? !Telegram.Safe(reply) : reply.Length!=0) || order==null ||
-                (kind=="mission" ? order.Length>800 || !Telegram.Safe(order) : kind=="observe" ? !PilotReports.Valid(order) : order.Length!=0) ||
-                skills==null || skills.Length>RolePolicy.Current.Skills.Length ||
-                (kind!="mission" && skills.Length!=0) || skills.Any(n=>!RolePolicy.Current.Skill(n as string)) ||
-                skills.Distinct().Count()!=skills.Length) throw new InvalidDataException();
+            if(kind=="observe") order=PilotReports.Line(order,320);
+            Check(FlightKinds.Contains(kind) && reply!=null && order!=null && skills!=null,"invalid_decision");
+            Check(kind=="chat"?reply.Length<=1200 && Telegram.Safe(reply):reply.Length==0,"invalid_reply");
+            Check(kind=="observe"?PilotReports.Valid(order):kind=="mission"?order.Length<=800 && Telegram.Safe(order):order.Length==0,
+                kind=="observe"?"invalid_question":"invalid_order");
+            Check(skills.Length<=RolePolicy.Current.Skills.Length && (kind=="mission" || skills.Length==0) &&
+                skills.All(n=>RolePolicy.Current.Skill(n as string)) && skills.Distinct().Count()==skills.Length,"invalid_skills");
             return new Intent(kind,reply,order.Length>0?order.Trim():null){Skills=skills.Cast<string>().ToArray()};
         }
+        static void Check(bool ok,string code) { if(!ok) throw new InvalidDataException(code); }
         static object Schema()
         {
             return new { type="object",additionalProperties=false,required=new[]{"intent","target","reply"},
@@ -110,7 +112,9 @@ namespace EveOS
                                 answer=item.Get("text") as string;
                         } else if(method=="turn/completed") {
                             var result=p["turn"].AsMap();
-                            PilotProgram.Verify(Equals(result["id"],turn) && Equals(result["status"],"completed"),"senior_incomplete");
+                            var error=result.Get("error") as Map;
+                            PilotProgram.Verify(Equals(result["id"],turn) && Equals(result["status"],"completed"),
+                                PilotRpc.TurnCode(error==null?null:error.Get("codexErrorInfo"),"senior_incomplete"));
                             return answer;
                         } else if(method=="model/rerouted") throw new InvalidOperationException("model_changed");
                     }
@@ -120,13 +124,13 @@ namespace EveOS
         }
         internal static Intent Parse(string answer)
         {
-            if(String.IsNullOrEmpty(answer) || answer.Length>3000) throw new InvalidDataException();
+            Check(!String.IsNullOrEmpty(answer) && answer.Length<=3000,"invalid_decision");
             var m=Json.Parse(answer).AsMap();
             m.Only("intent target reply");
             string kind=m.Str("intent"),target=m.Get("target") as string,reply=m.Get("reply") as string;
             if(m.Count!=3 || !Kinds.Contains(kind) || reply==null || reply.Length>1200 ||
                 (kind=="order" ? target!="DOCK" && target!="UNDOCK" : m.Get("target")!=null) ||
-                (kind=="chat" && !Telegram.Safe(reply))) throw new InvalidDataException();
+                (kind=="chat" && !Telegram.Safe(reply))) throw new InvalidDataException("invalid_decision");
             return new Intent(kind,reply,target);
         }
     }

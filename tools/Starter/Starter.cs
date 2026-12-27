@@ -203,18 +203,47 @@ namespace EveOS.Starter
         {
             var command=r.Command(option,verify);
             bool terminal=option.Terminal && !verify;
+            string report=Path.Combine(Path.GetTempPath(),"eveos-starter-"+Guid.NewGuid().ToString("N")+".code");
             var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe")){
                 WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=!terminal,
-                Arguments="/d /v:off /s /c \""+(terminal?"":"chcp 65001 >nul 2>&1 & ")+command+"\"",
+                Arguments="/d /v:off /s /c \""+(terminal?@"tools\Starter\Terminal.cmd ":"chcp 65001 >nul 2>&1 & ")+command+"\"",
                 RedirectStandardInput=!terminal,RedirectStandardOutput=!terminal,RedirectStandardError=!terminal
             };
             // Only the engineering wrappers set a thread id. A caller's shell must not change pilot mode.
             info.EnvironmentVariables.Remove("EVEOS_THREAD");
             info.EnvironmentVariables.Remove("EVEOS_ROOT");
+            info.EnvironmentVariables.Remove("EVEOS_STARTER_RESULT");
+            if(terminal)info.EnvironmentVariables["EVEOS_STARTER_RESULT"]=report;
             if(!terminal){info.StandardOutputEncoding=Encoding.UTF8;info.StandardErrorEncoding=Encoding.UTF8;}
             return info;
         }
-        static int ExecuteProcess(ProcessStartInfo info,Action<string> write)
+        // A refused scenario keeps its window. Its code arrives here before the window is closed.
+        static int? Refused(string report)
+        {
+            int code;
+            try { return report!=null && File.Exists(report) && int.TryParse(File.ReadAllText(report).Trim(),out code)?code:(int?)null; }
+            catch(IOException) { return null; }
+        }
+        // 0xC000013A: the operator closed the window or pressed Ctrl+C. The scenario itself gave no code.
+        const int WindowClosed=-1073741510;
+        internal static string Hint(Runner r,int code,bool terminal)
+        {
+            if(code==0)return "";
+            if(code==WindowClosed)return "Окно закрыто вручную.";
+            if(!terminal)return "Причина в выводе ниже.";
+            if(r!=null && r.Name=="Run-Flight") {
+                if(code==3)return "Служба Flight уже запущена. Найди её окно.";
+                return "Причина в окне терминала. Если там desktop_locked, осмотри игру и выбери «Снять блокировку после осмотра».";
+            }
+            return "Причина в окне терминала.";
+        }
+        static int ExecuteProcess(ProcessStartInfo info,Action<string> write,Action<int> refused=null)
+        {
+            string report=info.EnvironmentVariables["EVEOS_STARTER_RESULT"];
+            try { return ExecuteProcess(info,write,refused,report); }
+            finally { if(report!=null)try { File.Delete(report); } catch(IOException) {} }
+        }
+        static int ExecuteProcess(ProcessStartInfo info,Action<string> write,Action<int> refused,string report)
         {
             using(var proc=new Process{StartInfo=info}) {
                 if(info.RedirectStandardOutput) {
@@ -226,8 +255,20 @@ namespace EveOS.Starter
                     proc.StandardInput.Close();
                     proc.BeginOutputReadLine();proc.BeginErrorReadLine();
                 }
-                proc.WaitForExit();return proc.ExitCode;
+                int? early=null;
+                if(report!=null)
+                    while(!proc.WaitForExit(300))
+                        if(early==null && (early=Refused(report))!=null && refused!=null)refused(early.Value);
+                proc.WaitForExit();
+                return early??Refused(report)??proc.ExitCode;
             }
+        }
+        void Report(string name,Runner r,int code,bool terminal)
+        {
+            string hint=Hint(r,code,terminal);
+            string result=name+"  ·  "+(code==0?"завершено":"код выхода "+code+(hint==""?"":"  ·  "+hint));
+            Log(result);Status(result,code!=0);
+            if(code!=0)Expand(true);
         }
         async void Execute(bool verify,bool update=false)
         {
@@ -246,12 +287,14 @@ namespace EveOS.Starter
                 if(!terminal)Expand(true);
                 Status(name+(terminal?"  ·  отдельный терминал":"  ·  выполняется…"),false);
                 var dispatcher=window.Dispatcher;
+                bool shown=false;
                 int code=await Task.Run(()=>ExecuteProcess(info,line=>{
                     if(!dispatcher.HasShutdownStarted)dispatcher.BeginInvoke(new Action(()=>Log(line)));
+                },refusal=>{
+                    if(!dispatcher.HasShutdownStarted)dispatcher.BeginInvoke(new Action(()=>Report(name,r,refusal,terminal)));
+                    shown=true;
                 }));
-                string result=name+"  ·  "+(code==0?"завершено":"код выхода "+code);
-                Log(result);Status(result,code!=0);
-                if(code!=0)Expand(true);
+                if(!shown)Report(name,update?null:r,code,terminal);
             } catch(Exception ex){Status(ex.Message,true);Log(ex.Message);Expand(true);}
             finally {
                 if(!terminal)backgroundBusy=false;
@@ -279,11 +322,16 @@ namespace EveOS.Starter
                             throw new InvalidDataException("Версия DirectPilot: "+item.Name);
                         if(!launch.IsEnabled || Label("Command").Text!=item.Command(mode,false) ||
                            check.IsEnabled!=(mode.Check!=null))throw new InvalidDataException(item.Script);
-                        StartInfo(item,mode,false);
+                        var start=StartInfo(item,mode,false);
+                        if(mode.Terminal!=start.Arguments.Contains(@"tools\Starter\Terminal.cmd .\cmd_runners\"))
+                            throw new InvalidDataException("Окно терминала: "+item.Script);
                         if(mode.Check!=null && !StartInfo(item,mode,true).CreateNoWindow)throw new InvalidDataException("check");
                     }
                 }
             }
+            if(!File.Exists(Path.Combine(Root,@"tools\Starter\Terminal.cmd")))throw new InvalidDataException("Terminal.cmd");
+            var recover=all.Single(x=>x.Name=="Run-Flight").Options.Single(x=>x.Args=="--recover");
+            if(!recover.Terminal || recover.Check!=null)throw new InvalidDataException("Снятие блокировки");
             search.Text="--reflex-Combat15";
             if(Current==null || Current.Name!="Resume-Astra-Mouse" || !Mode.Args.Contains("--reflex-Combat15"))
                 throw new InvalidDataException("Поиск режима");
@@ -306,6 +354,25 @@ namespace EveOS.Starter
                 if(code!=0 || buffer.Length==0 || !buffer.ToString().Contains(expected))
                     throw new InvalidOperationException(script+" check failed ("+code+"): "+buffer);
                 Console.WriteLine("PASS "+Current.Command(Mode,true));
+            }
+            // The terminal path without a visible window. Every command here only checks or refuses.
+            foreach(var row in new[]{
+                Tuple.Create("Start-Astra-Mouse",new Choice("","--debug check",null,true,""),0),
+                Tuple.Create("Start-Astra-Mouse",new Choice("","--unknown",null,true,""),2),
+                Tuple.Create("Resume-Astra-Mouse",new Choice("","--fresh --unknown",null,true,""),2),
+                Tuple.Create("Run-Flight",new Choice("","--unknown",null,true,""),2)}) {
+                var source=all.Single(x=>x.Name==row.Item1);
+                var item=new Runner(source.Group,source.Name,"","",row.Item2);
+                var info=StartInfo(item,row.Item2,false);
+                info.CreateNoWindow=true;
+                info.RedirectStandardInput=info.RedirectStandardOutput=info.RedirectStandardError=true;
+                info.StandardOutputEncoding=info.StandardErrorEncoding=Encoding.UTF8;
+                var buffer=new StringBuilder();
+                int code=ExecuteProcess(info,line=>{lock(buffer)buffer.AppendLine(line);});
+                bool kept=buffer.ToString().Contains("Сценарий остановился, код "+code+".");
+                if(code!=row.Item3 || kept!=(code!=0) || (code==0)!=(Hint(item,code,true)==""))
+                    throw new InvalidOperationException("Terminal "+row.Item1+" ("+code+"): "+buffer);
+                Console.WriteLine("PASS terminal "+item.Command(row.Item2,false)+" / code "+code+(kept?" / window kept":" / window closed"));
             }
         }
         // Render the actual control tree without opening a window or starting a runner.

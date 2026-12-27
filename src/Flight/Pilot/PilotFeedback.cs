@@ -43,7 +43,7 @@ namespace EveOS
         static readonly string[] Labels={"kind","speed","format","action","profile"};
         static readonly HashSet<string> Values=new HashSet<string>((
             "left right double fast normal png jpeg FULL status preview start stop configure monitor "+
-            "prewarp launch recall engage drone_status").Split(' '),StringComparer.Ordinal);
+            "prewarp launch recall engage drone_status sample watch inspect").Split(' '),StringComparer.Ordinal);
         // Never write raw arguments, IDs, chat, arbitrary strings, keyboard contents or image data.
         internal static string Fields(Map m)
         {
@@ -62,6 +62,32 @@ namespace EveOS
                     b.Append(" ").Append(key).Append("=").Append(String.IsNullOrWhiteSpace(id)||id.Length>96?"invalid":"present");
                 }
             return b.ToString();
+        }
+        // Why the pilot saw "unknown". Closed labels and numbers of the reading, no picture, no ids.
+        internal static string Telemetry(Map reply)
+        {
+            var t=reply.Get("shipTelemetry") as Map;
+            if(t==null) return " telemetry=none";
+            var b=new StringBuilder();
+            foreach(string key in new[]{"mwd","cloak","fresh","ageMs","confidence","reason","cloakGaps"})
+                if(t.Get(key)!=null) b.Append(" ").Append(key).Append("=").Append(Reading(t[key]));
+            var hud=t.Get("hugeHud") as Map;
+            var modules=hud==null?null:hud.Get("modules") as Map;
+            if(modules!=null) foreach(string key in new[]{"mwd","cloak"}) {
+                var slot=modules.Get(key) as Map;
+                if(slot==null) continue;
+                b.Append(" ").Append(key).Append("Icon=").Append(Reading(slot.Get("status")));
+                if(slot.Get("slot")!=null) b.Append("/").Append(Reading(slot["slot"]));
+                if(slot.Get("reason")!=null) b.Append("/").Append(Reading(slot["reason"]));
+            }
+            return b.ToString();
+        }
+        static string Reading(object value)
+        {
+            if(value is bool) return (bool)value?"true":"false";
+            if(value is int || value is long) return value.ToString();
+            var text=value as string;
+            return text!=null && System.Text.RegularExpressions.Regex.IsMatch(text,@"\A[a-zA-Z][a-zA-Z0-9_-]{0,47}\z")?text:"other";
         }
         internal static object Feedback(string tool,string code,Map result=null)
         {

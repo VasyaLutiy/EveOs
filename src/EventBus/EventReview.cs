@@ -45,6 +45,11 @@ namespace EveOS
                 if(!reviewTurn.IsCompleted)return;
                 if(!reviewStop.IsCancellationRequested && reviewTurn.Status==TaskStatus.RanToCompletion &&
                     PilotReports.Valid(reviewTurn.Result))ReviewReply(reviewTurn.Result);
+                // Advice only. The pilot flies on, so the reason stays in the logs.
+                else {
+                    string code=reviewStop.IsCancellationRequested?"timeout":reviewTurn.IsFaulted?Refusal.Code(reviewTurn.Exception):"invalid_reply";
+                    trace("review_refused_"+code);Log("ОТКАЗ","Разбор тревоги: "+code);
+                }
                 reviewStop.Dispose();reviewStop=null;reviewTurn=null;
             }
             var batch=reviewBus.TakeReview();
@@ -52,10 +57,7 @@ namespace EveOS
             reviewStop=new CancellationTokenSource(30000);
             var token=reviewStop.Token;
             var read=ReviewModel;
-            reviewTurn=Task.Run(()=>{
-                try{token.ThrowIfCancellationRequested();return read(batch,token);}
-                catch(Exception){return null;}
-            });
+            reviewTurn=Task.Run(()=>{token.ThrowIfCancellationRequested();return read(batch,token);});
         }
     }
 }

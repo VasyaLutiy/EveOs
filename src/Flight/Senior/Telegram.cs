@@ -144,6 +144,18 @@ namespace EveOS
                 Chat=Number(chat.Get("id")),Date=Number(m.Get("date")),Text=text.Trim()};
             return item.Id>=0 && item.Chat>0 && item.User>0 && item.Date>0?item:null;
         }
+        // Why a message of the bound operator was dropped. Strangers get neither an answer nor a record.
+        internal static string Dropped(Map update,Profile profile)
+        {
+            var m=update.Get("message") as Map;
+            var from=m==null?null:m.Get("from") as Map;
+            var chat=m==null?null:m.Get("chat") as Map;
+            if(from==null || chat==null || Number(from.Get("id"))!=profile.User || Number(chat.Get("id"))!=profile.Chat ||
+                !Equals(chat.Get("type"),"private")) return null;
+            var text=m.Get("text") as string;
+            if(text==null) return "message_not_text";
+            return Telegram.Safe(text) && !text.Contains(profile.Token)?"message_forwarded":"message_unsafe";
+        }
         internal bool Bound(Profile profile) { return Chat==profile.Chat && User==profile.User; }
         internal bool Fresh(long now,long since) { return Date>=since && Date<=now+5 && now-Date<=90; }
     }

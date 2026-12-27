@@ -62,13 +62,23 @@ namespace EveOS
         internal bool Busy { get { return flight!=null || observation!=null || chat.Count!=0; } }
         internal bool HasOutput { get { return outgoing.Count>0; } }
         internal string Pop() { return outgoing.Dequeue(); }
+        // Local text of the conversation. Only the event loop writes it.
+        internal ConversationLog Talk {get;set;}
+        void Log(string who,string text) { if(Talk!=null) Talk.Write(who,text); }
         void Say(string text)
         {
             ReplyTo(replyTo,text);
         }
         void SayTelegram(string text)
         {
-            if(!offline && Telegram.Safe(text) && !text.Contains(p.Token)) outgoing.Enqueue(text);
+            if(offline) {Log("СТАРШАЯ · не отправлено, нет связи",text);return;}
+            if(!Telegram.Safe(text) || text.Contains(p.Token)) {
+                // A silent drop would look like a hang on the phone.
+                trace("reply_unavailable");Log("ОТКАЗ","reply_unavailable");
+                text="Ответ не отправлен. "+Refusal.Explain("reply_unavailable")+Refusal.Tail("reply_unavailable");
+            }
+            Log("СТАРШАЯ",text);
+            outgoing.Enqueue(text);
         }
         void Record(string fact,long seen)
         {
@@ -123,8 +133,9 @@ namespace EveOS
         {
             if(offline) return;
             offline=true;p.Pending=true;outgoing.Clear();demo=0;
+            Log("СЛУЖБА","Пропала связь с Telegram. Последние ответы могли не дойти.");
             commandEpoch=Guid.NewGuid().ToString("N");
-            Halt(false);
+            Halt(false,"connection_lost");
             save(p);
         }
         internal void Online(long now)
@@ -135,8 +146,11 @@ namespace EveOS
                 Say("Связь восстановлена. "+Status(now));
             }
         }
-        internal void Halt(bool takeover)
+        // The first cause wins: later ones only repeat a stop that has already happened.
+        string stopCode;
+        internal void Halt(bool takeover,string code=null)
         {
+            if(stopCode==null) stopCode=code??(takeover?"takeover":"operator_stop");
             foreach(var job in chat) job.Cancel.Cancel();
             next=null;
             if(permit!=null) permit.Stop(takeover);
@@ -199,23 +213,24 @@ namespace EveOS
         }
         void LaunchLive(long date,long now,string order=null,string[] skills=null,bool local=false,string commandId=null)
         {
-            if(permit==null) { Say("Игровой ввод отключён. Доступно наблюдение через /eve.");return; }
+            if(permit==null) { Say("Игровой ввод отключён. Доступно наблюдение через /eve. Запусти полётную службу Flight."+Refusal.Tail("training_only"));return; }
             var rights=RolePolicy.Current;
             if(order==null?!rights.Flight:!rights.Dispatch || skills==null || !skills.All(rights.Skill)) {
-                Say("Запуск отключён в permissions.json. Доступные права — /permissions.");return;
+                Refuse("","dispatch_disabled","Запуск отклонён. Доступные права — /permissions.");return;
             }
             // Telegram timestamps have second precision. A delayed order from the previous
             // flight (including its final second) must never start another one.
             if(!local && lastFlightClosed!=0 && date<=lastFlightClosed) {
-                trace("flight_before_close");
-                Say("Команда пришла до завершения прошлого вылета. Новый вылет не начат.");return;
+                Refuse("","flight_before_close","Новый вылет не начат.");return;
             }
             if(Busy || locked || alert || offline || p.Mission!=null || (!local && date<=since) || date>now+1 ||
                 now-date>10 || !permit.Claim(order!=null)) {
-                trace(Busy?"flight_busy":permit.Used?"flight_used":permit.Revoked?"flight_revoked":"flight_not_admitted");
-                Say("Запуск отклонён. "+Status(now));return;
+                Refuse("",Busy?"flight_busy":permit.Used?"flight_used":permit.Revoked?"flight_revoked":"flight_not_admitted",
+                    "Запуск отклонён. "+Status(now));return;
             }
             trace(order==null?"flight_accepted":"mission_accepted");
+            Log("ПОРУЧЕНИЕ МАЛОЙ",(order??FlightStage.Order)+(skills==null || skills.Length==0?"":" Навыки: "+String.Join(", ",skills)+"."));
+            stopCode=null;talkReport=null;
             p.Running=true;p.Revision++;
             Record(order==null?"Реальный вылет 317. Требуется подтверждение результата.":"Поручение принято. Жду отчёт Малой.",0);
             target="EVE";lastLook=null;flightReport=null;lastPilotReport=null;finalSeen=0;
@@ -228,21 +243,13 @@ namespace EveOS
             commandEpoch=Guid.NewGuid().ToString("N");
             flight=Task.Run(()=>{
                 try { fly(current,"EVE"); }
-                catch(InvalidOperationException ex) {
-                    var error=ex as Prompts.PromptError;
-                    if(error!=null) current.Fact="Проверь pilot-control/prompts/"+error.FileName+".";
-                    var cli=ex as PilotProgram.UnsupportedCli;
-                    if(cli!=null) current.Fact=cli.Detail;
-                    if(ex.Message=="input_host_busy") current.Fact="Ввод занят отдельным сервером EveOS. Закрой отдельную сессию пилота перед полётом через Telegram.";
-                    if(CallTrace.SafeReason(ex.Message)!=null || Regex.IsMatch(ex.Message,@"\A[a-z_]{1,60}\z")) {
-                        trace("flight_refused_"+ex.Message);
-                        current.FailureCode=CallTrace.SafeReason(ex.Message)??ex.Message;
-                        current.Fact+=ex.Message=="pointer_moved"?
-                            " Координаты курсора изменились. Жест не повторяю.":
-                            ex.Message=="point_obstructed"?" Точка перекрыта другим окном. Жест не повторяю.":
-                            ex.Message=="cursor_unavailable"?" Не удалось прочитать координаты курсора. Жест не повторяю.":
-                            " Отказ "+ex.Message+".";
-                    }
+                catch(Exception ex) {
+                    string code=Refusal.Code(ex);
+                    trace("flight_refused_"+code);
+                    current.FailureCode=code;
+                    // These stop the pilot before the first look. The earlier fact says nothing about them.
+                    bool setup=ex is Prompts.PromptError || ex is PilotProgram.UnsupportedCli || code=="input_host_busy";
+                    current.Fact=(setup?"":current.Fact+" ")+Refusal.Explain(ex,code)+Refusal.Tail(code);
                     throw;
                 }
                 finally { permit.End(); }
@@ -255,6 +262,7 @@ namespace EveOS
         {
             if(flight==null || !flight.IsCompleted) return;
             var previous=link;
+            if(previous.Live!=null) TalkReport();
             EndReview();
             bool failed=flight.IsFaulted;
             if(failed) GC.KeepAlive(flight.Exception);
@@ -265,10 +273,17 @@ namespace EveOS
                 locked=p.Locked=previous.Locked || permit.Owner.Mode==ControlMode.Locked;
                 bool ok=previous.Done && !failed && !locked && !previous.Stopping && !permit.Revoked;
                 bool custom=previous.MissionOrder!=null;
+                bool halted=previous.Stopping || permit.Revoked;
+                string code=ok?"done":locked?"locked":halted?stopCode??"permit_revoked":previous.FailureCode??
+                    (previous.Outcome=="blocked"?"pilot_blocked":previous.Outcome=="uncertain"?"pilot_uncertain":"no_result");
+                trace("flight_closed_"+code);
+                Log("ИТОГ",code+(previous.FailureCode!=null && previous.FailureCode!=code?" ("+previous.FailureCode+")":"")+". "+previous.Fact);
                 flightReport=locked?"Аварийная блокировка. Проверь состояние ввода и корабля.":
                     custom?(ok?"Малая завершила поручение. ":"Поручение остановлено. ")+previous.Fact:
                     ok?"Малая подтвердила возврат 317 в ангар "+FlightStage.Home+".":
                     "Вылет остановлен. Итог не подтверждён. "+previous.Fact+" Автоматического повтора нет.";
+                // A failed worker has already named its code in the fact.
+                if(!ok && (locked || halted || previous.FailureCode==null)) flightReport+=" "+Refusal.Explain(code)+Refusal.Tail(code);
                 lastFlightClosed=now;
                 lastPilotReport=ok?null:previous.Reports.Last;
                 long finalTicks=Interlocked.Read(ref previous.Seen);
@@ -311,11 +326,22 @@ namespace EveOS
             if(id<0 || id<p.Offset || id==long.MaxValue) return;
             var item=Incoming.Parse(raw);
             p.Offset=id+1;
-            if(item==null || !item.Bound(p) || item.Text.Contains(p.Token)) {p.Last="ignored";save(p);return;}
+            if(item==null || !item.Bound(p) || item.Text.Contains(p.Token)) {
+                p.Last="ignored";save(p);
+                string why=Incoming.Dropped(raw,p);
+                if(why!=null) {
+                    trace(why);Log("ОТКАЗ",why+". Текст не сохранён.");
+                    // Forwards stay without an answer, as before.
+                    if(item==null && (why=="message_not_text" || why=="message_unsafe") && !offline)
+                        Say("Сообщение не принято. "+Refusal.Explain(why)+Refusal.Tail(why));
+                }
+                return;
+            }
             string text=item.Text;
+            Log("ОПЕРАТОР",text);
             if(!item.Fresh(now,since) || offline) {
                 p.Last="expired";save(p);
-                Say("Сообщение устарело. Если поручение ещё актуально, напиши его заново.");
+                Refuse("","message_expired","Сообщение устарело. Если поручение ещё актуально, напиши его заново.");
                 return;
             }
             // Commit acceptance before any effect, including a model invocation.
@@ -368,17 +394,24 @@ namespace EveOS
                     if(job.Sender!=null)job.Sender.Complete("cancelled");
                 }
                 if(stopLook!=null) stopLook.Cancel();
-                lastLook=null;p.Preference="";p.Recent.Clear();p.Revision++;chat.Clear();save(p);Say("Предпочтение и недавний разговор удалены.");
+                lastLook=null;p.Preference="";p.Recent.Clear();p.Revision++;chat.Clear();save(p);
+                // The answer itself stays out of the log, so the file is really gone.
+                var talk=Talk;
+                bool erased=talk==null || talk.Forget();
+                Talk=null;
+                if(erased) Say("Предпочтение, недавний разговор и местный журнал удалены.");
+                else Refuse("","log_not_deleted","Предпочтение и недавний разговор удалены.");
+                Talk=talk;
             } else if(lower.StartsWith("/") && !(permit!=null && (lower.StartsWith("/pilot ") || lower=="/dock" || lower=="/undock"))) Say("Не узнала команду. Подсказка — /help.");
-            else if(chat.Count>=4) Say("Дай мне закончить текущий ответ. Стоп и статус доступны сразу.");
+            else if(chat.Count>=4) Refuse("","chat_busy","Дай мне закончить текущий ответ. Стоп и статус доступны сразу.");
             else chat.Enqueue(new ChatJob{Text=text,Date=date,Revision=p.Revision,Sender=replyTo});
         }
         void Look(long now,string question=null)
         {
             if(permit!=null && link!=null) { Say(Status(now));return; }
-            if(!RolePolicy.Current.Senior("observe")) { Say("Наблюдение отключено в permissions.json.");return; }
+            if(!RolePolicy.Current.Senior("observe")) { Refuse("","observe_disabled","Наблюдение отключено.");return; }
             if(inspect==null || Busy || p.Mission!=null || locked || alert || demo!=0 || offline) {
-                Say(permit==null?"Проверка EVE сейчас недоступна. Нужна свободная Малая и закрытая учебная миссия.":
+                Refuse("","observe_busy",permit==null?"Проверка EVE сейчас недоступна. Нужна свободная Малая и закрытая учебная миссия.":
                     "Новый снимок сейчас недоступен. "+Status(now));return;
             }
             lastLook=null;
@@ -399,23 +432,27 @@ namespace EveOS
             bool cancelled=stopLook.IsCancellationRequested || offline;
             stopLook.Dispose();stopLook=null;
             if(cancelled) {if(replyTo!=null)replyTo.Complete("cancelled");return;}
-            if(finished.IsFaulted && SetupFailure(finished.Exception)) return;
-            if(finished.Status!=TaskStatus.RanToCompletion || finished.Result==null || !Telegram.Safe(finished.Result.Report) ||
-                finished.Result.Report.Contains(p.Token)) {
-                Say("Проверку EVE завершить не удалось. Ввода не было. Автоматического повтора нет.");return;
+            string code=finished.IsFaulted?Refusal.Code(finished.Exception):
+                finished.Status!=TaskStatus.RanToCompletion || finished.Result==null?"no_result":
+                !Telegram.Safe(finished.Result.Report) || finished.Result.Report.Contains(p.Token)?"reply_unavailable":null;
+            if(code!=null) {
+                Refuse("eve_refused_",code,"Проверку EVE завершить не удалось. Ввода не было. Автоматического повтора нет.",
+                    Refusal.Explain(finished.Exception,code));
+                return;
             }
             lastLook=finished.Result;
             if(permit!=null) Remember("Наблюдение Малой в "+lastLook.Seen+" UTC (Unix): "+lastLook.Report);
-            Say(lastLook.Status(now));
+            foreach(string field in lastLook.Unread) {
+                trace("eve_unread_"+field+" invalid_label");Log("ОТКАЗ","invalid_label. Не прочитано поле "+field+".");
+            }
+            Say(lastLook.Status(now)+(lastLook.Unread.Length==0?"":" "+Refusal.Explain("invalid_label")+Refusal.Tail("invalid_label")));
         }
-        bool SetupFailure(AggregateException exception)
+        // The same code in control.log and on the phone.
+        void Refuse(string label,string code,string text,string why=null)
         {
-            var cli=exception.InnerException as PilotProgram.UnsupportedCli;
-            if(cli!=null) { Say(cli.Detail);return true; }
-            var error=exception.InnerException as Prompts.PromptError;
-            if(error==null) return false;
-            Say("Не удалось прочитать pilot-control/prompts/"+error.FileName+". Проверь файл и кодировку UTF-8.");
-            return true;
+            trace(label+code);
+            Log("ОТКАЗ",code);
+            Say(text+" "+(why??Refusal.Explain(code))+Refusal.Tail(code));
         }
         void StopOrder(bool takeover)
         {
@@ -448,9 +485,13 @@ namespace EveOS
                 case "status": Say(Status(now));break;
                 case "observe":
                     if(permit==null || !PilotReports.Valid(decision.Target) || decision.Target.Contains(p.Token)) {
-                        if(replyTo!=null)replyTo.Complete("invalid_question");break;
+                        trace("invalid_question");Log("ОТКАЗ","invalid_question");
+                        if(replyTo!=null)replyTo.Complete("invalid_question");
+                        else Say("Не удалось передать вопрос Малой. "+Refusal.Explain("invalid_question")+Refusal.Tail("invalid_question"));
+                        break;
                     }
-                    if(!RolePolicy.Current.Senior("observe")) Say("Наблюдение отключено в permissions.json.");
+                    Log("ВОПРОС МАЛОЙ",decision.Target);
+                    if(!RolePolicy.Current.Senior("observe")) Refuse("","observe_disabled","Наблюдение отключено.");
                     else if(link==null) Look(now,decision.Target);
                     else if(link.Stopping || permit.Revoked || flight.IsCompleted) Say("Малая завершает работу. "+Status(now));
                     else if(link.Reports.Ask(decision.Target)) {
@@ -462,7 +503,7 @@ namespace EveOS
                 case "mission":
                     if(permit==null || !Telegram.Safe(decision.Target) || decision.Target.Length>800 ||
                         decision.Target.Contains(p.Token)) {
-                        Say("Не удалось составить задание. Малая не запущена.");break;
+                        Refuse("","invalid_order","Не удалось составить задание. Малая не запущена.");break;
                     }
                     LaunchLive(job.Date,now,decision.Target,decision.Skills);break;
                 case "stop": case "takeover": StopOrder(decision.Kind=="takeover");break;
@@ -481,14 +522,27 @@ namespace EveOS
             }
             save(p);
         }
+        PilotReports.Snapshot talkReport;
+        void TalkReport()
+        {
+            var report=link==null?null:link.Reports.Last;
+            if(report==null || report==talkReport) return;
+            talkReport=report;
+            Log("МАЛАЯ · кадр "+report.Frame,report.Text);
+        }
         internal void Tick(long now)
         {
             if(permit!=null && !permit.Revoked && permit.Owner.Mode==ControlMode.Locked) {
+                // The chord works without any order. Its trace explains the next refused start.
+                string cause=permit.Owner.Reason;
+                Log("СЛУЖБА","Аварийная блокировка ввода, причина "+cause+".");
+                stopCode="locked";
                 permit.Stop(false);Say("EVE · Аварийная блокировка. Проверь корабль и состояние ввода.");
             }
             if(permit!=null && link!=null && permit.Revoked && !link.Stopping) link.Stop();
             if(Events!=null && permit!=null && permit.Revoked)
                 Events.Revoke(permit.Owner.Mode==ControlMode.Locked?"locked":"permit_revoked",true);
+            if(permit!=null) TalkReport();
             if(permit!=null && link!=null && !offline && !link.Stopping && !permit.Revoked) {
                 bool waiting;
                 bool closing=flight.IsCompleted;
@@ -521,7 +575,7 @@ namespace EveOS
                 job.Cancel.Cancel();
                 chat.Dequeue();
                 if(job.Task!=null && job.Task.IsFaulted) GC.KeepAlive(job.Task.Exception);
-                Say("Обстановка изменилась или сообщение устарело. Повтори, если ещё актуально.");
+                Refuse("","message_stale","Ответа на прошлое сообщение не будет. Повтори, если ещё актуально.");
             } else if(job.Task==null) {
                 string context=Context(job.Text,now);
                 job.Task=Task.Run(()=>liveBrain==null?brain(context):liveBrain(context,job.Cancel.Token));
@@ -530,7 +584,8 @@ namespace EveOS
                 if(job.Task.IsCanceled) {
                     if(replyTo!=null)replyTo.Complete("cancelled");
                 } else if(job.Task.IsFaulted) {
-                    if(!SetupFailure(job.Task.Exception)) Say("Сейчас не могу подключиться к Codex. /status и /stop доступны.");
+                    string code=Refusal.Code(job.Task.Exception);
+                    Refuse("senior_refused_",code,"Старшая не смогла ответить. /status и /stop доступны.",Refusal.Explain(job.Task.Exception,code));
                 } else Decide(job,job.Task.Result,now);
             }
         }

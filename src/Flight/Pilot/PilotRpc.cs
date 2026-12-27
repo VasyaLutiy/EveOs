@@ -72,6 +72,18 @@ namespace EveOS
             }
             return msg["result"].AsMap();
         }
+        // A failed Codex turn names its cause in a closed list. Its free message stays out.
+        internal static string TurnCode(object codexErrorInfo,string otherwise)
+        {
+            switch(codexErrorInfo as string) {
+                case "usageLimitExceeded": case "sessionBudgetExceeded": case "rateLimitExceeded": return "usage_limit";
+                case "serverOverloaded": case "internalServerError": case "policyCapacityUnavailable": return "codex_overloaded";
+                case "unauthorized": return "codex_login";
+                case "modelNotFound": return "model_unavailable";
+                case "contextWindowExceeded": return "context_full";
+                default: return otherwise;
+            }
+        }
         internal static string Safe(object value)
         {
             var text=value as string ?? "";
