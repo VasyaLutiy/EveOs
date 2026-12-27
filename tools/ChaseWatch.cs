@@ -12,7 +12,8 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace EveOS
 {
-    // The operator flies, this program writes down what ChaseRule would press.
+    // The operator flies, this program writes down what a skill would press:
+    // ChaseRule here, HoldDistance in HoldWatch.cs.
     // Nothing here can press it: no Win32 calls and none of the classes that own
     // the mouse or the keyboard are compiled in. Pictures come over a private
     // pipe from EveOS.Capture.exe, whose three tools only look.
@@ -304,7 +305,9 @@ namespace EveOS
         }
     }
 
-    sealed class ChaseWatch
+    // The loop around a skill that only watches. The skill gives the decision
+    // and its words, everything else is the same for all of them.
+    abstract class FrameWatch
     {
         // The pace of the recordings the rule was written on.
         internal const int PeriodMs=240,WholeMs=1200,PatienceMs=600000,LostLimit=90;
@@ -320,23 +323,27 @@ namespace EveOS
         internal readonly List<double> Decisions=new List<double>();
         internal readonly SortedDictionary<string,int> Made=new SortedDictionary<string,int>(StringComparer.Ordinal),
             Unread=new SortedDictionary<string,int>(StringComparer.Ordinal),Why=new SortedDictionary<string,int>(StringComparer.Ordinal);
-        readonly ChaseRule rule;
-        readonly ChaseRule.Intent intent;
-        readonly bool afterburner;
         int latest;
         // Two captures at once may slow each other. The log shows which frames.
         volatile bool wholeNow;
+
+        // What the skill was told, for the first line of the log.
+        protected abstract Map Order();
+        // The decision, and nothing else: this is what is timed.
+        protected abstract void Think(ChaseSight.Reading r,Bitmap ship);
+        // Afterwards: the decision into the line of this frame and to the operator.
+        protected abstract void Tell(ChaseFrame f,Map line);
+
+        // The last frame was seen, the log is still open.
+        protected virtual void Close(ChaseWriter files){}
 
         // The first reading compiles the readers. Nobody should wait for that.
         internal static void Warm(){
             using(var a=new Bitmap(580,140))using(var b=new Bitmap(544,610))using(var c=new Bitmap(640,406))ChaseSight.Read(a,b,c,0);
         }
-        internal ChaseWatch(ChaseRule.Intent order){
-            intent=order;rule=new ChaseRule(order);afterburner=order.Propulsion==ChaseRule.Propulsion.Afterburner;
-        }
 
-        static void Count(IDictionary<string,int> to,string key){int old;to.TryGetValue(key,out old);to[key]=old+1;}
-        static string Clock(DateTime utc){return utc.ToLocalTime().ToString("HH:mm:ss.f",CultureInfo.InvariantCulture);}
+        protected static void Count(IDictionary<string,int> to,string key){int old;to.TryGetValue(key,out old);to[key]=old+1;}
+        internal static string Clock(DateTime utc){return utc.ToLocalTime().ToString("HH:mm:ss.f",CultureInfo.InvariantCulture);}
 
         static object Facts(ChaseSight.Reading r){
             var o=r.Seen;
@@ -385,8 +392,10 @@ namespace EveOS
             using(var cards=Decode(f.Png[0],HugePanelReader.CardArea.Size))
             using(var panel=Decode(f.Png[1],ChaseSight.PanelArea.Size))
             using(var ship=Decode(f.Png[2],HugePanelReader.ShipArea.Size))
+            {
                 r=ChaseSight.Read(cards,panel,ship,f.At);
-            var p=rule.Observe(r.Seen);
+                Think(r,ship);
+            }
             double spent=watch.Elapsed.TotalMilliseconds;
             long? age=f.Age==null?(long?)null:f.Age.ElapsedMilliseconds;
             // The decision is made. Everything below is bookkeeping.
@@ -394,13 +403,11 @@ namespace EveOS
             if(age.HasValue)Ages.Add(age.Value);
             bool saved=files.Frame(f);
             kept=saved;
-            files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,ageMs=age,decisionMs=Math.Round(spent,1),wholeBeside=f.Beside,saved,
-                read=Facts(r),decision=p.Report(),
-                threat=rule.TakeRecords().Where(x=>x.Kind==ChaseRule.Kind.Threat).Select(x=>new {enemyRef=x.Enemy,before=x.Before}).ToArray()});
+            var line=new Map{{"type","frame"},{"n",f.N},{"utc",ChaseWriter.Stamp(f.Utc)},{"atMs",f.At},{"ageMs",age},{"decisionMs",Math.Round(spent,1)},
+                {"wholeBeside",f.Beside},{"saved",saved},{"read",Facts(r)}};
+            Tell(f,line);
+            files.Line(line);
             Missing(r);
-            if(p.Act==ChaseRule.Act.None)return;
-            Count(Made,p.Act+" "+p.Reason);
-            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(p,afterburner)+"  (кадр "+f.N+")");
         }
 
         // Pictures of the whole client, never on the way of a decision.
@@ -424,9 +431,10 @@ namespace EveOS
         // Returns why it ended. seconds counts observation, not waiting.
         internal string Run(ChaseFrames source,ChaseWriter files,int seconds,bool live){
             string reason="error";
-            files.Line(new {type="start",utc=ChaseWriter.Stamp(DateTime.UtcNow),limitKm=intent.LimitM/1000,
-                cruiseMps=intent.CruiseMps,cruiseGiven=intent.CruiseKnown,propulsion=intent.Propulsion.ToString(),
-                reader=HugePanelReader.MotionReaderVersion,periodMs=live?PeriodMs:0,live,input="none"});
+            var start=new Map{{"type","start"},{"utc",ChaseWriter.Stamp(DateTime.UtcNow)}};
+            foreach(var fact in Order())start.Add(fact.Key,fact.Value);
+            foreach(var fact in new Map{{"reader",HugePanelReader.MotionReaderVersion},{"periodMs",live?PeriodMs:0},{"live",live},{"input","none"}})start.Add(fact.Key,fact.Value);
+            files.Line(start);
             using(var end=new ManualResetEvent(false)){
                 Task wholes=live?Task.Factory.StartNew(()=>Wholes(source,files,end),TaskCreationOptions.LongRunning):null;
                 try{reason=Loop(source,files,seconds,live);}
@@ -439,6 +447,7 @@ namespace EveOS
                     if(wholes!=null)try{wholes.Wait();}catch(AggregateException e){files.Trouble=files.Trouble??e.GetBaseException().Message;}
                 }
             }
+            Close(files);
             files.Finish();
             files.Last(new {type="end",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason,frames=Frames,failed=Failed,
                 intervalMs=Spread(Intervals.Select(x=>(double)x)),ageMs=Spread(Ages.Select(x=>(double)x)),decisionMs=Spread(Decisions),
@@ -513,7 +522,7 @@ namespace EveOS
             return v.Length==0?"нет":"медиана "+At(v,.5).ToString("0")+", p95 "+At(v,.95).ToString("0")+" мс";
         }
         static string List(IDictionary<string,int> d){return d.Count==0?"нет":String.Join(", ",d.Select(x=>x.Key+" "+x.Value));}
-        internal void Summary(string reason,ChaseWriter files){
+        internal virtual void Summary(string reason,ChaseWriter files){
             Say("");
             Say("Итог: "+ChaseWords.End(reason)+". Ввода в игру не было.");
             Say("Кадры: "+Frames+(Failed>0?", не разобраны "+Failed:"")+". Интервал: "+Two(Intervals.Select(x=>(double)x))+
@@ -524,6 +533,64 @@ namespace EveOS
             Say("Файлы: кадров записано "+files.Saved+", пропущено "+files.Dropped+", полных снимков "+files.WholeSaved+", пропущено "+files.WholeDropped+
                 (files.Trouble==null?"":". Ошибка записи: "+files.Trouble));
             Say(files.Folder);
+        }
+
+        // What every observer does once its own options are read.
+        protected static int Observe(bool check,string replay,bool save,bool whole,int seconds,string heading,Func<FrameWatch> make){
+            string home=AppDomain.CurrentDomain.BaseDirectory,capture=Path.Combine(home,"capture-0.1.1","EveOS.Capture.exe");
+            string root=Path.GetFullPath(Path.Combine(home,"..",".local","chase"));
+            // Without its references the reader answers null to everything.
+            if(!HugePanelReader.Ready || !HugePanelReader.GridReady){
+                Console.Error.WriteLine("Нет локальных эталонов чтения (huge-hud\\samples). Наблюдение не начато.");
+                return 1;
+            }
+            try{
+                if(check){
+                    using(var link=new CaptureLink(capture))link.Open();
+                    Console.WriteLine("Готово: эталоны на месте, сервер захвата умеет только смотреть. Окно игры не запрашивалось.");
+                    return 0;
+                }
+                Directory.CreateDirectory(root);
+                Warm();
+                var watch=make();
+                watch.StopFile=Path.Combine(root,"stop");
+                // Left over from the last run.
+                File.Delete(watch.StopFile);
+                ConsoleCancelEventHandler stop=(sender,e)=>{e.Cancel=true;watch.Stop.Set();};
+                Console.CancelKeyPress+=stop;
+                using(var source=replay!=null?(ChaseFrames)new SavedFrames(replay):
+                    new LiveFrames(new CaptureLink(capture),save && whole?new CaptureLink(capture,true):null))
+                using(var files=new ChaseWriter(Path.Combine(root,(replay==null?"watch-":"replay-")+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)),save)){
+                    Console.WriteLine(heading+". Только наблюдение, ввода в игру нет.");
+                    if(replay==null)Console.WriteLine("Открой окно EVE. Запись "+seconds+" с полёта. Остановка: Ctrl+C или файл "+watch.StopFile);
+                    string reason=watch.Run(source,files,seconds,replay==null);
+                    watch.Summary(reason,files);
+                    return reason.StartsWith("error",StringComparison.Ordinal) || files.Trouble!=null || watch.Failed>0?1:0;
+                }
+            }catch(Exception e){
+                Console.Error.WriteLine(e.GetBaseException().Message);
+                return 1;
+            }
+        }
+    }
+
+    // The rule about being chased, see ChaseRule.
+    sealed class ChaseWatch : FrameWatch
+    {
+        readonly ChaseRule rule;
+        readonly ChaseRule.Intent intent;
+        ChaseRule.Proposal made;
+        internal ChaseWatch(ChaseRule.Intent order){intent=order;rule=new ChaseRule(order);}
+        protected override Map Order(){
+            return new Map{{"limitKm",intent.LimitM/1000},{"cruiseMps",intent.CruiseMps},{"cruiseGiven",intent.CruiseKnown},{"propulsion",intent.Propulsion.ToString()}};
+        }
+        protected override void Think(ChaseSight.Reading r,Bitmap ship){made=rule.Observe(r.Seen);}
+        protected override void Tell(ChaseFrame f,Map line){
+            line.Add("decision",made.Report());
+            line.Add("threat",rule.TakeRecords().Where(x=>x.Kind==ChaseRule.Kind.Threat).Select(x=>new {enemyRef=x.Enemy,before=x.Before}).ToArray());
+            if(made.Act==ChaseRule.Act.None)return;
+            Count(Made,made.Act+" "+made.Reason);
+            Say(Clock(f.Utc)+"  "+ChaseWords.Proposal(made,intent.Propulsion==ChaseRule.Propulsion.Afterburner)+"  (кадр "+f.N+")");
         }
 
         static int Usage(){
@@ -549,40 +616,10 @@ namespace EveOS
                 else if(args[i]=="--replay" && value && Directory.Exists(args[++i]))replay=args[i];
                 else return Usage();
             }
-            string home=AppDomain.CurrentDomain.BaseDirectory,capture=Path.Combine(home,"capture-0.1.1","EveOS.Capture.exe");
-            string root=Path.GetFullPath(Path.Combine(home,"..",".local","chase"));
-            // Without its references the reader answers null to everything.
-            if(!HugePanelReader.Ready || !HugePanelReader.GridReady){
-                Console.Error.WriteLine("Нет локальных эталонов чтения (huge-hud\\samples). Наблюдение не начато.");
-                return 1;
-            }
-            try{
-                if(check){
-                    using(var link=new CaptureLink(capture))link.Open();
-                    Console.WriteLine("Готово: эталоны на месте, сервер захвата умеет только смотреть. Окно игры не запрашивалось.");
-                    return 0;
-                }
-                Directory.CreateDirectory(root);
-                Warm();
-                var watch=new ChaseWatch(ChaseSight.Intent(km,cruise,propulsion)){StopFile=Path.Combine(root,"stop")};
-                // Left over from the last run.
-                File.Delete(watch.StopFile);
-                ConsoleCancelEventHandler stop=(sender,e)=>{e.Cancel=true;watch.Stop.Set();};
-                Console.CancelKeyPress+=stop;
-                using(var source=replay!=null?(ChaseFrames)new SavedFrames(replay):
-                    new LiveFrames(new CaptureLink(capture),save && whole?new CaptureLink(capture,true):null))
-                using(var files=new ChaseWriter(Path.Combine(root,(replay==null?"watch-":"replay-")+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",CultureInfo.InvariantCulture)),save)){
-                    Console.WriteLine("Правило преследования, предел "+km+" км, корабль без ускорения "+(cruise??ChaseSight.CruiseMps)+" м/с"+
-                        (cruise.HasValue?"":", пока не измерено другое")+". Модуль ускорения: "+(propulsion==ChaseRule.Propulsion.Afterburner?"форсаж":propulsion==ChaseRule.Propulsion.Mwd?"MWD":"не указан")+". Только наблюдение, ввода в игру нет.");
-                    if(replay==null)Console.WriteLine("Открой окно EVE. Запись "+seconds+" с полёта. Остановка: Ctrl+C или файл "+watch.StopFile);
-                    string reason=watch.Run(source,files,seconds,replay==null);
-                    watch.Summary(reason,files);
-                    return reason.StartsWith("error",StringComparison.Ordinal) || files.Trouble!=null || watch.Failed>0?1:0;
-                }
-            }catch(Exception e){
-                Console.Error.WriteLine(e.GetBaseException().Message);
-                return 1;
-            }
+            return Observe(check,replay,save,whole,seconds,
+                "Правило преследования, предел "+km+" км, корабль без ускорения "+(cruise??ChaseSight.CruiseMps)+" м/с"+
+                    (cruise.HasValue?"":", пока не измерено другое")+". Модуль ускорения: "+(propulsion==ChaseRule.Propulsion.Afterburner?"форсаж":propulsion==ChaseRule.Propulsion.Mwd?"MWD":"не указан"),
+                ()=>new ChaseWatch(ChaseSight.Intent(km,cruise,propulsion)));
         }
     }
 

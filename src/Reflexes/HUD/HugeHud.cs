@@ -156,6 +156,13 @@ namespace EveOS {
             if(mark==Marker.Cycle || (slot==CloakSlot && mark==Marker.CloakGlow))return "active";
             return "unknown";
         }
+        // One module of the middle row, whatever its icon is.
+        internal static Marker Middle(Bitmap image,Rectangle clientArea,int number){
+            if(number<1 || number>Columns || image.Size!=clientArea.Size)return Marker.Unknown;
+            var p=Position(1,number-1);
+            var box=new Rectangle(p.X-Outer,p.Y-Outer,2*Outer+1,2*Outer+1);
+            return clientArea.Contains(box)?Measure(CopyPixels(image,clientArea,box),box.Width,Outer*box.Width+Outer):Marker.Unknown;
+        }
         static Marker Measure(int[] pixels,int stride,int center){
             int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0;
             for(int j=-Outer;j<=Outer;j++)for(int i=-Outer;i<=Outer;i++){
