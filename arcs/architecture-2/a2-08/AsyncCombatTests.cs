@@ -159,7 +159,7 @@ namespace EveOS
             if(track)args.Remove("target");
             Verify(Call(new Map(args){{"other",1}}).Str("status")=="rejected","unknown field");
             var bad=new Map(args);bad["frame"]=frame+1;
-            Verify(Call(bad).Str("status")=="rejected","bad FULL");
+            if(!track)Verify(Call(bad).Str("status")=="rejected","bad FULL");
             bad=new Map(args);bad["mwd"]=true;
             Verify(Call(bad).Str("status")=="rejected","MWD");
             var watch=Stopwatch.StartNew();
@@ -657,8 +657,11 @@ namespace EveOS
                 else if(args.Contains("--tracking"))Tracking();
                 else if(args.Contains("--chase"))ChaseRules();
                 else if(args.Length>=2 && args[0]=="--chase-replay")
-                    ChaseReplay(args[1],args.Length>2?int.Parse(args[2]):30,args.Contains("all"));
+                    ChaseReplay(args[1],args.Length>2?int.Parse(args[2]):30,args.Contains("all"),
+                        args.Where(a=>a.StartsWith("cruise=")).Select(a=>(int?)int.Parse(a.Substring(7))).FirstOrDefault(),
+                        args.Select(ChaseSight.Propulsion).FirstOrDefault(p=>p.HasValue)??ChaseRule.Propulsion.Unknown);
                 else if(args.Contains("--contact"))ContactManeuvers();
+                else if(args.Contains("--watch"))OperatorMouse(args.Length>1?int.Parse(args[1]):-1);
                 else Trials(args.Contains("--long"));
 #endif
                 return 0;

@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 
 namespace EveOS {
     // The client draws every Overview number with the same glyph images on a
@@ -11,8 +12,8 @@ namespace EveOS {
     // draws, including the empty space up to the edge of the column. Anything
     // lying over the cell breaks the match and the cell stays unread here.
     // The samples cover one column layout and the first three rows, metres the
-    // first two. Any other rendering matches nothing and is left to the
-    // silhouette readers. No input capability.
+    // first two. Other rows and columns show the same glyphs on another part of
+    // a pixel, drawn here from the same samples. No input capability.
     static partial class HugePanelReader {
         const int GridTop=-7,GridLines=12,GridRows=3;
         // Same glyph on other frames: ink differs by 0.11 at most. Two different
@@ -232,9 +233,190 @@ namespace EveOS {
                 if(unit==null || new Patch(b,edge/3,row,unit.Width,bg).Distance(unit.Ink)>GridSame)continue;
                 int? value=GridNumber(grid.Value,b,kind,index,edge,GridLeft,row,bg,false);
                 if(!value.HasValue || value<1)return null;
-                return kind==GridKind.Km?value<=500?value*1000:null:value<10000?value:null;
+                return kind==GridKind.Km?value<=FarKm?value*1000:null:value<10000?value:null;
             }
             return null;
+        }
+        // The table rows are 19.185 px apart, so the text of every row sits at its
+        // own fraction of a pixel. Measured on rows 0..12 of two recordings, each
+        // row is within .04 px of this. Three sampled rows and the first one a
+        // whole pixel lower enclose every fraction.
+        const double RowPitch=19.185;
+        // Enemies are listed from the far end of a warp, 1,091 km was recorded.
+        const int FarKm=9999;
+        static readonly double[] knots={0,RowPitch-19,2*RowPitch-38,1};
+        static int TextRow(int first,int index,out double phase){
+            double at=index*RowPitch;
+            int whole=(int)Math.Floor(at+1e-6);
+            phase=Math.Max(0,at-whole);
+            return first+whole;
+        }
+        // Right edge in thirds of a pixel for a table shifted by dx = 0. Shift is
+        // where the units, tens, hundreds and thousands really are, against the
+        // samples of Velocity. Measured on rows that other readers confirm.
+        sealed class Column {
+            internal readonly int Edge,Left;
+            internal readonly double[] Shift;
+            // The same for a minus before one, two, three and four digits.
+            internal double[] Minus=new double[4];
+            internal Column(int edge,int left,params double[] shift){Edge=edge;Left=left;Shift=shift;}
+        }
+        static readonly Column
+            kmColumn=new Column(206,GridLeft,-.6,-.2,.6,.6),metreColumn=new Column(222,GridLeft,.4,1.1,.9,.6),
+            wideSpeed=new Column(3*SpeedEdge,319,0,0,0,0),wideRadial=new Column(3*RadialEdge,370,0,0,0,0),
+            wideTransversal=new Column(TransversalEdge,430,-.3,.4,.9,-.2),
+            // The General tab: Velocity is one pixel to the right of the other
+            // headings, Transversal is 13 px narrower and cuts "1,052" to "1,05".
+            narrowSpeed=new Column(3*SpeedEdge+3,320,0,0,0,0),narrowRadial=new Column(3*RadialEdge,370,.4,1.1,.8,.5){Minus=new[]{.4,1,1.5,.4}},
+            narrowTransversal=new Column(1370,430,.2,.25,.75,.4);
+        // A sampled glyph moved by a fraction of a pixel, on a wider canvas.
+        const int Canvas=10;
+        static double[] Lower(DigitGrid g,GridKind kind,int phase,char symbol,double y){
+            var seen=new double[4][];
+            for(int i=0;i<4;i++){
+                var m=g.At(i%3,kind,phase).FirstOrDefault(q=>q.Symbol==symbol && !q.AfterComma);
+                if(m==null)continue;
+                var ink=seen[i]=new double[Canvas*GridLines];
+                for(int j=0;j<GridLines-i/3;j++)for(int k=0;k<Math.Min(Canvas,m.Width);k++)
+                    ink[(j+i/3)*Canvas+k]=m.Ink[j*m.Width+k];
+            }
+            int lo=3,hi=3;
+            for(int i=0;i<4;i++)if(seen[i]!=null && knots[i]<=y+1e-6)lo=i;
+            for(int i=3;i>=0;i--)if(seen[i]!=null && knots[i]>=y-1e-6)hi=i;
+            if(seen[lo]==null || seen[hi]==null)return null;
+            return lo==hi?seen[lo]:Mix(seen[lo],seen[hi],(y-knots[lo])/(knots[hi]-knots[lo]));
+        }
+        static double[] Mix(double[] a,double[] b,double t){
+            var mixed=new double[a.Length];
+            for(int i=0;i<a.Length;i++)mixed[i]=(1-t)*a[i]+t*b[i];
+            return mixed;
+        }
+        static double[] PixelRight(double[] ink){
+            var moved=new double[ink.Length];
+            for(int i=0;i<ink.Length;i++)moved[i]=i%Canvas==0?0:ink[i-1];
+            return moved;
+        }
+        // x and y are fractions: thirds of a pixel to the right, pixels down.
+        static double[] Drawn(DigitGrid g,char symbol,double x,double y){
+            if(symbol==','){
+                // Sampled at one phase only and a soft dot, so shift the image.
+                var dot=Lower(g,GridKind.Speed,0,',',y);
+                return dot==null?null:Mix(dot,PixelRight(dot),x/3);
+            }
+            int phase=(int)Math.Floor(x);
+            var left=Lower(g,GridKind.Speed,phase,symbol,y);
+            var right=Lower(g,GridKind.Speed,(phase+1)%3,symbol,y);
+            if(left==null || right==null)return null;
+            return Mix(left,phase==2?PixelRight(right):right,x-phase);
+        }
+        static readonly ConcurrentDictionary<string,double[][]> drawn=new ConcurrentDictionary<string,double[][]>();
+        const string DrawnSymbols="0123456789-";
+        // The symbol whose image fits, with the same limits as the sampled cells.
+        // A sample is the mean of two places in a number, so each glyph may sit a
+        // tenth of a pixel aside. Every symbol gets that freedom, also the rival.
+        static char DrawnSymbol(DigitGrid g,Raster b,bool comma,double left,double y,int row,int bg,int skip=0){
+            string symbols=comma?",":DrawnSymbols;
+            var fit=new double[symbols.Length];
+            for(int i=0;i<fit.Length;i++)fit[i]=9;
+            for(int step=comma?0:-2;step<=(comma?0:2);step++){
+                double at=Math.Round(left+.2*step,1);
+                int px=(int)Math.Floor(at/3+1e-6);
+                double x=Math.Max(0,at-3*px);
+                int width=comma?2:x>=2?8:7;
+                var images=drawn.GetOrAdd(x.ToString("F1")+"/"+y.ToString("F3")+comma,
+                    _=>symbols.Select(q=>Drawn(g,q,x,y)).ToArray());
+                var p=new Patch(b,px,row,width,bg);
+                for(int i=0;i<images.Length;i++){
+                    if(images[i]==null)return '?';
+                    double d=0;
+                    for(int j=0;j<GridLines;j++)for(int k=skip;k<width;k++)
+                        d=Math.Max(d,Math.Abs(p.Ink[j*width+k]-images[i][j*Canvas+k]));
+                    fit[i]=Math.Min(fit[i],d);
+                }
+            }
+            int best=Array.IndexOf(fit,fit.Min());
+            return fit[best]<=GridSame && fit.Where((d,i)=>i!=best).All(d=>d>=GridOther)?symbols[best]:'?';
+        }
+        static int? DrawnNumber(Raster b,Column column,int dx,int first,int index,bool signed,int? background=null){
+            var g=grid.Value;
+            if(g==null)return null;
+            double y;
+            int row=TextRow(first,index,out y),right=column.Edge+3*dx,left=column.Left+dx;
+            int bg=background??b.G(right/3+3,row+GridTop);
+            if(bg>100 || row+GridTop+GridLines>b.h)return null;
+            string digits="";
+            bool minus=false,grouped=false,needMark=false;
+            // The end of a minus or of a comma reaches into the first pixel of the
+            // digit after it. Such a digit is read without that pixel, and only
+            // that mark may then stand before it.
+            Func<double,char> digit=at=>{
+                char seen=DrawnSymbol(g,b,false,at,y,row,bg);
+                if(seen!='?' || !signed && digits.Length!=2)return seen;
+                seen=DrawnSymbol(g,b,false,at,y,row,bg,1);
+                if(!Char.IsDigit(seen))return '?';
+                needMark=true;
+                return seen;
+            };
+            while(true){
+                int place=Math.Min(3,digits.Length);
+                double shift=column.Shift[place];
+                if(digits!="" && !needMark && GridEmpty(b,left,(int)Math.Floor((right+column.Shift[place-1])/3),row,bg))break;
+                if(minus)return null;
+                if(digits.Length==3 && !grouped &&
+                    DrawnSymbol(g,b,true,right-6+(column.Shift[2]+shift)/2,y,row,bg)==','){
+                    right-=6;grouped=true;needMark=false;
+                    if((right-22)/3<left)return null;
+                    char lead=digit(right-22+shift);
+                    if(!Char.IsDigit(lead))return null;
+                    digits=lead+digits;right-=22;
+                    continue;
+                }
+                if(needMark){
+                    if(!signed || (right-22)/3<left ||
+                        DrawnSymbol(g,b,false,right-22+column.Minus[digits.Length-1],y,row,bg)!='-')return null;
+                    minus=true;needMark=false;right-=22;
+                    continue;
+                }
+                if((right-22)/3<left)return null;
+                char symbol=digits.Length<3?digit(right-22+shift):'?';
+                if(Char.IsDigit(symbol))digits=symbol+digits;
+                else if(signed && digits!="" &&
+                    DrawnSymbol(g,b,false,right-22+column.Minus[digits.Length-1],y,row,bg)=='-')minus=true;
+                else return null;
+                right-=22;
+            }
+            if(digits.Length>1 && digits[0]=='0')return null;
+            int value=int.Parse(digits);
+            return minus?-value:value;
+        }
+        static int? DrawnDistance(Raster b,int first,int index){
+            var g=grid.Value;
+            if(g==null)return null;
+            double y;
+            int row=TextRow(first,index,out y);
+            if(row+GridTop+GridLines>b.h)return null;
+            int bg=b.G(GridUnitEnd,row+GridTop);
+            foreach(var kind in new[]{GridKind.Km,GridKind.Metre}){
+                int edge=GridEdge(kind),from=edge/3,width=GridUnitEnd-from;
+                var unit=DrawnUnit(g,kind,y);
+                if(unit==null || new Patch(b,from,row,width,bg).Distance(unit)>GridSame)continue;
+                int? value=DrawnNumber(b,kind==GridKind.Km?kmColumn:metreColumn,0,first,index,false,bg);
+                if(!value.HasValue || value<1)return null;
+                return kind==GridKind.Km?value<=FarKm?value*1000:null:value<10000?value:null;
+            }
+            return null;
+        }
+        static double[] DrawnUnit(DigitGrid g,GridKind kind,double y){
+            var rows=Enumerable.Range(0,3).Select(r=>g.At(r,kind,3).SingleOrDefault()).ToArray();
+            if(rows[0]==null)return null;
+            int width=rows[0].Width;
+            var below=new double[rows[0].Ink.Length];
+            Array.Copy(rows[0].Ink,0,below,width,below.Length-width);
+            var seen=rows.Select(m=>m==null?null:m.Ink).Concat(new[]{below}).ToArray();
+            int lo=0,hi=3;
+            for(int i=0;i<4;i++)if(seen[i]!=null && knots[i]<=y+1e-6)lo=i;
+            for(int i=3;i>=0;i--)if(seen[i]!=null && knots[i]>=y-1e-6)hi=i;
+            return lo==hi?seen[lo]:Mix(seen[lo],seen[hi],(y-knots[lo])/(knots[hi]-knots[lo]));
         }
         // Row in the table, Distance, Velocity, Radial, Transversal. A question mark is a
         // cell that supplies no sample. Read by eye, see the strips.

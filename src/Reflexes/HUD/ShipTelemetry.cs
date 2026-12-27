@@ -118,7 +118,7 @@ namespace EveOS
                 Sensor("hud",new {profile=hudProfile.Name,confidence=h.Confidence,
                     shieldPct=h.Shield,armorPct=h.Armor,hullPct=h.Hull,capacitorPct=h.Cap,
                     cloak=hud.CloakReading,mwd=hud.MwdReading,changes=names,
-                    reason=h.Reason,hugeHud=h.Huge.Report()},state,scanClock.ElapsedMilliseconds-at);
+                    reason=h.Reason,hugeHud=h.Huge.Report(hud.Fit)},state,scanClock.ElapsedMilliseconds-at);
                 return;
             }
             Sensor("hud",new {profile=hudProfile.Name,confidence=h.Confidence,
@@ -135,7 +135,7 @@ namespace EveOS
             }
             var box=Rectangle.FromLTRB(x+left,y+top,x+right+1,y+bottom+1+p.Bottom/2);
             if(width==1920 && height==1008 && dpi==120)
-                foreach(var part in new[]{HugeHud.Region,HugeHud.Bank,HugeTooltip.Area(HugeTooltip.Shield),HugeTooltip.Area(HugeTooltip.Armor)})
+                foreach(var part in new[]{HugeHud.Region,HugeHud.Bank,HugeTooltip.Places})
                     box=Rectangle.Union(box,part);
             return Rectangle.Intersect(new Rectangle(0,0,width,height),box);
         }

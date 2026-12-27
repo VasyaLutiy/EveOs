@@ -121,7 +121,7 @@ namespace EveOS
                     name="focus_game",
                     description="When returning from Codex to EVE for a user-requested action, use once instead of the initial screenshot. Request foreground, move the cursor to client center ONLY if outside, return a fresh full screenshot usable as sourceFrameId. No clicks or keys. Windows may require manual Alt+Tab. Never retry a failed gesture or steal focus during operator input."
 #if DIRECT_PILOT
-                        +" If get_window.focusPaused=true use this once for the next operator task. Inspect the returned FULL and reassess before starting any reflex. Never resume controlLost=true."
+                        +" If get_window.focusPaused=true this resumes. Inspect the returned FULL and reassess before any input or reflex, never repeat the cancelled gesture. If checkPreviousInput=true the last gesture was sent, check its effect first. operator_mouse_active means the operator is using the mouse: wait 3 s and call again. Never resume controlLost=true."
 #endif
                         ,
                     annotations=new {readOnlyHint=false,destructiveHint=false},

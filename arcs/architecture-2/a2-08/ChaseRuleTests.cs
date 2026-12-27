@@ -4,11 +4,9 @@
 using System;
 using System.Drawing;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using Act=EveOS.ChaseRule.Act;
 
 namespace EveOS
@@ -20,18 +18,20 @@ namespace EveOS
         internal sealed class Foe {
             internal double At,Closing;
             internal int? Speed=1500;
-            internal bool NoRadial,NoSpeed,NoDistance,Selected;
+            internal bool NoRadial,NoSpeed,NoDistance,Selected,Still;
+            internal bool? InCaption;
             internal int Slot=-1;
         }
         internal readonly List<Foe> Foes=new List<Foe>();
         internal readonly ChaseRule Rule;
-        internal readonly List<ChaseRule.Proposal> Made=new List<ChaseRule.Proposal>();
+        // That somebody is there is said apart from what to do about a chase.
+        internal readonly List<ChaseRule.Proposal> Made=new List<ChaseRule.Proposal>(),Present=new List<ChaseRule.Proposal>();
         internal ChaseRule.Proposal Seen;
         internal long Now=1000;
         internal string Mode="Q";
         internal int? Range,Own=423,Capacitor;
         internal bool? Mwd=false,Scrambled;
-        internal bool NoCards;
+        internal bool NoCards,Stopping;
         internal HugePanelReader.CaptionState Caption;
         internal ChaseBench(ChaseRule.Intent intent=null){Rule=new ChaseRule(intent??new ChaseRule.Intent{CruiseMps=423,Until=600000});}
         internal Foe Add(double km,double closing,int? speed,int slot,bool selected=false){
@@ -43,14 +43,14 @@ namespace EveOS
         internal ChaseRule.Proposal Step(int ms=300){
             Now+=ms;
             foreach(var f in Foes)f.At-=f.Closing*ms/1000;
-            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
+            Seen=Rule.Observe(new ChaseRule.Observation{At=Now,Mode=Mode,Caption=Caption,Stopping=Stopping,RangeKm=Range,OwnMps=Own,MwdOn=Mwd,
                 Scrambled=Scrambled,CapacitorPct=Capacitor,
-                Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,
-                    Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed?null:f.Speed,
-                    Radial=f.NoRadial?(int?)null:-(int)f.Closing}).ToArray(),
+                Rows=Foes.OrderBy(f=>f.At).Select(f=>new OverviewContact{Selected=f.Selected,InCaption=Mode=="E"?f.InCaption:null,
+                    Distance=f.NoDistance?(int?)null:Print(f.At),Velocity=f.NoSpeed||f.Still?null:f.Speed,Immobile=f.Still?true:f.NoSpeed&&f.NoRadial?(bool?)null:false,
+                    Radial=f.NoRadial||f.Still?(int?)null:-(int)f.Closing}).ToArray(),
                 Cards=NoCards?null:Foes.Where(f=>f.Slot>=0).OrderBy(f=>f.Slot).Select(f=>new TargetCard{Slot=f.Slot,
                     Distance=Print(f.At),Active=f.Slot==0}).ToArray()});
-            if(Seen.Act!=Act.None)Made.Add(Seen);
+            if(Seen.Act!=Act.None)(Seen.Reason=="threat_present"?Present:Made).Add(Seen);
             return Seen;
         }
         internal void Run(int ms){for(int t=0;t<ms;t+=300)Step();}
@@ -74,7 +74,324 @@ namespace EveOS
         }
         static void ChasePass(string name){Console.WriteLine("PASS "+Host+" chase: "+name);}
 
+        // Frames of the lost ship and of an anomaly. Read by eye. H is a hostile
+        // row, S one that cannot move, a dot any other row the reader reports.
+        static void HostileRows(){
+            Func<Bitmap,int,string> table=(panel,version)=>{
+                int? km,dx;
+                Func<int?,string> f=v=>v.HasValue?v.ToString():"?";
+                return String.Join("; ",HugePanelReader.ShadowRows(panel,out km,out dx,version).Select(r=>
+                    (r.Hostile?r.Immobile==true?"S":"H":".")+" "+f(r.Distance)+" "+f(r.Velocity)+" "+f(r.Radial)));
+            };
+            Func<string,string> file=name=>{using(var panel=new Bitmap(RowRoot+name+".png"))return table(panel,HugePanelReader.MotionReaderVersion);};
+            Action<string,string,string> same=(name,seen,expected)=>Verify(seen==expected,"hostile "+name+": "+seen+" expected "+expected);
+            const string five="H 12000 250 617; H 12000 249 297; H 12000 249 286; H 13000 249 193; H 15000 132 347";
+            same("selected",file("hostile"),five);
+            // Red corners of those who aim at us, the highlight is on the sun.
+            same("aimed",file("hostile-aimed"),"H 13000 180 213; H 13000 249 229; H 14000 249 163; H 14000 156 338; H 16000 155 323; . ? ? ?");
+            // Still in warp, Radial is cut by the client and stays unread.
+            same("warp",file("hostile-warp"),"H 1091000 0 ?; H 1093000 61 ?; H 1094000 0 ?; H 1094000 160 ?; H 1095000 0 ?");
+            // Twelve rows down, structures between ships.
+            same("structures",file("structures"),"H 16000 489 1384; H 16000 1079 -1034; S 20000 ? ?; H 21000 1242 88; H 24000 1079 451; "+
+                "H 24000 721 -341; S 28000 ? ?; S 29000 ? ?; H 30000 1079 109; H 32000 958 -35; S 36000 ? ?; S 37000 ? ?");
+            // Somebody who is not red aims at us. Painted, no recording has one.
+            using(var panel=new Bitmap(RowRoot+"hostile-aimed.png")){
+                for(int x=17;x<28;x++)for(int y=224;y<235;y++){int r=panel.GetPixel(x,y).R;panel.SetPixel(x,y,Color.FromArgb(r,r,r));}
+                Verify(table(panel,HugePanelReader.MotionReaderVersion).StartsWith("H 13000 180 213; H 13000 249"),"red corners around another icon");
+            }
+            // The orange row of a flagged player, painted with its recorded
+            // colour. A grey icon stays grey, a red one stays red.
+            using(var panel=new Bitmap(RowRoot+"general.png")){
+                string before=table(panel,HugePanelReader.MotionReaderVersion);
+                Action<int> flag=row=>{
+                    for(int x=13;x<519;x++)for(int y=row-9;y<row+10;y++){
+                        var c=panel.GetPixel(x,y);
+                        double ink=Math.Max(c.R,Math.Max(c.G,c.B))/255.0;
+                        Func<int,int,int> mix=(fill,v)=>(int)(fill*(1-ink)+v);
+                        panel.SetPixel(x,y,Color.FromArgb(Math.Min(255,mix(133,c.R)),Math.Min(255,mix(50,c.G)),Math.Min(255,mix(5,c.B))));
+                    }
+                };
+                flag(229);flag(229+(int)(16*19.185));
+                string after=table(panel,HugePanelReader.MotionReaderVersion);
+                Verify(after.Replace(". ? ? ?; ","").Replace("; . ? ? ?","")==before && before.StartsWith("S 12000"),"a flagged row is no enemy: "+after);
+                int enemies=after.Count(c=>c=='H');
+                flag(229+(int)(2*19.185));
+                Verify(table(panel,HugePanelReader.MotionReaderVersion).Count(c=>c=='H')==enemies,"a red icon on such a row");
+            }
+            using(var panel=new Bitmap(RowRoot+"hostile.png")){
+                same("archive reader",table(panel,11),String.Join("; ",Enumerable.Repeat(". ? ? ?",5)));
+                // The same picture in the colours of everything that is no enemy.
+                foreach(var how in new Func<Color,Color>[]{c=>Color.FromArgb(c.R,c.R,c.B),c=>Color.FromArgb(c.R,c.R,c.R),c=>Color.FromArgb(c.R/2,c.R/2,c.R/2)}){
+                    using(var other=new Bitmap(panel)){
+                        for(int row=0;row<5;row++)for(int x=0;x<11;x++)for(int y=0;y<11;y++){
+                            var c=other.GetPixel(17+x,224+19*row+y);
+                            other.SetPixel(17+x,224+19*row+y,how(c));
+                        }
+                        Verify(!table(other,HugePanelReader.MotionReaderVersion).Contains("H"),"hostile in another colour");
+                    }
+                }
+                // Something lies over the numbers. The enemy is still there.
+                using(var g=Graphics.FromImage(panel))using(var brush=new SolidBrush(Color.FromArgb(40,40,40)))
+                    g.FillRectangle(brush,34,238,480,38);
+                same("covered numbers",table(panel,HugePanelReader.MotionReaderVersion),"H 12000 250 617; H ? ? ?; H ? ? ?; H 13000 249 193; H 15000 132 347");
+            }
+            ChasePass("a red icon of any shape is an enemy with its numbers, structures cannot move, other colours and covered numbers are told apart");
+        }
+
+        // The name under "Keeping at Range" against the names of the hostile
+        // rows, y same, n another, a question mark for one that is covered.
+        static void Names(){
+            foreach(var g in new Dictionary<string,string>{{"hostile","ynnnn"},{"structures","ynnnnynnnnnn"},{"name-covered","?y"}})
+            using(var panel=new Bitmap(RowRoot+g.Key+".png"))using(var ship=new Bitmap(RowRoot+g.Key+"-hud.png"))
+            using(var cards=new Bitmap(580,140)){
+                Func<string> read=()=>String.Concat(ChaseSight.Read(cards,panel,ship,0).Seen.Rows.Select(r=>r.InCaption.HasValue?r.InCaption.Value?"y":"n":"?"));
+                Verify(read()==g.Value,"names "+g.Key+": "+read()+" expected "+g.Value);
+                // Without its name the caption tells nothing about any row.
+                using(var draw=Graphics.FromImage(ship))draw.FillRectangle(Brushes.Black,60,66,300,20);
+                Verify(!read().Contains("y"),"no name, "+g.Key+": "+read());
+            }
+            const string captions="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/captions/";
+            foreach(string heading in new[]{"stopping","aligning"})using(var ship=new Bitmap(captions+heading+".png")){
+                bool stopping;
+                var state=HugePanelReader.Caption(ship,null,"mode_unknown",out stopping);
+                Verify(state==HugePanelReader.CaptionState.Other && stopping==(heading=="stopping"),"heading "+heading);
+            }
+            ChasePass("the name in the caption is found among the rows, a covered one stays unread, stopping is told from aligning");
+        }
+        // The mouse is on the HUD: tooltips and menus cover parts of it.
+        static void HudUnderMouse(){
+            foreach(var g in new Dictionary<string,string>{{"covered","Q Known 478 off"},{"hover","- None 0 -"},{"menu","- Unread 478 off"},
+                {"dying","E Known 410 on"},{"warp","- Unread - off"},{"ab-idle","E Known 286 -"},{"ab-hover","- None 204 -"},{"ab-lit","- None 367 on"}})
+            using(var panel=new Bitmap(RowRoot+"hostile.png"))using(var ship=new Bitmap(RowRoot+"ship-"+g.Key+".png"))
+            using(var cards=new Bitmap(580,140))using(var full=new Bitmap(1920,1008)){
+                var o=ChaseSight.Read(cards,panel,ship,0).Seen;
+                string read=(o.Mode??"-")+" "+o.Caption+" "+(o.OwnMps.HasValue?o.OwnMps.ToString():"-")+" "+(!o.MwdOn.HasValue?"-":o.MwdOn.Value?"on":"off");
+                Verify(read==g.Value,"ship HUD "+g.Key+": "+read+" expected "+g.Value);
+                // Whoever may press a key still needs the whole dial.
+                using(var draw=Graphics.FromImage(full))draw.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
+                bool strict=g.Key=="covered" || g.Key=="dying";
+                Verify(HugePanelReader.ReadFull(full).Issue=="hud_position"==strict,"input path "+g.Key);
+            }
+            ChasePass("the order is read beside a tooltip and on a dying ship, a menu is no empty place, hover is not a lit MWD, a cut speed is unread");
+        }
+        // 423 m/s belongs to one recorded ship. Another one shows its own speed.
+        static void Cruise(){
+            Func<int,bool?,ChaseBench,ChaseBench> fly=(own,mwd,b)=>{b=b??new ChaseBench();b.Own=own;b.Mwd=mwd;b.Run(4500);return b;};
+            Verify(fly(480,false,null).Seen.CruiseMps==480,"a steady speed is learned");
+            foreach(int own in new[]{0,150,900})Verify(fly(own,false,null).Seen.CruiseMps==423,"no cruise speed "+own);
+            foreach(bool? mwd in new bool?[]{true,null})Verify(fly(480,mwd,null).Seen.CruiseMps==423,"MWD "+mwd);
+            // A slower ship too, and a web later does not lower it.
+            Verify(fly(250,false,fly(300,false,null)).Seen.CruiseMps==300,"a web");
+            Verify(fly(480,false,fly(250,false,null)).Seen.CruiseMps==480,"full speed after a slow start");
+            var c=new ChaseBench{Mwd=false,Own=300};
+            for(int i=0;i<20;i++){c.Own+=6;c.Step();}
+            Verify(c.Seen.CruiseMps==423,"still gaining speed "+c.Seen.CruiseMps);
+            // What the caller knows about the ship is not learned away.
+            Verify(fly(480,false,new ChaseBench(ChaseSight.Intent(30,287))).Seen.CruiseMps==287,"a given speed stays");
+            foreach(int wrong in new[]{0,-5,19,3001}){
+                bool refused=false;
+                try{ChaseSight.Intent(30,wrong);}catch(ArgumentOutOfRangeException){refused=true;}
+                Verify(refused,"cruise speed "+wrong);
+            }
+            // 450 m/s catches a ship of 423, not one of 480.
+            foreach(int own in new[]{423,480}){
+                c=fly(own,false,null);
+                c.Add(20,440,450,0);
+                bool chased=c.First(3000)!=null;
+                Verify(chased==(own==423),"450 m/s after "+own+": "+c.Seen.Reason);
+            }
+            ChasePass("the cruise speed is learned from steady flight without MWD, a web, a burning or unread MWD teach nothing");
+        }
+        // The live crash: one card has an identity, two nearer ones never had a
+        // distance, and the enemy of one of them dies.
+        static void CardGone(){
+            var cards=new CardTracker();
+            cards.Observe(new[]{new TargetCard{Slot=0,Covered=true},new TargetCard{Slot=1,Active=true},new TargetCard{Slot=2,Distance=22000}},1000);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==2,"one named card");
+            int old=cards.Tracks[0].Ref;
+            cards.Observe(new[]{new TargetCard{Slot=0,Active=true},new TargetCard{Slot=1,Distance=22000}},1640);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==1 && cards.Tracks[0].Ref!=old,"a vanished card ends every identity");
+            // The second live crash, frame 226: four cards, only the last one read.
+            cards=new CardTracker();
+            cards.Observe(new[]{new TargetCard{Slot=0},new TargetCard{Slot=1},new TargetCard{Slot=2},new TargetCard{Slot=3,Active=true,Distance=17000}},1000);
+            Verify(cards.Tracks.Length==1 && cards.Tracks[0].Card.Slot==3,"the last of four");
+            cards.Observe(new[]{new TargetCard{Slot=0},new TargetCard{Slot=1},new TargetCard{Slot=2,Active=true}},1800);
+            Verify(cards.Tracks.All(t=>t.Card.Slot<3),"three are left");
+            ChasePass("a card beside unnamed ones disappears with its target");
+        }
+        // Anything the reader may ever return, in any order.
+        static void AnyFrames(){
+            for(int seed=0;seed<400;seed++){
+                var r=new Random(seed);
+                Func<int,int?> some=max=>r.Next(5)==0?(int?)null:r.Next(-max,max);
+                var rule=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000});
+                long at=0;
+                try{
+                    for(int n=0;n<150;n++){
+                        at+=r.Next(12)==0?r.Next(6000):250+r.Next(500);
+                        int rows=r.Next(7),cards=r.Next(7);
+                        rule.Observe(new ChaseRule.Observation{At=at,Mode=new[]{null,"E","W","Q"}[r.Next(4)],
+                            Caption=(HugePanelReader.CaptionState)r.Next(5),Stopping=r.Next(9)==0,RangeKm=r.Next(3)==0?(int?)null:30,
+                            OwnMps=r.Next(4)==0?(int?)null:r.Next(3000),MwdOn=new bool?[]{null,true,false}[r.Next(3)],
+                            Rows=r.Next(8)==0?null:Enumerable.Range(0,rows).Select(i=>new OverviewContact{Row=229+19*i,Hostile=true,
+                                Selected=r.Next(3)==0,Distance=r.Next(5)==0?(int?)null:r.Next(4)*1000+18000,Velocity=r.Next(5)==0?(int?)null:r.Next(2500),
+                                Radial=some(2000),Immobile=new bool?[]{null,true,false,false}[r.Next(4)],InCaption=new bool?[]{null,true,false}[r.Next(3)],
+                                Bracket=(IncomingAggression)r.Next(4)}).ToArray(),
+                            Cards=r.Next(8)==0?null:Enumerable.Range(0,cards).Select(i=>new TargetCard{Slot=i,Active=r.Next(3)==0,
+                                Covered=r.Next(4)==0,Distance=r.Next(3)==0?(int?)null:r.Next(4)*1000+18000}).ToArray()});
+                        if(r.Next(20)==0)rule.KeepConfirmed(r.Next(20),at);
+                        if(r.Next(30)==0)rule.KeepFailed();
+                        rule.TakeRecords();
+                    }
+                }catch(Exception e){throw new InvalidOperationException("frames of seed "+seed+" at "+at,e);}
+            }
+            ChasePass("60000 random frames of rows, cards and orders");
+        }
+        // Nobody saw the click. The caption still tells whom the order means.
+        static void Addressee(){
+            Names();
+            HudUnderMouse();
+            Cruise();
+            CardGone();
+            AnyFrames();
+            foreach(string who in new[]{"alone","tower","named","namesakes","unread"}){
+                var b=new ChaseBench{Mode="E",Range=30};
+                var foe=b.Add(28,1500,1600,-1);
+                if(who=="tower")b.Add(50,0,null,-1).Still=true;
+                if(who!="alone" && who!="tower"){
+                    var other=b.Add(70,0,60,-1,true);
+                    foe.InCaption=true;other.InCaption=who=="named"?false:who=="namesakes"?true:(bool?)null;
+                }
+                var p=b.First(3000);
+                bool known=who=="alone" || who=="named";
+                Verify(p!=null && (known?p.Act==Act.Mwd && p.OrderOn=="threat":p.Act!=Act.Mwd && p.OrderOn=="unknown"),who+" "+Json.Encode(p==null?null:p.Report()));
+            }
+            // A tower is named, the ship is not: the order is on the tower.
+            var c=new ChaseBench{Mode="E",Range=30};
+            var chaser=c.Add(28,1500,1600,0);chaser.InCaption=false;
+            var tower=c.Add(50,0,null,-1);tower.Still=true;tower.InCaption=true;
+            c.First(3000);
+            Chase(c,Act.Keep,"order_on_other",0,"Keep on a structure");
+            // The highlight went elsewhere, the name did not. And the other way.
+            c=new ChaseBench();
+            var a=c.Add(28,0,60,0);var d=c.Add(37,0,60,1);
+            c.Step();c.Keep(a);a.InCaption=true;d.InCaption=false;c.Run(900);
+            a.Selected=false;d.Selected=true;a.Closing=300;c.Step();
+            Verify(c.Seen.OrderOn=="threat","selection is not an order when the name is unique "+Json.Encode(c.Seen.Report()));
+            // One frame may be the hint of a held key.
+            c=new ChaseBench();
+            a=c.Add(28,1500,1600,-1);c.Run(300);c.Mode="E";c.Range=30;c.Step();
+            Verify(c.Seen.OrderOn!="threat","one frame of Keep "+Json.Encode(c.Seen.Report()));
+            ChasePass("Keep is on the only enemy, or on the only row with the name in the caption, namesakes and covered names stay unknown");
+        }
+
+        // The operator steers by hand and nothing is written over the ship.
+        static void ManualCourse(){
+            const HugePanelReader.CaptionState none=HugePanelReader.CaptionState.None,other=HugePanelReader.CaptionState.Other;
+            // The recorded dash: away from it at 425 m/s, it gains 1,250.
+            var b=new ChaseBench{Mode=null,Caption=none,Own=425};
+            var foe=b.Add(44,1250,1680,0);
+            var p=b.First(15000);
+            Chase(b,Act.Mwd,"outrun",null,"away by hand");
+            Verify(p.Direction=="away" && p.OrderOn=="nobody" && p.DistanceM>30000,"before the limit "+Json.Encode(p.Report()));
+            b.Run(9000);
+            Verify(b.Made.Count==1 && b.Made.All(x=>x.Act!=Act.Keep),"one press, never Keep");
+            // Pressed. For a moment it still seems to gain on us.
+            b.Mwd=true;foe.Closing=300;b.Run(3000);
+            Verify(b.Made.Count==1 && b.Seen.Reason=="mwd_running","picking up speed "+b.Seen.Reason);
+            // Across its way or towards it MWD does not help. The pilot decides.
+            foreach(int closing in new[]{1600,2000,400}){
+                b=new ChaseBench{Mode=null,Caption=none,Own=425};
+                b.Add(30,closing,1680,0);b.Run(6000);
+                Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="manual_course","closing "+closing+" "+Json.Encode(b.Made.Select(x=>x.Report())));
+            }
+            // Another one lies ahead.
+            b=new ChaseBench{Mode=null,Caption=none,Own=425};
+            b.Add(28,1250,1680,0);b.Add(25,520,120,1);b.First(6000);
+            Chase(b,Act.TellPilot,"between_enemies",null,"a slow one ahead");
+            ChasePass("on a manual course a chaser is reported, MWD only when the course leads away, Keep never");
+
+            // "Aligning" is a course at once, "Ship Stopping" is none, however
+            // fast the ship still glides.
+            foreach(bool stop in new[]{false,true}){
+                b=new ChaseBench{Mode=null,Caption=other,Stopping=stop,Own=1400};
+                b.Run(900);b.Caption=none;b.Stopping=false;b.Run(300);
+                b.Add(28,1600,1680,0);p=b.First(900);
+                Verify(p!=null && (stop?p.Act==Act.Keep:p.Reason=="manual_course"),"heading, stop="+stop+" "+b.Seen.Reason);
+            }
+            // MWD has just gone out: gliding without a caption proves nothing.
+            b=new ChaseBench{Own=2600,Mwd=true};
+            foe=b.Add(60,0,1680,0);b.Run(900);
+            b.Mode=null;b.Caption=none;b.Run(900);b.Mwd=false;b.Step();
+            long outAt=b.Now;foe.At=28000;foe.Closing=1600;
+            while(b.Now<outAt+ChaseRule.CoastMs-300)b.Step();
+            Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","coasting "+b.Seen.Reason);
+            Verify(b.First(1500).Reason=="manual_course","still no caption");
+            // But a course seen before MWD went out is not forgotten.
+            b=new ChaseBench{Mode=null,Caption=none,Own=2600,Mwd=true};
+            foe=b.Add(60,0,1680,0);b.Run(1800);b.Mwd=false;b.Step();
+            foe.At=28000;foe.Closing=1600;
+            Verify(b.First(900).Reason=="manual_course","known before "+b.Seen.Reason);
+            ChasePass("a missing caption is a manual course only when the ship is not stopping or coasting after MWD");
+        }
+
+        // That somebody is there, whoever moves and whatever could be read.
+        static void Threats(){
+            ChaseBench b=new ChaseBench{Own=5000};
+            for(int i=0;i<5;i++)b.Add(1091+i,0,0,-1).NoRadial=true;
+            b.Step();
+            Verify(b.Present.Count==0 && b.Seen.Threats.Seen==5,"one picture announces nothing");
+            b.Run(3000);
+            Verify(b.Present.Count==1 && b.Present[0].At-1300<=ChaseRule.RefreshMs && b.Present[0].Act==Act.TellPilot && b.Present[0].Threats.NearestM==1091000 && b.Made.Count==0,
+                "seen from the warp "+Json.Encode(b.Present.Select(x=>x.Report())));
+            ChasePass("enemies on the list are reported once, on the second picture, before anybody comes");
+
+            // Enemies with every number covered are no empty list, and neither
+            // is a list that could not be read.
+            b=new ChaseBench();
+            var foe=b.Add(20,0,200,-1);foe.NoDistance=foe.NoSpeed=foe.NoRadial=true;
+            b.Run(1200);
+            Verify(b.Present.Count==1 && b.Seen.Reason=="distance_unread" && b.Seen.Threats.Seen==1 && b.Seen.Threats.DistanceUnread==1 && !b.Seen.Threats.NearestM.HasValue,
+                "numbers unread "+Json.Encode(b.Seen.Report()));
+            b.Foes.Clear();b.Step();
+            Verify(b.Seen.Reason=="no_rows_visible" && b.Seen.Threats.Seen==0,"empty list "+b.Seen.Reason);
+            var none=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=600000}).Observe(new ChaseRule.Observation{At=5});
+            Verify(none.Reason=="overview_unread" && none.Threats==null,"unread list "+none.Reason);
+            // The list flickers, then the enemies are gone and others come.
+            b.Foes.Add(foe);b.Run(1200);
+            Verify(b.Present.Count==1,"a short gap is not an end");
+            b.Foes.Clear();b.Run(6000);b.Foes.Add(foe);b.Run(1200);
+            Verify(b.Present.Count==2,"a new threat is news");
+            ChasePass("unread list, empty list and enemies without numbers are three different answers");
+
+            // Structures are a threat and never a chaser, near or unread.
+            b=new ChaseBench();
+            var tower=b.Add(20,420,null,-1);tower.Still=true;
+            b.Run(9000);
+            Verify(b.Present.Count==1 && b.Present[0].Threats.Structures==1 && b.Made.Count==0 && b.Seen.Reason=="structures_only","tower "+b.Seen.Reason);
+            tower.NoDistance=true;
+            b.Add(45,1400,1600,0);b.First(12000);
+            Chase(b,Act.Keep,"no_keep_order",0,"a chaser behind an unread tower");
+            Verify(b.Made[0].Threats.Seen==2 && b.Made[0].EnemyMps==1600,"the ship, not the tower");
+            // A ship and a tower at one distance keep their identities.
+            b=new ChaseBench();
+            tower=b.Add(27,0,null,-1);tower.Still=true;
+            var ship=b.Add(33,1400,1600,-1);b.First(1500);int first=b.Made[0].Enemy.Value;
+            b.Run(6000);
+            Verify(b.Seen.Enemy==first,"passing a tower "+Json.Encode(b.Seen.Report()));
+            // Whoever is already in a proposal is not announced again.
+            b=new ChaseBench();
+            b.Add(28,1400,1600,0);b.Run(3000);
+            Verify(b.Made.Count==1 && b.Present.Count==0,"Keep already says it");
+            b=new ChaseBench(new ChaseRule.Intent{CruiseMps=423,Until=500});
+            b.Add(28,0,200,0);b.Run(3000);
+            Verify(b.Present.Count==0,"expired");
+            ChasePass("a structure is a threat, blocks nothing and is never the one who comes");
+        }
+
         static void ChaseRules(){
+            Verify(HugePanelReader.GridReady,"overview digit samples");
+            HostileRows();
             ChaseBench b;
             ChaseBench.Foe near,far;
 
@@ -168,7 +485,7 @@ namespace EveOS
             Chase(b,Act.Mwd,"outrun",null,"confirmed Keep");
             Verify(p.At-keptAt>=ChaseRule.TickMs && p.At-keptAt<=1500,"one tick after our own Keep "+(p.At-keptAt));
             b=new ChaseBench{Mode="E",Range=30};
-            b.Add(29,300,60,0,true);b.First(3000);
+            b.Add(29,300,60,0,true);b.Add(60,0,60,1);b.First(3000);
             Chase(b,Act.TellPilot,"keep_target_unknown",null,"an inherited Keep has no known addressee");
             b.Made.Clear();b.Run(15000);
             Verify(b.Made.Count==0,"said once");
@@ -184,6 +501,8 @@ namespace EveOS
                 Verify(b.Seen.OrderOn==(known?"threat":"unknown"),"order from "+how+" "+Json.Encode(b.Seen.Report()));
             }
             ChasePass("addressee unknown after a new selection, an order from a card's menu or an inherited Keep, known after our own gesture");
+
+            Addressee();
 
             // Velocity and Radial unread: slope of printed kilometres.
             b=new ChaseBench();
@@ -219,15 +538,16 @@ namespace EveOS
             b=new ChaseBench{Mode=null};
             b.Add(28,1400,1600,0);b.Run(1500);
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","order unread "+b.Seen.Reason);
-            b.Caption=HugePanelReader.CaptionState.Other;b.First(3000);
-            Chase(b,Act.Keep,"no_keep_order",0,"another order is not an unread one");
+            b.Caption=HugePanelReader.CaptionState.Other;b.Stopping=true;b.First(3000);
+            Chase(b,Act.Keep,"no_keep_order",0,"stopping is not an unread order");
             // Stopped ships show no caption. A flying one may follow any order.
             foreach(var c in new[]{HugePanelReader.CaptionState.None,HugePanelReader.CaptionState.Unread,HugePanelReader.CaptionState.Prompt})
             foreach(int mps in new[]{0,423}){
                 b=new ChaseBench{Mode=null,Caption=c,Own=mps};
-                b.Add(28,1400,1600,0);b.Run(1500);
-                bool stands=mps==0 && c!=HugePanelReader.CaptionState.Prompt;
-                Verify(b.Made.Count==(stands?1:0) && b.Made.All(x=>x.Act==Act.Keep && x.Reason=="no_keep_order") && (stands || b.Seen.Reason=="order_unread"),
+                b.Add(28,1400,1600,0);b.Run(1800);
+                bool stands=mps==0 && c!=HugePanelReader.CaptionState.Prompt,hand=mps>0 && c==HugePanelReader.CaptionState.None;
+                Verify(b.Made.Count==(stands || hand?1:0) && b.Made.All(x=>hand?x.Reason=="manual_course":x.Act==Act.Keep && x.Reason=="no_keep_order") &&
+                    (stands || hand || b.Seen.Reason=="order_unread"),
                     "caption "+c+" at "+mps+" "+b.Seen.Reason);
             }
             // One unread frame between two that agree, or an unread second one.
@@ -242,15 +562,19 @@ namespace EveOS
             Verify(b.Made.Count==0 && b.Seen.Reason=="order_unread","caption read too long ago "+b.Seen.Reason);
             ChasePass("a ship that stands still follows no order, one unread frame does not restart the confirmation");
 
+            ManualCourse();
+
             // A tab lists only what its filter lets through.
-            var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact(),new OverviewContact{Selected=true}};
-            Verify(ChaseRule.Enemies(null)==null && ChaseRule.Enemies(rows).Single()==rows[0],"stations and wrecks are not enemies");
+            var rows=new[]{new OverviewContact{Icon=NpcIcon.SmallTriangle,Distance=28000},new OverviewContact{Hostile=true},new OverviewContact(),new OverviewContact{Selected=true}};
+            Verify(ChaseRule.Enemies(null)==null && ChaseRule.Enemies(rows).SequenceEqual(rows.Take(2)),"stations and wrecks are not enemies");
             b=new ChaseBench();
             near=b.Add(28,1400,1600,0);b.Run(1500);b.Rule.TakeRecords();b.Made.Clear();
             b.Foes.Clear();b.Run(3000);
             Verify(b.Made.Count==0 && b.Seen.Reason=="no_rows_visible" && b.Rule.TakeRecords().All(x=>x.Kind!=ChaseRule.Kind.Threat),
                 "an empty table is not safety "+b.Seen.Reason);
             ChasePass("rows without an enemy icon are left out, an empty table is unknown and never safe");
+
+            Threats();
 
             // Somebody slow and near, a dash from behind.
             b=new ChaseBench{Mode=null,Caption=HugePanelReader.CaptionState.None,Own=0};
@@ -278,7 +602,8 @@ namespace EveOS
 
             // One press per cycle, whatever the icon shows meanwhile.
             b=new ChaseBench();
-            near=b.Add(31,1000,1600,0);
+            near=b.Add(60,0,1600,0);b.Run(900);
+            near.At=31000;near.Closing=1000;
             b.Step();b.Keep(near);
             Verify(b.Step().Reason=="order_settling","a caption of one frame is a hint "+b.Seen.Reason);
             Verify(b.First(6000).Act==Act.Mwd,"first press");
@@ -341,15 +666,23 @@ namespace EveOS
                 b.Made.Clear();b.Foes[0].At=31000;b.Run(6000);
                 Verify(b.Made.Count==1 && b.Made[0].Act==Act.TellPilot && b.Made[0].Reason=="mwd_keeps_running","somebody has to switch it off "+b.Seen.Reason);
             }
+            // An afterburner on a stable capacitor is meant to stay on.
+            Verify(ChaseSight.Intent(30,null,ChaseRule.Propulsion.Afterburner).StaysOn && !ChaseSight.Intent(30).StaysOn,"which module stays on");
+            var steady=order();steady.StaysOn=true;
+            b=burnt(15,400,steady);b.Run(6000);b.Foes[0].At=31000;b.Run(6000);
+            Verify(b.Made.Count==0 && b.Seen.Mwd=="on" && b.Seen.MwdAutoRepeat==true,"a module that stays on is no news "+b.Seen.Reason);
             // Two cycles with an unwatched moment between them.
             b=burnt(15,400,order());b.Step(1300);b.Run(6000);
             Verify(b.Made.Count==0 && !b.Seen.MwdAutoRepeat.HasValue,"a press may hide in a gap");
             ChasePass("a burn longer than one cycle is auto-repeat, the pilot hears it once and again beyond the limit, nothing presses while lit");
 
-            Verify(ChaseRule.Lit(68)==false && ChaseRule.Lit(79)==null && ChaseRule.Lit(82)==true,"glow");
+            Verify(ChaseSight.Lit(75,221,0)==false && ChaseSight.Lit(86,238,0)==null && ChaseSight.Lit(91,239,0)==true && ChaseSight.Lit(96,243,17)==true,"MWD icon");
+            Verify(ChaseSight.Lit(63,180,0)==null && ChaseSight.Lit(76.2,179,0)==null && ChaseSight.Lit(89,180,22)==true,"another icon tells only that it is lit");
+            // A menu, a tooltip, a countdown, a drawing nobody has recorded.
+            Verify(ChaseSight.Lit(21,16,0)==null && ChaseSight.Lit(68.7,220,0)==null && ChaseSight.Lit(77,60,20)==null && ChaseSight.Lit(75,150,0)==null,"no known icon");
             b=new ChaseBench();
             near=b.Add(31,1000,1600,0);
-            b.Step();b.Keep(near);b.Mwd=ChaseRule.Lit(79);b.Run(3000);
+            b.Step();b.Keep(near);b.Mwd=null;b.Run(3000);
             Verify(b.Made.Count==0 && b.Seen.Reason=="mwd_unread","hover "+b.Seen.Reason);
             // Hover is no edge: the cycle has not started, the press is free.
             b.Mwd=false;
@@ -458,36 +791,20 @@ namespace EveOS
         // A local recording of the operator's own flight. It shows what the rule
         // would have proposed, never what would have followed. Per frame: 1 cards,
         // 2 Selected Item and Overview, 3 ship HUD.
-        static void ChaseReplay(string dir,int limitKm,bool all){
-            var rule=new ChaseRule(new ChaseRule.Intent{CruiseMps=423,Until=long.MaxValue,LimitM=limitKm*1000});
-            DateTime? start=null;
+        static void ChaseReplay(string dir,int limitKm,bool all,int? cruise,ChaseRule.Propulsion propulsion){
+            var rule=new ChaseRule(ChaseSight.Intent(limitKm,cruise,propulsion));
             string mode="",reason="";
             bool? mwd=false;
             int frames=0,made=0;
-            var line=new Regex("sampledUtc\\\\\":\\\\\"([^\\\\]+)\\\\\".*\"n\":(\\d+)");
-            foreach(string text in File.ReadLines(Path.Combine(dir,"log.jsonl"))){
-                var m=line.Match(text);
-                string file=Path.Combine(dir,m.Success?int.Parse(m.Groups[2].Value).ToString("0000"):"none");
-                if(!File.Exists(file+"-3.png"))continue;
-                var at=DateTime.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture,DateTimeStyles.AdjustToUniversal);
-                if(!start.HasValue)start=at;
-                long ms=(long)(at-start.Value).TotalMilliseconds;
-                using(var cards=new Bitmap(file+"-1.png"))using(var panel=new Bitmap(file+"-2.png"))
-                using(var ship=new Bitmap(file+"-3.png"))using(var full=new Bitmap(1920,1008)){
-                    using(var g=Graphics.FromImage(full)){
-                        g.DrawImage(panel,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
-                        g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
-                    }
-                    var r=HugePanelReader.ReadFull(full);
-                    double glow=0;
-                    for(int y=264;y<308;y++)for(int x=364;x<408;x++){var c=ship.GetPixel(x,y);glow+=(c.R+c.G+c.B)/3.0;}
-                    var o=new ChaseRule.Observation{At=ms,Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,
-                        Caption=r.Caption,
-                        RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=ChaseRule.Lit(glow/(44*44))};
+            foreach(var shot in ChaseSight.Recording(dir)){
+                long ms=shot.At;
+                using(var cards=new Bitmap(shot.Files+"-1.png"))using(var panel=new Bitmap(shot.Files+"-2.png"))
+                using(var ship=new Bitmap(shot.Files+"-3.png")){
+                    var o=ChaseSight.Read(cards,panel,ship,ms).Seen;
                     var p=rule.Observe(o);
                     frames++;
-                    string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+m.Groups[2].Value+" ";
-                    string order=o.Mode??(r.Caption==HugePanelReader.CaptionState.Other?"other":null);
+                    string head=(ms/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s #"+shot.N+" ";
+                    string order=o.Mode??(o.Caption==HugePanelReader.CaptionState.Other?"other":null);
                     if(order!=null && order!=mode)Console.WriteLine(head+"  operator: mode "+(mode=order)+" "+o.RangeKm);
                     if(o.MwdOn.HasValue && o.MwdOn!=mwd)Console.WriteLine(head+"  operator: MWD "+((mwd=o.MwdOn)==true?"lit":"out"));
                     if(p.Act!=Act.None){made++;Console.WriteLine(head+p.Act.ToString().ToUpperInvariant()+" "+Json.Encode(p.Report()));}
