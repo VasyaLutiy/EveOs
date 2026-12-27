@@ -193,5 +193,6 @@ exit /b %ERRORLEVEL%
 :failed
 if defined SESSION echo Failed to resume this session. No new chat was requested.
 if not defined SESSION echo Failed to start a fresh Astra Light session.
-if not defined CHECK_ONLY pause
+rem Starter keeps the window open itself.
+if not defined CHECK_ONLY if not defined EVEOS_STARTER pause
 exit /b 1
