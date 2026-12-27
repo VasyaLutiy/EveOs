@@ -1,7 +1,9 @@
 # Offline. The show (#119) on the simulator, with the pixels of one local
 # recording. Nothing here can reach the game: the simulator has no native input.
 # -Record: folder of cmd_runners\observe recording 2026-12-27 15:29, not published.
-param([string]$Record='',[string]$Blueprint='astero-show-1',[string]$Ship='astero',[string]$Only='')
+# -Cards: folders of the shows of 2026-12-27 17:41 and 17:44. Below the card stand a
+# number of the tactical grid and the icon of a working web.
+param([string]$Record='',[string[]]$Cards=@(),[string]$Blueprint='astero-show-1',[string]$Ship='astero',[string]$Only='')
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
@@ -46,6 +48,6 @@ try {
     $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}
     & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS /main:EveOS.ReflexShowTests /out:bin\ReflexShowTests.exe @test "$PSScriptRoot\ReflexShowTests.cs"
     if($LASTEXITCODE){throw 'Test build failed'}
-    & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $Only
+    & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Cards.Count){(Resolve-Path $Cards).ProviderPath -join '|'}else{'-'}) $Only
     if($LASTEXITCODE){throw 'Reflex show tests failed'}
 } finally {Pop-Location}

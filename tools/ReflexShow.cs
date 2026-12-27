@@ -55,7 +55,7 @@ namespace EveOS
         CardManeuver order;
         Rule ordering;
         // Why the hands are off. The first reason stays.
-        string halt;
+        string halt,quit;
         // Where the mouse must rest. Null while our own gesture moves it.
         sealed class Place {internal int X,Y;}
         volatile Place rest;
@@ -96,14 +96,18 @@ namespace EveOS
         // Any thread. After this no gesture can begin, and one that has begun is
         // cut short and released by the owner of the input.
         internal void Halt(string why){
+            bool first;
             lock(gate){
-                if(halt!=null)return;
-                halt=why;
+                // These two end the program, also when something else came first.
+                if(why=="ctrl_c" || why=="panic")quit=quit??why;
+                first=halt==null;
+                if(first)halt=why;
             }
             halted.Set();
-            try{owner.Pause();}catch(ObjectDisposedException){}
+            try{if(why=="panic")owner.Panic();else if(first)owner.Pause();}catch(ObjectDisposedException){}
         }
-        string Why {get{lock(gate)return halt;}}
+        string Why {get{lock(gate)return quit??halt;}}
+        string Quit {get{lock(gate)return quit;}}
 
         // Returns why it ended. patienceMs: how long to wait for the beginning.
         internal string Run(int patienceMs){
@@ -116,13 +120,24 @@ namespace EveOS
                     end=Settle(patienceMs);
                     if(end!=null)break;
                     try{channel=grant();}
-                    catch(InvalidOperationException e){end=e.Message;break;}
+                    catch(InvalidOperationException e){
+                        // The guard is still taking the last grant back.
+                        if(e.Message=="grant_denied" && owner.Mode==ControlMode.Paused)continue;
+                        end=e.Message;break;
+                    }
                     Volatile.Write(ref workAt,clock.ElapsedMilliseconds);
                     if(!guard.IsAlive)guard.Start();
                     end=Fly(patienceMs,ref told);
-                    if(Gestures>0 || !Early(end) || owner.Mode!=ControlMode.Paused)break;
-                    // Nothing was sent yet: the operator only moved the mouse.
-                    channel=null;rest=null;order=null;ordering=null;firstAt=-1;
+                    // The guard names the end first and takes the grant back
+                    // after that. Wait for it, else its mode is still the old one.
+                    owner.Pause();
+                    end=Quit??end;
+                    if(Quit!=null || Gestures>0 || !Early(end) || owner.Mode!=ControlMode.Paused)break;
+                    // Nothing was sent yet: the operator only moved the mouse, or
+                    // the picture is not what it was. Begin anew, any time.
+                    if(Report.Began)sound(false);
+                    Report.Forget();
+                    channel=null;rest=null;order=null;ordering=null;firstAt=-1;state=new RuleTable.State();
                     lock(gate){halt=null;halted.Reset();}
                     say("Ещё ничего не нажато, начну заново. Причина: "+ShowWords.End(end)+".");
                 }
@@ -140,7 +155,8 @@ namespace EveOS
             return end;
         }
         static bool Early(string end){
-            return end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost";
+            return end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost" ||
+                end=="target_lost" || end=="target_changed" || end=="more_enemies" || end=="shield_low" || end=="capture_failed";
         }
 
         // Before anything is taken: EVE in front, no button, a mouse at rest.
@@ -160,7 +176,10 @@ namespace EveOS
                     else if(Pressed(c))wait="operator_button";
                     else if(eyes.Width!=1920 || eyes.Height!=1008 || eyes.Dpi!=120)wait="geometry";
                     else at=Spot(c);
-                }catch(OperationCanceledException){wait="operator_key";}
+                }catch(OperationCanceledException e){
+                    if(Chord(e))return "panic";
+                    wait="operator_key";
+                }
                 catch(InvalidOperationException){wait="not_active";}
                 long now=clock.ElapsedMilliseconds;
                 if(!at.HasValue || !last.HasValue || Far(at.Value,last.Value)){last=at;still=now;}
@@ -170,6 +189,8 @@ namespace EveOS
                 halted.WaitOne(50);
             }
         }
+        // CheckOperatorStop names the emergency chord and a plain Esc apart.
+        bool Chord(OperationCanceledException e){return eyes.PanicChord && e.Message=="escape";}
         static Point Spot(Map c){return new Point((int)c["x"],(int)c["y"]);}
         static bool Far(Point a,Point b){return Math.Abs(a.X-b.X)>JitterPx || Math.Abs(a.Y-b.Y)>JitterPx;}
         bool Pressed(Map c){
@@ -205,7 +226,7 @@ namespace EveOS
                 // Our own gesture checks the mouse itself, more strictly.
                 if(place==null || rest!=place)return null;
                 return Pressed(c)?"operator_button":Far(Spot(c),new Point(place.X,place.Y))?"operator_mouse":null;
-            }catch(OperationCanceledException){return "operator_key";}
+            }catch(OperationCanceledException e){return Chord(e)?"panic":"operator_key";}
             catch(InvalidOperationException){return "focus_lost";}
         }
 
@@ -295,6 +316,7 @@ namespace EveOS
                 profile.RequestedSession=channel.SessionId;
                 Map meta;
                 try{meta=Reply(channel.Call("screenshot",new Map{{"format","png"}}));}
+                catch(InvalidOperationException){return false;}
                 finally{profile.RequestedSession=null;}
                 if(profile.Image==null || !Equals(meta.Get("frameId"),profile.ImageId))return false;
                 s.Frame=profile.ImageId;s.Cursor=meta["cursor"].AsMap();
@@ -331,9 +353,9 @@ namespace EveOS
             // and the reader has seen that this is what the caption shows.
             if(huge.RangeM.HasValue && plan.Inside(huge.RangeM.Value) && huge.Issue=="hud_wrong_range")huge.Issue=null;
             Point? at=shot.Cursor.Get("x") is int && shot.Cursor.Get("y") is int?Spot(shot.Cursor):(Point?)null;
-            Hands(()=>order.Observe(shot.Frame,shot.At,huge,cards,at));
+            bool sent=Hands(()=>order.Observe(shot.Frame,shot.At,huge,cards,at));
             if(!waiting && order.Gestures>0){
-                Gestures++;
+                if(sent)Gestures++;
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
                 Report.Act(ordering,Interlocked.Read(ref lastAt),view,order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail);
             }
@@ -373,7 +395,7 @@ namespace EveOS
         }
         // The mouse belongs to the gesture until it is over. Then it must rest
         // where the gesture left it: on the card, in open space, or untouched.
-        void Hands(Action gesture){
+        bool Hands(Action gesture){
             var old=rest;
             var marks=cards.Tracks.Select(t=>t.Card.Portrait).Concat(new[]{CardManeuver.Space,new Point(old.X,old.Y)}).ToArray();
             bool sent=false;
@@ -386,6 +408,7 @@ namespace EveOS
                     else Halt("operator_mouse");
                 }catch(InvalidOperationException){Halt("focus_lost");}
             }
+            return sent;
         }
         // The minute may end in the middle of a gesture, so it runs from its
         // beginning. An attempt that sent nothing does not count.
@@ -431,6 +454,8 @@ namespace EveOS
                 .Select(s=>BlueprintWords.Name(s)+" "+BlueprintWords.Reading(v,s)))+", приказ: "+BlueprintWords.Order(v);
         }
         internal void Begin(long at,View v){from=Facts(v);}
+        // Began, but nothing was pressed: the next beginning counts.
+        internal void Forget(){from=null;deeds.Clear();}
         internal void Frame(long age){ages.Add(age);}
         internal void Act(Rule r,long at,View v,string what){
             deeds.Add(new Deed{Rule=r,At=at,Text=what+". Правило "+r.Id+": "+String.Join("; ",r.When.Select(BlueprintWords.Condition))+". Было: "+Facts(v)});
