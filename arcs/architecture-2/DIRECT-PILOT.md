@@ -23,7 +23,7 @@
 | Асинхронная дистанция | combat_reflex_async | eveos_combat_reflex_async |
 | Пассивное наблюдение на Huge | combat_shadow, combat_shadow_async у нового пилота с Shadow | Отдельный Shadow не подключён |
 
-Для сопровождения без команды движения в обычном поручении пропусти target при старте с полным кадром, objective=band, allowed=WE и mwd=false. Проверь trackingOnly и latest.overview. После распознавания Huge этот запуск не выдаёт манёвров даже при пропуске HUD. В latest.huge поле shieldArcWhitePct измеряет видимую белую дугу, точные HP могут оставаться неизвестными. Для чистого наблюдения оставь combat_shadow_async.
+Для сопровождения без команды движения в обычном поручении пропусти target при старте с objective=band, allowed=WE и mwd=false. Свежий FULL для такого старта не нужен. Проверь trackingOnly и latest.overview. Мышь оператора это сопровождение не обрывает, потеря фокуса обрывает, см. [чек-лист](a2-08/PILOT-REFLEX-CHECKLIST.md#мышь-оператора-во-время-наблюдения). После распознавания Huge этот запуск не выдаёт манёвров даже при пропуске HUD. В latest.huge поле shieldArcWhitePct измеряет видимую белую дугу, точные HP могут оставаться неизвестными. Для чистого наблюдения оставь combat_shadow_async.
 
 Во время combat_reflex_async доступны screenshot, ship_telemetry status/sample и drone status/drone_status. Для разрешённого launch, recall или engage нужен свежий FULL того же запуска с sessionId и sourceFrameId, новый operationId и штатные проверки дронов. Предел 500 мс от захвата. В ограниченной пробе ввод дронам закрыт. Остальные жесты возвращают combat_busy. При отказе не повторяй жест автоматически. Проверяй историю exchange и заверши stop.
 

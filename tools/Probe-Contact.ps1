@@ -8,7 +8,7 @@ $ErrorActionPreference='Stop'
 if(!$Kit){$Kit=Split-Path $PSScriptRoot}
 $exe=Join-Path (Resolve-Path -LiteralPath $Kit).ProviderPath 'bin\EveOS.DirectPilot.Profile.v4.exe'
 if(!(Test-Path -LiteralPath $exe)){throw "Missing $exe"}
-$allowedTools='get_window','get_cursor','screenshot','combat_reflex_async'
+$allowedTools='get_window','screenshot','combat_reflex_async'
 $script:server=$null
 $script:id=0
 function Send-Request([string]$Method,[hashtable]$Parameters){
@@ -53,25 +53,22 @@ function Open-Server{
     if($tool.description -notlike '*input_closed means the live client accepts no reflex input yet*'){
         throw 'Reflex input is open in this build. The probe is for closed builds only'
     }
+    if($tool.description -notlike '*mouse does not end such a run*'){throw 'This build ends a run on any mouse action, see #67'}
 }
 function Close-Server{
     if(!$script:server){return}
     try{$script:server.StandardInput.Close();[void]$script:server.WaitForExit(4000)}catch{}
     $script:server.Dispose();$script:server=$null
 }
-# Same conditions that end a run, checked before it starts. A session that lost
-# focus stays paused, so the server is replaced instead of asked to focus EVE.
+# Only a missing window or lost focus delays the start. The operator's mouse
+# does not end a run. A session that lost focus stays paused, so the server is
+# replaced instead of asked to focus EVE.
 function Test-Ready{
     Open-Server
     $state=Invoke-Tool 'get_window'
     $w=Get-Field $state 'window'
     if((Get-Field $state 'focusPaused') -or (Get-Field $state 'controlLost')){Close-Server;return 'reconnecting'}
     if(!(Get-Field $w 'found') -or !(Get-Field $w 'active')){return 'waiting_for_game'}
-    $c=Invoke-Tool 'get_cursor'
-    if($c.PSObject.Properties['status'] -and $c.status -eq 'rejected'){Close-Server;return "reconnecting $($c.reason)"}
-    if(!(Get-Field $c 'insideClient')){return 'cursor_outside_game'}
-    if((Get-Field $c 'leftPressed') -or (Get-Field $c 'rightPressed') -or (Get-Field $c 'middlePressed')){return 'mouse_busy'}
-    if((Get-Field $c 'x') -ge 1376 -and (Get-Field $c 'y') -ge 150){return 'cursor_on_overview'}
     $null
 }
 if($Check){

@@ -710,6 +710,7 @@ namespace EveOS
             ContactProtocol();
             CardProtocol();
             RetargetProtocol();
+            OperatorMouse();
         }
         static void ClosedClient(){
             using(var owner=new InputAuthority(60000))
@@ -873,6 +874,189 @@ namespace EveOS
                         Equals(end["status"],action=="none"?"confirmed":"not_sent") &&
                         (end["retarget"].AsMap()["keepAtMs"]!=null)==(action=="none"),"host retarget "+action+" clicks "+clicks+" "+Json.Encode(end));
                     Console.WriteLine("PASS "+Host+" card: host retarget, "+(action=="none"?"one E":action+" under the key, key released, no click")+" "+Json.Encode(end));
+                }
+            }
+        }
+        // The director of Flight has to be heard every five seconds.
+        void Alive(){if(permit!=null)permit.Pulse();}
+        static string Paused(Map s){return s.Get("paused")==null?null:s["paused"].AsMap().Str("reason");}
+        static bool UnderCursor(Map s){return s.Get("latest")!=null && Equals(s["latest"].AsMap().Get("cursorOnOverview"),true);}
+        static int Count(Map s,string field){return Convert.ToInt32(s[field]);}
+        static string Distances(Map s){
+            var rows=s["latest"].AsMap()["overview"].AsMap().Get("contacts") as object[];
+            return rows==null?"none":String.Join(" ",rows.Select(r=>r.AsMap()["distanceM"]??"?"));
+        }
+        // Live tables with the cursor on them, see OverviewRows.
+        void Table(ContactScene scene,string name){
+            var board=scene.Draw();
+            using(var g=Graphics.FromImage(board))using(var part=new Bitmap(RowRoot+name+".png"))
+                g.DrawImage(part,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
+            panel.TestBoard=board;
+        }
+        void ScanTimer(bool on){
+            const BindingFlags f=BindingFlags.Instance|BindingFlags.NonPublic;
+#if DIRECT_PILOT
+            object host=server;
+#else
+            object host=typeof(PilotChannel).GetField("executor",f).GetValue(typeof(MissionStage).GetField("channel",f).GetValue(stage));
+#endif
+            typeof(Server).GetField("scanTimer",f).SetValue(host,on?new Timer(_=>{}):null);
+        }
+        // The operator's mouse does not end a run that only watches (#67).
+        static void OperatorMouse(int part=-1){
+            var parts=new Action[]{WatchStart,WatchTerm,WatchOrders,WatchEnds};
+            for(int i=0;i<parts.Length;i++)if(part<0 || part==i)parts[i]();
+        }
+        static void Watched(string name){Console.WriteLine("PASS "+Host+" watching: "+name);}
+        static void WatchStart(){
+            using(var scene=new ContactScene())
+            using(var t=new AsyncCombatTests(false,true)){
+                scene.Rows.Add(ContactScene.Far());
+                t.panel.TestBoard=scene.Draw();
+                // Spends the last FULL of the caller.
+                t.Call(new Map(),"get_cursor");
+                var args=new Map{{"op","start"},{"requestId","armed"},{"frame",t.frame},{"durationSec",5},{"target","Blood Collector"},
+                    {"objective","band"},{"allowed","WE"},{"mwd",false}};
+                Verify(t.Call(args).Str("status")=="rejected","a start with a target still needs FULL");
+                args.Remove("target");args["requestId"]="scan";
+                t.ScanTimer(true);
+                var denied=t.Call(args);
+                t.ScanTimer(false);
+                Verify(denied.Str("reason")=="combat_denied","D-scan is checked "+Json.Encode(denied));
+                args.Remove("frame");args["requestId"]="test";args["durationSec"]=6;
+                var receipt=t.Call(args);
+                Verify(receipt.Get("state") as string=="accepted" && Equals(receipt["trackingOnly"],true),"start without FULL "+Json.Encode(receipt));
+                t.run=receipt.Str("run");
+                args["requestId"]="second";
+                Verify(t.Call(args).Str("reason")=="combat_busy","one run at a time");
+                t.jobs.Delivered();
+                var s=t.Wait(x=>Count(x,"samples")>=2);
+                Verify(Tracked(s).HasValue && !UnderCursor(s) && Equals(s["latest"].AsMap()["inputEnabled"],false),"own frames");
+                t.End();
+                Watched("start without a fresh FULL, D-scan and second run refused");
+            }
+        }
+        static void WatchTerm(){
+            using(var scene=new ContactScene())
+            using(var t=new AsyncCombatTests(false,true)){
+                scene.Rows.Add(ContactScene.Far());
+                t.panel.TestBoard=scene.Draw();
+                t.Start(6,true,true);
+                var s=t.Wait(x=>Count(x,"samples")>=2);
+                // The cursor on the table. The padlock is what the client draws then.
+                t.Table(scene,"padlock");t.panel.Hand(1500,250);
+                s=t.Wait(x=>UnderCursor(x) && Distances(x)=="27000 25000");
+                int seen=Count(s,"samples");
+                t.Table(scene,"menu");
+                s=t.Wait(x=>Distances(x)=="4752 12000" && Count(x,"samples")>seen+1);
+                var hidden=(s["latest"].AsMap()["overview"].AsMap()["contacts"] as object[])[0].AsMap();
+                Verify(hidden["velocityMps"]==null && Paused(s)==null && Count(s,"skippedFrames")==0,"covered number "+Json.Encode(hidden));
+                Watched("cursor on Overview, frames read and marked, a covered number stays null");
+
+                t.panel.Hand(900,400,1);
+                s=t.Wait(x=>Paused(x)=="input_busy");
+                seen=Count(s,"samples");
+                Thread.Sleep(700);
+                t.Alive();
+                s=t.Read();
+                Verify(s.Str("state")=="running" && Count(s,"samples")==seen && Count(s,"skippedFrames")>=3 && Count(s,"ageMs")>600 &&
+                    Count(s["paused"].AsMap(),"sinceMs")>600,"a pause must not hide the age "+Json.Encode(s));
+                t.panel.TestBoard=scene.Draw();t.panel.Hand(900,400);
+                s=t.Wait(x=>Paused(x)==null && Count(x,"samples")>seen+1 && Tracked(x).HasValue);
+                Verify(!UnderCursor(s) && s.Items("events",64).Select(e=>e.AsMap()).Any(e=>e.Str("kind")=="observation_skipped" &&
+                    e["data"].AsMap().Str("reason")=="input_busy"),"pause in the history");
+                // Outside the client the picture is the same.
+                t.panel.Hand(2100,400);seen=Count(s,"samples");
+                s=t.Wait(x=>Count(x,"samples")>seen+2);
+                Verify(!UnderCursor(s) && Paused(s)==null,"cursor outside the client");
+                do{t.Alive();Thread.Sleep(100);}while(t.Read().Str("state")!="stopped");
+                s=t.Read();
+                var timing=s["result"].AsMap()["timing"].AsMap();
+                var skipped=timing["skipped"].AsMap();
+                Verify(s.Str("reason")=="elapsed" && Count(s,"elapsedMs")>=5900 && t.owner.Effects==0 && Equals(s["result"].AsMap()["effects"],0),
+                    "watching must last its whole term "+s.Str("reason"));
+                Verify(Equals(skipped["pauses"],1) && Equals(skipped["inputBusy"],s["skippedFrames"]) && Count(skipped,"longestMs")>600 &&
+                    Count(timing,"cursorOnOverview")>=3 && Equals(timing["invalidCapture"],0) &&
+                    Count(timing["gap"].AsMap(),"count")==Count(s,"samples")-2 && Count(timing["gap"].AsMap(),"maxMs")<Count(s,"maxGapMs") &&
+                    Count(s,"maxGapMs")>600,"pause apart from late frames "+Json.Encode(timing)+" "+s["maxGapMs"]);
+                Watched("a held button skips frames, whole term, no input "+Json.Encode(timing));
+            }
+        }
+        static void WatchEnds(){
+            // A panic locks every later grant of this process, so it is the last.
+            foreach(string end in new[]{"stop","takeover","focus","panic"})foreach(bool held in new[]{true,false}){
+                if(end=="panic" && !held)continue;
+                using(var scene=new ContactScene())
+                using(var t=new AsyncCombatTests(false,true)){
+                    scene.Rows.Add(ContactScene.Far());
+                    t.panel.TestBoard=scene.Draw();
+                    t.Start(8,true,true);
+                    t.Wait(x=>Count(x,"samples")>=1);
+                    if(held){t.panel.Hand(900,400,2);t.Wait(x=>Paused(x)!=null);}
+                    else {t.panel.Hand(1700,400);t.Wait(UnderCursor);}
+                    if(end=="stop")t.Call(new Map{{"op","stop"},{"run",t.run}});
+                    if(end=="takeover")t.permit.Stop(true);
+                    if(end=="panic")t.owner.Panic();
+                    // Once between two frames, once in the middle of a capture.
+                    if(end=="focus")
+#if DIRECT_PILOT
+                        if(!held)t.panel.OnCapture=()=>t.panel.InBackground=true;else
+#endif
+                        t.panel.InBackground=true;
+                    Verify(SpinWait.SpinUntil(()=>t.jobs.Current.Done,2000),end+" must end the run");
+                    var s=t.Read();
+                    string reason=s.Str("reason");
+                    Verify(s.Str("state")=="stopped" && reason!="elapsed" && reason!="worker_failed" && t.owner.Effects==0 && s["paused"]==null &&
+                        (end!="focus" || reason=="focus_lost" || reason=="focus_paused" || reason=="control_lost") && (end!="stop" || reason=="requested"),
+                        end+" "+Json.Encode(s));
+                    // The return of the focus starts nothing by itself.
+#if DIRECT_PILOT
+                    t.panel.OnCapture=null;
+#endif
+                    t.panel.InBackground=false;t.panel.Hand(900,400);
+                    Thread.Sleep(300);
+                    Verify(t.jobs.Current.Done && Equals(t.Read()["samples"],s["samples"]),"no revival");
+                    Watched(end+(held?" with a held button":" with the cursor on Overview")+" ends the run, reason "+reason);
+                }
+            }
+        }
+        // An order dies of the same events, before the click and after it.
+        static void WatchOrders(){
+            foreach(string when in new[]{"prepare","between","card"})foreach(string what in new[]{"input_busy","cursor_on_overview","cursor_outside"}){
+                using(var scene=new ContactScene())
+                using(var t=new AsyncCombatTests(false,true)){
+                    scene.Rows.Add(ContactScene.Far());
+                    // Another setpoint or an unread caption keeps the order waiting.
+                    if(when=="prepare")scene.Hud="Keep25";
+                    if(when=="card")scene.Cards="twin-line";
+                    t.panel.TestBoard=scene.Draw();
+                    // The click selects nothing, the order waits between click and key.
+                    t.panel.AfterEffect=(kind,code)=>{if(kind=="key.down")t.keys.Add(code);};
+                    t.Start(8,true,true);
+                    var s=t.Wait(x=>Tracked(x).HasValue);
+                    if(when=="card"){
+                        s=t.Wait(x=>ActiveCard(x).HasValue);
+                        scene.Hint=true;t.panel.TestBoard=scene.Draw();
+                        int drawn=Count(s,"samples");
+                        s=t.Wait(x=>Count(x,"samples")>drawn+1);
+                    }
+                    var reply=when=="card"?t.Command(s,ActiveCard(s).Value,"go",1,"orbit","W"):t.Engage(s,Tracked(s).Value,"go",1);
+                    Verify(reply.Str("state")=="queued","order");
+                    t.Wait(x=>Maneuver(x)==(when=="between"?"await_selection":when=="card"?"await_card":"await_mode"));
+                    long before=t.owner.Effects;
+                    if(when=="between")Verify(before>0,"clicked");
+                    if(what=="input_busy")t.panel.Hand(900,400,1);
+                    else if(what=="cursor_on_overview")t.panel.Hand(1500,400);
+                    else t.panel.Hand(-5,400);
+                    s=t.Wait(x=>Equals(x.Get("maneuver")==null?null:x["maneuver"].AsMap()["done"],true));
+                    Verify(Maneuver(s)=="revoked" && s["maneuver"].AsMap().Str("detail")==what,when+" "+what+" "+Json.Encode(s["maneuver"]));
+                    // A free mouse and a readable caption must not bring the old gesture back.
+                    scene.Selected=scene.Rows[0];scene.Hud="Approach";scene.Hint=false;t.panel.TestBoard=scene.Draw();t.panel.Hand(900,400);
+                    int seen=Count(s,"samples");
+                    s=t.Wait(x=>Count(x,"samples")>seen+4);
+                    Verify(s.Str("state")=="running" && t.keys.Count==0 && t.owner.Effects==before,when+" "+what+" old gesture "+Json.Encode(s["maneuver"]));
+                    t.End();
+                    Watched("order, "+when+", "+what+", dropped for good, watching goes on");
                 }
             }
         }

@@ -212,6 +212,14 @@ namespace EveOS
         internal int TestDpi { get; set; }
         public override int Dpi { get { return TestDpi>0?TestDpi:base.Dpi; } }
         internal bool StuckButton { get; set; }
+        // The operator's mouse on every host. Bypasses Emit, so it is never our
+        // input. A press comes before the move, a release after it.
+        volatile int hand;
+        internal void Hand(int px,int py,int button=0){
+            if(button!=0)hand=button;
+            x=px;y=py;
+            hand=button;
+        }
 #endif
 #if CAPTURE_ONLY || MANAGED_FLIGHT
         internal Bitmap TestBoard { get; set; }
@@ -273,7 +281,12 @@ namespace EveOS
             if(LoseFocus) throw new InvalidOperationException("focus_or_geometry_changed");
 #endif
         }
-        public override bool Held(int code) { return held.Contains(code); }
+        public override bool Held(int code) {
+#if AUTHORITY_TESTS
+            if(code!=0 && code==hand)return true;
+#endif
+            return held.Contains(code);
+        }
         public override void Move(int px, int py, Action beforeMove=null)
         {
             if (beforeMove!=null) beforeMove();
