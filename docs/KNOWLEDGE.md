@@ -27,6 +27,8 @@
 | Риск, приоритет угроз и пересмотр решения | `eve-logic` | [Профиль оценки угроз](../src/Core/TargetSelectionPolicy.cs), `screenshot` и доступная телеметрия |
 | Новый корабль или фит, сверка HP и скорости перед боем | `eve-ship-calibration` | `screenshot`, `hover`, [закон дуг HUD](TELEMETRY.md) |
 | Полёт и бой на Caracal и сходных крейсерах, запас капы, залп раздельных пусковых | `eve-cruiser-flight` | `screenshot`, `click`, [navigator](GHOST-HIGHWAY.md) |
+| Разведка и PvE в лоусеке, Local и Guests, отход | `eve-low-sec` | [dscan](DSCAN.md), [navigator](GHOST-HIGHWAY.md), `screenshot` |
+| Захват цели на Astero с инжектором, дальности скрамблера и сетки | `eve-astero-hunter` | `screenshot`, `click` |
 | Боевая дистанция | `eve-combat-tactics` | [combat_reflex и combat_reflex_async](../arcs/architecture-2/DIRECT-PILOT.md). На Huge доступно только [наблюдение](../COMBAT-SHADOW.md) при подключённом Shadow |
 | [Ручной полёт без MWD](MANUAL-FLIGHT.md) | [Роль](../pilot-control/prompts/pilot.md) задаёт проверки до манёвра, [eve-spatial-maneuver](../pilot/skills/eve-spatial-maneuver/SKILL.md#старт-и-поворот) описывает траекторию | `get_window.manualFlight`, `ownSpeedDisplay` на снимке, `press_key`. Для разрешённого старта с места — `click` |
 | Дроны и проверка перед варпом | `eve-astero-drones` | [drone](DRONE.md) |
