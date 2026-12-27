@@ -45,17 +45,21 @@ namespace EveOS
                 extra.Add(key,key=="Ctrl+Space"?new[]{Step.Code("Ctrl"),Step.Code("Space")}:CombatProfile.Codes(key));
             }
             var configured=file.Get("modules") as object[];
-            if(configured==null || configured.Length>3)throw new ArgumentException("invalid_keyboard_modules");
+            if(configured==null || configured.Length>12)throw new ArgumentException("invalid_keyboard_modules");
             slots=configured.Select(v=>v.AsMap()).ToArray();
             ReadEmptySlots(file);
             var seen=new HashSet<string>();
             foreach(var s in slots){
                 s.Only("module offsetX slot key source date");
                 string module=s.Str("module"),key=s.Str("key"),slot=s.Str("slot");
-                int x=s.Num("offsetX",-360,360);
+                // Only the classic HUD finds an icon by its offset. It knows two modules.
+                bool other=module!="mwd" && module!="cloak";
+                if(other && (s.ContainsKey("offsetX") || !hud.Icons.Any(i=>i.Module==module)))
+                    throw new ArgumentException("invalid_module_slot");
+                int x=other?0:s.Num("offsetX",-360,360);
                 s.Str("date");
                 if((s.Str("source")!="candidate" && s.Str("source")!="operator" && s.Str("source")!="client") ||
-                    !seen.Add(module+"."+x) || !(module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
+                    !seen.Add(module+"."+x) || !(other || module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
                     module=="cloak" && x==hud.Cloak.X))throw new ArgumentException("invalid_module_slot");
                 // A remap must still be one of the bounded function chords. Never Alt+F4.
                 if(emptySlots.Contains(slot) || (slot=="middle-4" && s.Str("source")=="candidate"))
@@ -96,10 +100,10 @@ namespace EveOS
         }
         bool MatchesSlot(Map binding,ShipHud frame)
         {
-            bool mwd=binding.Str("module")=="mwd";
-            string slot=binding.Str("slot");
-            if(frame.Huge!=null)
-                return slot==(mwd?frame.Huge.MwdSlot:frame.Huge.CloakSlot).Name;
+            string module=binding.Str("module"),slot=binding.Str("slot");
+            if(frame.Huge!=null)return slot==frame.Huge.Module(module).Name;
+            bool mwd=module=="mwd";
+            if(!mwd && module!="cloak")return false;
             return frame.Matched && slot==(mwd?frame.ClassicMwdSlot:frame.ClassicCloakSlot) &&
                 (int)binding["offsetX"]==(mwd?frame.Propulsion.X:Hud.Cloak.X);
         }
@@ -113,8 +117,8 @@ namespace EveOS
             }
             if(h.Huge!=null){
                 bool available=false;
-                foreach(string name in new[]{"mwd","cloak"}){
-                    var icon=name=="mwd"?h.Huge.MwdSlot:h.Huge.CloakSlot;
+                foreach(string name in new[]{"mwd","cloak"}.Union(Modules)){
+                    var icon=h.Huge.Module(name);
                     var binding=slots.SingleOrDefault(s=>s.Str("module")==name && MatchesSlot(s,h));
                     string evidence=h.Huge.IconState(icon);
                     result[name+"Slot"]=icon.Name;
@@ -159,10 +163,15 @@ namespace EveOS
             string key=args.Str("key","");
             string module=args.Str("module","");
             if(module!="" && !Modules.Contains(module))throw new ArgumentException("module_slot_unbound");
+            if(module!="" && trace!=null)trace["module"]=module;
             if(source==null || (!source.Matched && source.Huge==null))
                 throw new InvalidOperationException("module_profile_unrecognized");
-            var slot=slots.SingleOrDefault(s=>(module=="" || s.Str("module")==module) &&
-                (key=="" || s.Str("key")==key) && MatchesSlot(s,source));
+            var bound=slots.Where(s=>(module=="" || s.Str("module")==module) &&
+                (key=="" || s.Str("key")==key)).ToArray();
+            var slot=bound.SingleOrDefault(s=>MatchesSlot(s,source));
+            // One unreadable frame is no refusal. The series before the press
+            // still has to prove this module in this slot.
+            if(slot==null && bound.Length==1 && ModuleRequest.Hidden(bound[0],source.Huge))slot=bound[0];
             if(slot==null)throw new ArgumentException("module_slot_unbound");
             if(trace!=null){
                 trace["module"]=slot.Str("module");trace["moduleSlot"]=slot.Str("slot");
@@ -174,7 +183,7 @@ namespace EveOS
             if(trace!=null)trace["previous"]=request.Before;
             args=new Map{{"sessionId",args["sessionId"]},{"sourceFrameId",args["sourceFrameId"]},
                 {"operationId",args["operationId"]},{"key",slot["key"]},
-                {"waitAfterMs",request.Verification==null?450:MwdConfirmation.PollMs}};
+                {"waitAfterMs",request.Verification==null?450:ModuleConfirmation.PollMs}};
             return request;
         }
     }
@@ -182,29 +191,38 @@ namespace EveOS
     sealed class ModuleRequest
     {
         readonly ShipHud source;
-        readonly string module,key,desired,before,slotName;
+        readonly string module,key,desired,slotName;
+        string before;
         internal bool Huge {get{return source.Huge!=null;}}
-        internal readonly MwdConfirmation Verification;
+        internal readonly ModuleConfirmation Verification;
         internal string Name {get{return module;}}
         internal string Slot {get{return slotName;}}
         internal string Desired {get{return desired;}}
         internal object Progress(long now){
             return Verification!=null && Verification.Started?Verification.Report(now):null;
         }
+        // The cloak keeps its own check: its red timer runs after the switch-off.
+        static bool Series(string module){return module!="cloak";}
+        internal static bool Hidden(Map slot,HugeHud hud)
+        {
+            string module=slot.Str("module"),position=slot.Str("slot");
+            return hud!=null && Series(module) && hud.CompleteBank && hud.Module(module).Reason=="icon_unverified" &&
+                HugeHud.SlotCenter(position).HasValue && hud.At(position)==null;
+        }
         internal ModuleRequest(Map slot,ShipHud first,string goal)
         {
             source=first;module=slot.Str("module");key=slot.Str("key");slotName=slot.Str("slot");desired=goal;
             if(goal!="active" && goal!="inactive")throw new ArgumentException("invalid_desired");
             before=State(first);
-            if(before!="active" && before!="inactive")throw new InvalidOperationException("module_state_uncertain");
-            if(Huge && module=="mwd")Verification=new MwdConfirmation(source.Huge,before,desired);
+            if(Huge && Series(module))Verification=new ModuleConfirmation(source.Huge,module,slotName,before,desired);
+            else if(before!="active" && before!="inactive")throw new InvalidOperationException("module_state_uncertain");
         }
         internal string State(ShipHud h)
         {
             if(h==null)return "unknown";
             if(Huge){
                 if(h.Huge==null)return "unknown";
-                var icon=module=="mwd"?h.Huge.MwdSlot:h.Huge.CloakSlot;
+                var icon=h.Huge.Module(module);
                 return icon.Name==slotName?h.Huge.IconState(icon):"unknown";
             }
             if(!h.Matched || slotName!=(module=="mwd"?h.ClassicMwdSlot:h.ClassicCloakSlot) ||
@@ -215,6 +233,15 @@ namespace EveOS
         internal bool NeedsPress(string observed,Func<string,string> monitor)
         {
             if(Verification!=null && Verification.TimedOut)throw new InvalidOperationException("module_state_uncertain");
+            if(Ending){
+                // The client neither cuts nor restarts a cycle that is running out.
+                if(desired=="active" || !Verification.Identified)throw new InvalidOperationException("module_cycle_ending");
+                return false;
+            }
+            if(before=="unknown"){
+                if(observed=="unknown")throw new InvalidOperationException("module_state_uncertain");
+                before=observed;
+            }
             if(observed!=before)throw new InvalidOperationException("module_observation_changed");
             var live=monitor==null?null:monitor(module);
             if(live!=null && live!=observed)throw new InvalidOperationException("module_state_uncertain");
@@ -223,6 +250,10 @@ namespace EveOS
         internal string Result(string reading,Func<string,string> monitor,out string observed)
         {
             observed=reading;
+            if(Verification!=null && Verification.TimedOut){
+                observed=Verification.Last;
+                return desired=="inactive" && observed=="deactivating"?"pending":"unconfirmed";
+            }
             string live=monitor==null?null:monitor(module);
             if(observed=="inactive" && desired=="inactive" && live!="inactive" && !(Huge && live==null)){
                 // An active ring can dim briefly. Let the passive timer settle without
@@ -244,6 +275,7 @@ namespace EveOS
                 visualStatus=status,ageMs=age,elapsedMs=elapsed,imageBytes=0,verification},false);
         }
         internal string Before {get{return before;}}
+        internal bool Ending {get{return Verification!=null && Verification.Ending;}}
     }
 }
 #endif

@@ -79,27 +79,27 @@ namespace EveOS
         internal Func<string,string> ModuleState;
         internal Func<ShipHud> ModuleSample;
         internal Action<object> PublishModuleCheck;
-        string ReadMwd(ModuleRequest request,string op,int frame,int x,int y,CancellationToken token,
+        string ReadSeries(ModuleRequest request,string op,int frame,int x,int y,CancellationToken token,
             CallTrace trace,long releasedAt)
         {
             var check=request.Verification;
             bool sent=releasedAt>=0;
             long start=sent?releasedAt:clock.ElapsedMilliseconds;
-            check.Begin(start,sent,ModuleState!=null && ModuleState("mwd")!=null);
+            check.Begin(start,sent,ModuleState!=null && ModuleState(request.Name)!=null);
             try {
                 for(;;){
                     pointer.CheckAt(x,y,token);
                     long now=clock.ElapsedMilliseconds;
                     var sample=now-start>=check.Limit?null:ModuleSample();
                     pointer.CheckAt(x,y,token);
-                    string live=ModuleState==null?null:ModuleState("mwd");
+                    string live=ModuleState==null?null:ModuleState(request.Name);
                     now=clock.ElapsedMilliseconds;
                     string result=check.Observe(sample,now,live);
                     if(result!=null)return result;
                     if(PublishModuleCheck!=null)PublishModuleCheck(new {sessionId=Id,operationId=op,sourceFrameId=frame,
-                        module="mwd",slot=request.Slot,desired=request.Desired,verification=check.Report(now)});
+                        module=request.Name,slot=request.Slot,desired=request.Desired,verification=check.Report(now)});
                     int remaining=check.Limit-(int)(clock.ElapsedMilliseconds-start);
-                    if(remaining>0)pointer.WaitAt(x,y,Math.Min(MwdConfirmation.PollMs,remaining),token);
+                    if(remaining>0)pointer.WaitAt(x,y,Math.Min(ModuleConfirmation.PollMs,remaining),token);
                 }
             } catch {
                 check.Interrupt();
@@ -188,6 +188,8 @@ namespace EveOS
         internal string EmergencyReason { get { return device.PanicChord?"ctrl_shift_f12":"escape"; } }
         internal void UsePanicChord() { device.PanicChord=true; }
         internal bool AutoMoveAway { get; set; }
+        // The operator's mouse ends any input of the reflex, a key as well.
+        internal bool ReflexInput { get; set; }
         // One look at the client while the key of a modified click is held.
         internal Action<Bitmap> UnderKey { get; set; }
         static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
@@ -324,6 +326,7 @@ namespace EveOS
                         trace.Fields["sinceChangeMs"]=trace.Since(changedAt);
                     }
                 }
+                if (pointer!=null) pointer.AnyPosition=requestedTool=="press_key" && !ReflexInput;
                 if (!Tools.Allows(mode,requestedTool,PressEnabled,CombatEnabled,FocusEnabled)) throw new ArgumentException("unknown_tool");
                 if (focus) args.Only("waitForActiveMs");
                 if (hacking) args.Only("format");
@@ -562,15 +565,16 @@ namespace EveOS
                         pointer.CheckAt(targetX,targetY,token);
                         if(ModuleSample==null)throw new InvalidOperationException("module_profile_unrecognized");
                         string reading=module.Verification==null?ReadModule(module,targetX,targetY,token):
-                            ReadMwd(module,op,sourceFrame,targetX,targetY,token,trace,-1);
+                            ReadSeries(module,op,sourceFrame,targetX,targetY,token,trace,-1);
                         if(trace!=null)trace.Fields["moduleBeforeInput"]=reading;
                         bool needed=module.NeedsPress(reading,ModuleState);
                         pointer.CheckAt(targetX,targetY,token);
                         if(clock.ElapsedMilliseconds-lastAt>MaxAge)throw new InvalidOperationException("expired_frame");
                         if(!needed){
-                            visualStatus="confirmed";
-                            if(trace!=null){trace.Status="verified";trace.Fields["moduleResult"]="already_satisfied";}
-                            return module.Reply(Id,op,sourceFrame,"already_satisfied",module.Before,0,0,clock.ElapsedMilliseconds-start,
+                            string settled=module.Ending?"pending":"already_satisfied";
+                            visualStatus=module.Ending?"pending":"confirmed";
+                            if(trace!=null){trace.Status=module.Ending?"unconfirmed":"verified";trace.Fields["moduleResult"]=settled;}
+                            return module.Reply(Id,op,sourceFrame,settled,module.Ending?"deactivating":module.Before,0,0,clock.ElapsedMilliseconds-start,
                                 module.Progress(clock.ElapsedMilliseconds));
                         }
                     }
@@ -642,7 +646,7 @@ namespace EveOS
                 if(module!=null){
                     pointer.CheckAt(targetX,targetY,token);
                     string sample=module.Verification==null?ReadModule(module,targetX,targetY,token):
-                        ReadMwd(module,op,sourceFrame,targetX,targetY,token,trace,releasedAt);
+                        ReadSeries(module,op,sourceFrame,targetX,targetY,token,trace,releasedAt);
                     long captured=clock.ElapsedMilliseconds;
                     string observed;
                     string outcome=module.Result(sample,ModuleState,out observed);
@@ -1093,7 +1097,7 @@ namespace EveOS
             finally
             {
                 if (win!=null) win.Leave();
-                if (pointer!=null) pointer.ResetDrift();
+                if (pointer!=null) { pointer.ResetDrift(); pointer.AnyPosition=false; }
                 if (trace!=null)
                 {
                     device.Trace=null;

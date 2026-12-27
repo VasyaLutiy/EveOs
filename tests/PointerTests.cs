@@ -763,10 +763,16 @@ static class PointerTests
         var launch=ComboRequest(ms,"Shift+F");
         launch["waitAfterMs"]=100;
         moved.OnKey=delegate(int code,bool down){if(code==16 && !down){moved.X--;moved.Y+=2;}};
-        var late=Call(ms,"press_key",launch,true);
-        verify(late.Str("reason")=="pointer_moved" && late.Str("status")=="unconfirmed" &&
-            (bool)late["inputCompleted"] && (bool)late["releaseSucceeded"] && !(bool)late["visualConfirmed"] &&
-            late.Str("visualStatus")=="no_frame" && moved.Keys=="+16+70-70-16","Shift+F pointer drift after release preserves input result");
+        var late=Call(ms,"press_key",launch);
+        verify(late.Str("status")=="captured" && (bool)late["inputCompleted"] && (bool)late["releaseSucceeded"] &&
+            moved.Moves==0 && moved.Keys=="+16+70-70-16","Shift+F pointer drift after release keeps the result");
+        moved=new Fake{AllowKeys=true};
+        ms=new Session("mouse",moved,true,new KeyBindings("Shift+F"));
+        launch=ComboRequest(ms,"Shift+F");
+        ms.ReflexInput=true;
+        moved.X++;
+        verify(Call(ms,"press_key",launch,true).Str("reason")=="pointer_moved" && moved.Keys=="",
+            "the same drift still ends a key of the reflex");
         var pilot=new KeyBindings(new[]{"Alt+C","Alt+P","Ctrl+D"},new[]{"Ctrl"},new CombatProfile(),true);
         foreach(var pair in new[]{"Alt+P:+18+80-80-18","Ctrl+D:+17+68-68-17","Left:+37-37","Right:+39-39","Up:+38-38","Down:+40-40"}){
             var pilotFields=pair.Split(':');
@@ -824,7 +830,7 @@ static class PointerTests
         catch (InvalidOperationException e) { expired=e.Message; }
         verify(expired=="expired_cursor","press key expires with original cursor sample");
         foreach (string reason in new[]{"unsupported_key","invalid_key","unexpected_field","wrong_session","invalid_operationId",
-            "invalid_waitAfterMs","invalid_format","invalid_width","pointer_moved","focus_or_geometry_changed","already_held",
+            "invalid_waitAfterMs","invalid_format","invalid_width","focus_or_geometry_changed","already_held",
             "modifier_held","mouse_button_held","cursor_outside_client","stale_frame","escape_stop"})
         {
             f=new Fake {AllowKeys=true};
@@ -843,7 +849,6 @@ static class PointerTests
                 case "invalid_waitAfterMs": a["waitAfterMs"]=3001; break;
                 case "invalid_format": a["format"]="bmp"; break;
                 case "invalid_width": a.Items("regions",8)[0].AsMap()["width"]=2222; break;
-                case "pointer_moved": f.X++; break;
                 case "focus_or_geometry_changed": f.Focus=false; break;
                 case "already_held": f.Pressed=123; break;
                 case "modifier_held": f.Pressed=18; break;
@@ -854,7 +859,7 @@ static class PointerTests
             verify(r.Str("reason")==reason && r.Str("status")=="rejected" && (int)r["inputEvents"]==0 &&
                 f.Keys=="" && f.Moves==0 && s.Halted==(reason=="escape_stop"),"press key rejects "+reason);
         }
-        foreach (string reason in new[]{"cancelled","focus_or_geometry_changed","pointer_moved","escape_stop","modifier_held",
+        foreach (string reason in new[]{"cancelled","focus_or_geometry_changed","mouse_button_held","escape_stop","modifier_held",
             "empty_or_failed_capture","down_failed","up_failed","key_still_held"})
         using (var cancel=new CancellationTokenSource())
         {
@@ -871,7 +876,7 @@ static class PointerTests
                 if (reason=="down_failed") throw new InvalidOperationException(reason);
                 if (reason=="cancelled") cancel.Cancel();
                 if (reason=="focus_or_geometry_changed") f.Focus=false;
-                if (reason=="pointer_moved") f.Y++;
+                if (reason=="mouse_button_held") f.Pressed=1;
                 if (reason=="escape_stop") f.Pressed=27;
                 if (reason=="modifier_held") f.Pressed=17;
                 if (reason=="empty_or_failed_capture") f.FailCapture=true;
@@ -1042,7 +1047,7 @@ static class PointerTests
                 (int)r["inputEvents"]==(single?2:4) && (int)r["keyEvents"]==(single?2:4) && f.Moves==0,
                 "timed hold "+name+" requested "+hold+" ms measured "+measured+" ms");
         }
-        foreach (string scenario in new[]{"cancelled","escape_stop","focus_or_geometry_changed","pointer_moved",
+        foreach (string scenario in new[]{"cancelled","escape_stop","focus_or_geometry_changed","moved_mouse",
             "modifier_held","mouse_button_held","key_lost","modifier_lost","up_failed","empty_or_failed_capture","first_read_lag"})
         using (var cancel=new CancellationTokenSource())
         {
@@ -1050,7 +1055,8 @@ static class PointerTests
             var s=new Session("mouse",f,true,bindings);
             bool single=scenario=="escape_stop" || scenario=="key_lost";
             var a=single?PressRequest(s):ComboRequest(s);
-            bool complete=scenario=="empty_or_failed_capture" || scenario=="first_read_lag";
+            bool moves=scenario=="moved_mouse",works=moves || scenario=="first_read_lag";
+            bool complete=scenario=="empty_or_failed_capture" || works;
             int hold=complete || scenario=="up_failed"?100:3000;
             a["holdMs"]=hold;
             int samples=0;
@@ -1061,7 +1067,7 @@ static class PointerTests
                 if (scenario=="cancelled") cancel.Cancel();
                 if (scenario=="escape_stop") f.Pressed=27;
                 if (scenario=="focus_or_geometry_changed") f.Focus=false;
-                if (scenario=="pointer_moved") f.X++;
+                if (moves) f.X++;
                 if (scenario=="modifier_held") f.Pressed=17;
                 if (scenario=="mouse_button_held") f.Pressed=1;
                 if (scenario=="key_lost") f.KeyLost=true;
@@ -1072,9 +1078,9 @@ static class PointerTests
             if (failedUp) f.OnKey=delegate(int code,bool down) {
                 if (!down && code==67) throw new InvalidOperationException("up_failed");
             };
-            var r=Call(s,"press_key",a,scenario!="first_read_lag",cancel.Token);
+            var r=Call(s,"press_key",a,!works,cancel.Token);
             verify(samples>=2 && (int)r["holdMs"]==hold && (bool)r["holdCompleted"]==complete &&
-                (scenario=="first_read_lag" ? r.Str("status")=="captured" :
+                (works ? r.Str("status")=="captured" && f.Moves==0 :
                     r.Str("status")=="unconfirmed" && r.Str("reason")==scenario && !r.ContainsKey("frameId")) &&
                 (failedUp ? r["heldMs"]==null : ((int)r["heldMs"]>=hold)==complete) &&
                 (bool)r["releaseSucceeded"]==!failedUp && f.OwnedModifier==0 && f.Owned==(failedUp?67:0) &&

@@ -25,6 +25,7 @@ namespace EveOS
         }
         internal readonly Icon Cloak,Mwd,AlternateMwd,Launcher;
         internal readonly string MwdSlot,CloakSlot;
+        internal readonly ModuleIcon[] Icons;
         internal readonly int Offset,Bottom,CapLow,CapClear,ArmorLow,ArmorClear;
         internal readonly string Name;
         internal HudProfile(Map m)
@@ -36,6 +37,20 @@ namespace EveOS
             Cloak=new Icon(m.Get("cloak").AsMap()); Mwd=new Icon(m.Get("mwd").AsMap());
             AlternateMwd=new Icon(Mwd,m.Num("alternateMwdX",-360,360,Mwd.X));
             Launcher=new Icon(m.Get("launcher").AsMap());
+            // Huge looks for these as well. A new module needs an entry in the
+            // profile, no code. One module may have several looks: a capacitor
+            // booster shows its charge while loaded and itself while working.
+            var icons=new System.Collections.Generic.List<ModuleIcon>{
+                new ModuleIcon("mwd",Mwd.Rgb),new ModuleIcon("cloak",Cloak.Rgb)};
+            if(m.ContainsKey("hugeIcons"))foreach(var item in m.Items("hugeIcons",32)){
+                var look=item.AsMap();
+                look.Only("module idle glow charges");
+                if(!System.Text.RegularExpressions.Regex.IsMatch(look.Str("module"),@"\A[a-z][a-z0-9_]{1,23}\z"))
+                    throw new ArgumentException("invalid_icon");
+                icons.Add(new ModuleIcon(look.Str("module"),Signature(look,"idle"),
+                    look.ContainsKey("glow")?Signature(look,"glow"):null,Equals(look.Get("charges"),true)));
+            }
+            Icons=icons.ToArray();
             // Classic icon positions are calibrated independently of the keyboard fit.
             // An older HUD profile can still supply telemetry without authorizing a key.
             if(m.ContainsKey("classicSlots")){
@@ -46,6 +61,11 @@ namespace EveOS
                 if(!ClassicSlot(MwdSlot,"middle") || !ClassicSlot(CloakSlot,"upper"))
                     throw new ArgumentException("invalid_classic_slots");
             }
+        }
+        static byte[] Signature(Map look,string field){
+            var rgb=Convert.FromBase64String((string)look.Get(field));
+            if(rgb.Length!=243)throw new ArgumentException("invalid_icon");
+            return rgb;
         }
         static bool ClassicSlot(string value,string row){
             return System.Text.RegularExpressions.Regex.IsMatch(value,@"\A"+row+@"-[1-4]\z");
@@ -229,7 +249,7 @@ namespace EveOS
         {
             var h=ReadClassic(frame,profile,x,y,dpi);
             if(h.Matched || client.Width!=1920 || client.Height!=1008 || dpi!=120)return h;
-            var huge=HugeHud.TryRead(frame,area,dpi,profile.Mwd.Rgb,profile.Cloak.Rgb);
+            var huge=HugeHud.TryRead(frame,area,dpi,profile.Icons);
             if(huge==null)return h;
             // Geometry alone cannot establish a fit. A guarded module command
             // verifies its own slot separately. Keep classic motion gates closed.
