@@ -381,7 +381,7 @@ namespace EveOS {
             c.Transversal=(narrow?null:GridTransversal(b,dx,a.Row,y))??
                 DrawnNumber(b,narrow?narrowTransversal:wideTransversal,dx,a.Row,index,false);
         }
-        // The name under "Keeping at Range" is the name in the row, five quarters
+        // The name under "Keeping at Range" or "Orbiting" is the name in the row, five quarters
         // of its size and not cut. Compare the pixels, four parts of the name
         // on their own, so that a common beginning does not carry a different
         // end. The same name gave .90 and more, another one .75 at most.
@@ -389,7 +389,7 @@ namespace EveOS {
         const double NameScale=1.25,NameSame=.86,NameOther=.80;
         static void NamesInCaption(Raster ship,Raster panel,OverviewContact[] rows){
             int line=0;
-            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93))line=top+37;
+            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93) || labels.Value.nativeOrbit.Near(ship,182,top,1,2,.93))line=top+37;
             // The first letter. A line of the tactical grid is thinner.
             int left=0;
             for(int x=60;line>0 && left==0 && x<300;x++){
@@ -624,6 +624,66 @@ namespace EveOS {
                 }
             }
             return result;
+        }
+        // Any range under a native heading, in metres: "- 5,000 m", "- 15 km".
+        // NativeRange above knows two numbers by their pictures and stays as it
+        // is for whoever acts on it. This one reads the digits, by two banks
+        // that must agree, and no gap may hide a lost one. The caption itself
+        // has shown 0, 2, 3, 5 and 7 so far, the others are known from the
+        // speed and from Overview in the same font.
+        static int? CaptionRange(Raster b){
+            var l=labels.Value;
+            int line=0;
+            foreach(int top in new[]{38,58})
+                if(l.nativeKeep.Near(b,126,top,1,2,.93) || l.nativeOrbit.Near(b,182,top,1,2,.93)){if(line>0)return null;line=top+37;}
+            if(line==0 || binding.Value==null)return null;
+            int? agreed=null;
+            int votes=0;
+            foreach(int threshold in new[]{50,60,70,80}){
+                int? m=CaptionNumber(b,Split(b,60,line-9,460,18,0,threshold),line);
+                if(!m.HasValue)continue;
+                if(agreed.HasValue && agreed!=m)return null;
+                agreed=m;votes++;
+            }
+            return votes>=2?agreed:null;
+        }
+        static int? CaptionNumber(Raster b,List<Glyph> run,int line){
+            Func<int,int> gap=i=>run[i].x-run[i-1].x-run[i-1].w;
+            int dash=-1;
+            for(int i=1;i+2<run.Count;i++)
+                if(run[i].h<=3 && run[i].w>=4 && run[i].w<=7 && Math.Abs(run[i].y-line)<=2 && gap(i)>=5 && gap(i+1)>=6 && gap(i+1)<=12)dash=i;
+            if(dash<0)return null;
+            string text="";
+            int comma=-1,at=dash+1;
+            for(;at<run.Count;at++){
+                var g=run[at];
+                if(text!="" && gap(at)>5)break;
+                if(g.w<=3 && g.h<=4 && g.y>=line+2){
+                    if(text=="" || comma>=0)return null;
+                    comma=text.Length;continue;
+                }
+                char digit=CaptionDigit(g);
+                if(digit=='?')return null;
+                text+=digit;
+            }
+            // The unit stands one place further than the next digit would.
+            if(at>=run.Count || gap(at)<7 || gap(at)>12 || text=="" || text[0]=='0')return null;
+            var l=labels.Value;
+            var unit=run[at];
+            Func<Field,int,bool> letter=(f,x)=>f.Near(b,x,line-2,1,2,.88);
+            bool metres=unit.w>=9 && unit.w<=11 && unit.h>=8 && unit.h<=10 && letter(l.mBody,unit.x);
+            bool km=unit.h>=11 && unit.h<=13 && letter(l.kBody,unit.x-1) && letter(l.mBody,unit.x+7);
+            if(metres==km)return null;
+            // From 10 km on the client prints whole kilometres.
+            if(km)return comma<0 && text.Length>=2 && text.Length<=3?int.Parse(text)*1000:(int?)null;
+            return comma==1 && text.Length==4 || comma<0 && text.Length<=3?int.Parse(text):(int?)null;
+        }
+        static char CaptionDigit(Glyph g){
+            char digit=Digit(g,false);
+            var other=binding.Value.speed.GroupBy(k=>k.Key).Select(k=>new {digit=k.Key,score=k.Max(x=>x.Value.Similarity(g))})
+                .OrderByDescending(x=>x.score).First();
+            // The speed was never seen with a 7.
+            return digit=='7'?other.score<.92?digit:'?':other.digit==digit && other.score>=.94?digit:'?';
         }
         static int? ExpectedM(string mode){
             return mode=="E"?Band.Keep:mode=="W"?Band.Orbit:(int?)null;
@@ -931,6 +991,8 @@ namespace EveOS {
             internal Header Layout;
             internal OverviewContact[] Contacts;
             internal int? SelectedKm,ColumnShift,RangeKm;
+            // The same range in metres, also where RangeKm cannot name it.
+            internal int? RangeM;
             internal string Mode,Issue;
             internal CaptionState Caption;
             internal bool Stopping;
@@ -941,9 +1003,15 @@ namespace EveOS {
             using(var panel=full.Clone(new Rectangle(1376,0,544,610),full.PixelFormat))
             using(var ship=full.Clone(ShipArea,full.PixelFormat)){
                 result.Issue=MotionCaption(ship,out result.Mode,out result.RangeKm,observer:observer);
+                result.RangeM=result.RangeKm*1000;
+                if(result.Issue=="await_range"){
+                    result.RangeM=CaptionRange(new Raster(ship));
+                    // Read after all. For whoever acts the range stays unknown.
+                    if(observer && result.RangeM.HasValue)result.Issue="hud_wrong_range";
+                }
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
-                if(result.Mode=="E" && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
+                if((result.Mode=="E" || result.Mode=="W") && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }

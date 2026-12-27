@@ -23,7 +23,7 @@ namespace EveOS {
         // True when the client prints a dash in place of both speeds, as it does
         // for what cannot move. Null when neither column was read.
         internal bool? Immobile;
-        // Its name stands under "Keeping at Range". Only read for that order.
+        // Its name stands under "Keeping at Range" or "Orbiting". Only read for them.
         internal bool? InCaption;
         internal byte[] TypeMark;
     }

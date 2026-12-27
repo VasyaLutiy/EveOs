@@ -71,7 +71,7 @@ namespace EveOS
                 bool? on=Module(ship,out glow);
                 return new Reading{Panel=r,Glow=glow,Seen=new ChaseRule.Observation{At=at,
                     Rows=ChaseRule.Enemies(r.Contacts),Cards=HugePanelReader.ReadCardArea(cards),Mode=r.Mode,Caption=r.Caption,Stopping=r.Stopping,
-                    RangeKm=r.RangeKm,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=on}};
+                    RangeM=r.RangeM,OwnMps=r.Evidence==null?null:r.Evidence.OwnSpeedMps,MwdOn=on}};
             }
         }
 
