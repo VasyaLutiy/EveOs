@@ -107,6 +107,9 @@ namespace EveOS
         void MarkStopped(string reason)
         {
             if(stopped) return;
+#if REFLEX_PILOT
+            FightStop(reason);
+#endif
 #if DIRECT_PILOT
             var job=directJobs.Current;
             if(job!=null)job.Stop(reason);
@@ -117,6 +120,9 @@ namespace EveOS
         }
         void Stop(string reason="eof")
         {
+#if REFLEX_PILOT
+            FightStop(reason);
+#endif
 #if DIRECT_PILOT
             var job=directJobs.Current;
             if(job!=null)job.Stop(reason);
@@ -133,6 +139,9 @@ namespace EveOS
             }
             try {if(task!=null)task.Wait();}
             finally {
+#if REFLEX_PILOT
+                FightClose();
+#endif
 #if DIRECT_PILOT
                 directJobs.Close(reason);
 #endif
@@ -151,6 +160,9 @@ namespace EveOS
             bool allowed=Tools.Allows(mode,name,session.PressEnabled,session.CombatEnabled,session.FocusEnabled);
 #if DIRECT_PILOT
             allowed=name=="combat_reflex" || name=="combat_reflex_async"?DirectAllowed:allowed && RolePolicy.Current.Pilot(name) && session.Bindings.AllowsPilotTool(name);
+#endif
+#if REFLEX_PILOT
+            if(name=="combat_blueprint" && directOrder==null && DirectAllowed){FightRequest(id,args,received);return;}
 #endif
             if(!allowed) { Reject(id,-32602,"Unknown tool","unknown_tool",received); return; }
             if(name=="execute_sequence" && Object.Equals(args.Get("stop"),true))
@@ -362,6 +374,9 @@ namespace EveOS
             string mission=null;
             Guid grant=Guid.Empty;
 #endif
+#if REFLEX_PILOT
+            bool blueprint=false;
+#endif
             bool fast=false,press=false,diagnostics=false,combat=false,focus=false,panic=false,moveAway=false,arrows=false;
             KeyBindings bindings=null;
             var combos=new System.Collections.Generic.List<string>();
@@ -375,6 +390,9 @@ namespace EveOS
                 for (int i=1;i<args.Length;i++)
                 {
                     string flag=args[i];
+#if REFLEX_PILOT
+                    if(flag=="--blueprint" && !blueprint){blueprint=true;continue;}
+#endif
 #if DIRECT_PILOT
                     if(flag.StartsWith("--mission=",StringComparison.Ordinal) && mission==null){
                         mission=flag.Substring("--mission=".Length);
@@ -433,6 +451,10 @@ namespace EveOS
             server.session.ShowPressKeys=RolePolicy.Current.Pilot("press_key");
             if((order==null)!=(grant==Guid.Empty))return 2;
             server.directGrant=grant;
+#if REFLEX_PILOT
+            if(blueprint && (order!=null || mission!=null))return 2;
+            server.FightOpen=blueprint;
+#endif
 #endif
 #elif CLICK_ONLY
             if(args.Length!=1 || args[0]!="--click")

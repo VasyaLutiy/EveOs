@@ -46,6 +46,8 @@ set "COMBAT_ARG="
 if not defined EVEOS_THREAD set "COMBAT_ARG=,'--combat','--focus','--panic-chord','--move-away','--combo=Alt+P','--combo=Ctrl+D','--arrows'"
 set "MISSION_ARG="
 set "MISSION_NAME="
+set "BLUEPRINT_ARG="
+set "BLUEPRINT_TOOL="
 set "SHADOW_EXE=%PROJECT%\bin\EveOS.HugeShadow.v12.exe"
 set "MOTION_CHECK="
 if not "%~4"=="" goto usage
@@ -63,6 +65,12 @@ for %%A in ("%~1" "%~2" "%~3") do (
         set "MOTION_CHECK=-Motion"
         set "MISSION_ARG=,'--mission=motion'"
         set "MISSION_NAME=motion"
+    ) else if /i "%%~A"=="--blueprint" (
+        rem Live input of the reflex by a blueprint, #129. Only a fresh session from the Starter mode.
+        if not defined FRESH_PILOT goto usage
+        if defined MISSION_NAME goto usage
+        set "BLUEPRINT_ARG=,'--blueprint'"
+        set "BLUEPRINT_TOOL=combat_blueprint"
     ) else if /i "%%~A"=="check" (
         set "CHECK_ONLY=1"
     ) else if not "%%~A"=="" (
@@ -88,7 +96,9 @@ if defined REFLEX_ARG for /f %%G in ('powershell.exe -NoProfile -Command "[guid]
 if defined REFLEX_ARG if not defined GRANT_ID exit /b 1
 if defined REFLEX_ARG set "REFLEX_ARG=%REFLEX_ARG%,'--grant=%GRANT_ID%'"
 if defined MISSION_NAME if defined REFLEX_ARG goto usage
-set "MCP_ARGS=mcp_servers.eveos_mouse.args=['--mouse','--fast','--press','--combo=Alt+C','--click-modifier=Ctrl'%COMBAT_ARG%%DEBUG_ARG%%REFLEX_ARG%%MISSION_ARG%]"
+if defined BLUEPRINT_ARG if defined REFLEX_ARG goto usage
+if defined BLUEPRINT_ARG if defined MISSION_NAME goto usage
+set "MCP_ARGS=mcp_servers.eveos_mouse.args=['--mouse','--fast','--press','--combo=Alt+C','--click-modifier=Ctrl'%COMBAT_ARG%%DEBUG_ARG%%REFLEX_ARG%%MISSION_ARG%%BLUEPRINT_ARG%]"
 if not exist "%EVEOS%" (
     echo Run cmd_runners\build\build-pilot.cmd or cmd_runners\build\build-mouse.cmd from the EveOS folder first.
     goto failed
@@ -114,7 +124,7 @@ if defined PILOT_SANDBOX if defined FRESH_PILOT set "APPROVE_EVEELITE=1"
 if defined PILOT_SANDBOX if defined EVEOS_ROOT set "APPROVE_EVEELITE=1"
 if defined APPROVE_EVEELITE (
     rem Only named tools in the local EveElite profile. New MCP methods require explicit review.
-    for %%T in (get_window focus_game screenshot get_cursor get_keyboard move_cursor hover click drag scroll press_key shortcut type_bookmark drone dscan hacking_vision ship_telemetry combat_reflex) do call :approveTool eveos_mouse %%T
+    for %%T in (get_window focus_game screenshot get_cursor get_keyboard move_cursor hover click drag scroll press_key shortcut type_bookmark drone dscan hacking_vision ship_telemetry combat_reflex %BLUEPRINT_TOOL%) do call :approveTool eveos_mouse %%T
     for %%T in (celestial atlas) do call :approveTool eveos_navigator %%T
     for %%T in (list_skills read_skill create_skill update_skill) do call :approveTool eveos_skills %%T
     echo EveElite pilot - read-only shell. Mouse, Atlas, Celestial and skill editor pre-approved.
@@ -145,6 +155,7 @@ echo MCP eveos_mouse - fast mode, real mouse movement, clicks, drag and wheel. K
 if defined COMBAT_ARG echo Combat shortcuts enabled for Astra Light. Verify bindings in the EVE client before use.
 if defined REFLEX_ARG if "%TRIAL_NAME:~0,3%"=="PvE" echo %TRIAL_NAME% - group Blood NPC only. Single-target band requires Combat120 or ordinary launch.
 if defined REFLEX_ARG if "%TRIAL_NAME:~0,6%"=="Combat" echo %TRIAL_NAME% - single named Blood NPC only. Supports band.
+if defined BLUEPRINT_ARG echo FIGHT WITH THE REFLEX - combat_blueprint is open for this whole session. Moving the mouse takes the ship back.
 if defined COMBAT_ARG echo EMERGENCY STOP: Ctrl+Shift+F12. Esc only cancels current input.
 if defined COMBAT_ARG echo focus_game available on request. No automatic focus at startup.
 if defined DEBUG_ARG echo Local diagnostics enabled in "%LOCALAPPDATA%\EveOS\Logs"

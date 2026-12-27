@@ -56,7 +56,7 @@ Starter сверяет файл при выборе, перед проверко
 | Сценарий | Назначение |
 | --- | --- |
 | [Resume-Astra-Mouse.cmd](pilot/Resume-Astra-Mouse.cmd) | Исходная беседа Малой. Поддерживает отладку и разовые испытания Combat15, Combat120, PvE120 с опциональным MWD. |
-| [Start-Astra-Mouse.cmd](pilot/Start-Astra-Mouse.cmd) | Новая сессия в EveElite. Включает диагностику и передаёт параметры общему лаунчеру Resume. Режимы по выбору — обычный, Shadow 03 или Motion 11D-2. |
+| [Start-Astra-Mouse.cmd](pilot/Start-Astra-Mouse.cmd) | Новая сессия в EveElite. Включает диагностику и передаёт параметры общему лаунчеру Resume. Режимы по выбору — обычный, «Бой с рефлексом» (`--blueprint`, открывает [combat_blueprint](../docs/BLUEPRINT.md#связка-с-малой) на всю сессию), Shadow 03 или Motion 11D-2. |
 
 ### Службы и тренажёр · 3
 

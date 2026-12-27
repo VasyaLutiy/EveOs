@@ -701,7 +701,9 @@ namespace EveOS
             var flight=MissionStage.Catalog(RolePolicy.Current).Select(t=>Json.Parse(Json.Encode(t)).AsMap().Str("name")).ToArray();
             foreach(var name in new[]{"ship_telemetry","drone","dscan","hacking_vision","combat_reflex"})
                 Check(tools.Contains(name) && flight.Contains("eveos_"+name),name);
-            Check(tools.Select(n=>"eveos_"+n).OrderBy(n=>n).SequenceEqual(flight.OrderBy(n=>n)),"catalog parity");
+            // The fight by a blueprint (#129) belongs to DirectPilot alone.
+            Check(tools.Count(n=>n=="combat_blueprint")==1 && !flight.Any(n=>n.Contains("blueprint")),"the blueprint tool only in DirectPilot");
+            Check(tools.Where(n=>n!="combat_blueprint").Select(n=>"eveos_"+n).OrderBy(n=>n).SequenceEqual(flight.OrderBy(n=>n)),"catalog parity");
             var policy=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","pilot-control","permissions.json"));
             foreach(var permission in new[]{"dispatch_pilot","click","press_key","shortcut","screenshot","get_window"}){
                 var reduced=RolePolicy.Parse(policy.Replace("\""+permission+"\",",""));
