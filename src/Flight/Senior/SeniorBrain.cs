@@ -110,7 +110,9 @@ namespace EveOS
                                 answer=item.Get("text") as string;
                         } else if(method=="turn/completed") {
                             var result=p["turn"].AsMap();
-                            PilotProgram.Verify(Equals(result["id"],turn) && Equals(result["status"],"completed"),"senior_incomplete");
+                            var error=result.Get("error") as Map;
+                            PilotProgram.Verify(Equals(result["id"],turn) && Equals(result["status"],"completed"),
+                                Refusal.Turn(error==null?null:error.Get("codexErrorInfo"),"senior_incomplete"));
                             return answer;
                         } else if(method=="model/rerouted") throw new InvalidOperationException("model_changed");
                     }

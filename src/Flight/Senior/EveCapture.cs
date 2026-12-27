@@ -29,7 +29,7 @@ namespace EveOS
             stop.ThrowIfCancellationRequested();
             input.WriteLine(Json.Encode(new {jsonrpc="2.0",id=++sequence,method,@params=args}));
             var task=child.StandardOutput.ReadLineAsync();
-            if(!task.Wait(8000,stop)) throw new TimeoutException();
+            if(!task.Wait(8000,stop)) throw new TimeoutException("capture_timeout");
             var reply=Json.Parse(task.Result).AsMap();
             PilotProgram.Verify(Equals(reply.Get("jsonrpc"),"2.0") && Equals(reply.Get("id"),sequence) &&
                 !reply.ContainsKey("error"),"invalid_mcp_response");

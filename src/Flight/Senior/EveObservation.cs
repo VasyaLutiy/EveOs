@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -11,7 +12,9 @@ namespace EveOS
     {
         internal readonly long Seen;
         internal readonly string Report;
-        internal EveObservation(string report,long seen) { Report=report;Seen=seen; }
+        // Names of the fields whose text was dropped.
+        internal readonly string[] Unread;
+        internal EveObservation(string report,long seen,string[] unread=null) { Report=report;Seen=seen;Unread=unread??new string[0]; }
         internal string Status(long now)
         {
             return Report+" Проверка "+Math.Max(0,now-Seen)+" с назад.";
@@ -25,27 +28,59 @@ namespace EveOS
                 @"(?:проверь|посмотри|покажи) (?:пожалуйста )?(?:(?:окно|статус|состояние|что в) )?"+
                 @"(?:[eе][vв][eе]|еву)(?: online)?(?: пожалуйста)?[.!? )…]*\z");
         }
-        static readonly string[] Fields={"ship","system","station"};
+        static readonly string[] Fields={"ship","type","system","station"};
         static readonly string[] Places={"hangar","space","unknown"};
-        static string Value(Map m,string key)
+        const string Odd=@"[^\p{L}\p{N} .,'’()#_–—\-]+";
+        static string Text(Map m,string key)
         {
-            if(m[key]==null) return null;
-            var s=m.Str(key).Trim();
-            PilotProgram.Verify(Regex.IsMatch(s,@"\A[\p{L}\p{N} .,'’()#_–—\-]+\z") && Telegram.Safe(s),"invalid_label");
-            return s;
+            PilotProgram.Verify(m[key]==null || m[key] is string,"invalid_observation");
+            var s=((string)m[key]??"").Trim();
+            return s.Length==0?null:s;
         }
-        internal static string Parse(string json)
+        static bool Label(string s)
+        {
+            return s.Length<=96 && Telegram.Safe(s) && !Regex.IsMatch(s,Odd);
+        }
+        // One odd name costs its own field, never the whole answer.
+        static string Value(Map m,string key,List<string> unread)
+        {
+            var s=Text(m,key);
+            if(s==null || Label(s)) return s;
+            unread.Add(key);
+            return null;
+        }
+        // The player invents the name of a ship, so any symbol may stand in it. Odd ones
+        // are left out. A link or a key is judged before that and drops the whole name.
+        static string ShipName(Map m,string type,List<string> unread)
+        {
+            var s=Text(m,"ship");
+            if(s==null) return null;
+            bool fair=Telegram.Safe(s) && !Regex.IsMatch(s,@"(?i)://|www\.|@");
+            s=Regex.Replace(Regex.Replace(s,Odd," ")," {2,}"," ").Trim();
+            // The client prints the type after the name.
+            if(type!=null && s.EndsWith("("+type+")",StringComparison.OrdinalIgnoreCase))
+                s=s.Substring(0,s.Length-type.Length-2).Trim();
+            if(s.Length==0 && type!=null && fair && ((string)m["ship"]).Trim().StartsWith("(",StringComparison.Ordinal)) return null;
+            if(fair && Label(s) && Regex.IsMatch(s,@"[\p{L}\p{N}]")) return s;
+            unread.Add("ship");
+            return null;
+        }
+        internal static EveObservation Parse(string json,long seen)
         {
             PilotProgram.Verify(!String.IsNullOrEmpty(json) && json.Length<=1200,"missing_observation");
             var m=Json.Parse(json).AsMap();
-            m.Only("place ship system station");
+            m.Only("place ship type system station");
             string place=m.Str("place");
-            PilotProgram.Verify(m.Count==4 && Places.Contains(place),"invalid_observation");
-            string ship=Value(m,"ship"),system=Value(m,"system"),station=Value(m,"station");
-            PilotProgram.Verify(place=="hangar" || station==null,"station_unverified");
+            PilotProgram.Verify(m.Count==5 && Places.Contains(place),"invalid_observation");
+            PilotProgram.Verify(place=="hangar" || m["station"]==null,"station_unverified");
+            var unread=new List<string>();
+            string type=Value(m,"type",unread),ship=ShipName(m,type,unread),
+                system=Value(m,"system",unread),station=Value(m,"station",unread);
             string summary=place=="hangar"?"Виден ангар.":place=="space"?"Корабль в космосе.":"Положение не удалось определить.";
-            return "EVE · Малая по одному кадру. "+summary+" Корабль — "+(ship??"не определён")+
-                ". Система — "+(system??"не определена")+"."+(place=="hangar"?" Станция — "+(station??"не прочитана")+".":"");
+            Func<string,string,string,string> show=(value,key,absent)=>value??(unread.Contains(key)?"не прочитано":absent);
+            return new EveObservation("EVE · Малая по одному кадру. "+summary+" Корабль — "+show(type,"type","тип не определён")+
+                ". Имя корабля — "+show(ship,"ship","не видно")+". Система — "+show(system,"system","не определена")+"."+
+                (place=="hangar"?" Станция — "+show(station,"station","не прочитана")+".":""),seen,unread.ToArray());
         }
         internal static EveObservation Inspect(CancellationToken stop,bool wait=false,string question=null)
         {
@@ -69,11 +104,11 @@ namespace EveOS
             }
             var label=new {type=new[]{"string","null"}};
             var schema=new {type="object",additionalProperties=false,required=Fields.Concat(new[]{"place"}).ToArray(),
-                properties=new {place=new {type="string",@enum=Places},ship=label,system=label,station=label}};
+                properties=new {place=new {type="string",@enum=Places},ship=label,type=label,system=label,station=label}};
             var answer=SeniorBrain.ReadOnlyTurn(Prompts.Read("observer-status"),
                 schema,new object[]{new {type="text",text="Проверь текущее положение по этому кадру."},
                     new {type="image",url="data:image/jpeg;base64,"+jpeg}},stop);
-            return new EveObservation(Parse(answer),seen);
+            return Parse(answer,seen);
         }
     }
 }

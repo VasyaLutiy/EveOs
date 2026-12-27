@@ -399,23 +399,24 @@ namespace EveOS
             bool cancelled=stopLook.IsCancellationRequested || offline;
             stopLook.Dispose();stopLook=null;
             if(cancelled) {if(replyTo!=null)replyTo.Complete("cancelled");return;}
-            if(finished.IsFaulted && SetupFailure(finished.Exception)) return;
-            if(finished.Status!=TaskStatus.RanToCompletion || finished.Result==null || !Telegram.Safe(finished.Result.Report) ||
-                finished.Result.Report.Contains(p.Token)) {
-                Say("Проверку EVE завершить не удалось. Ввода не было. Автоматического повтора нет.");return;
+            string code=finished.IsFaulted?Refusal.Code(finished.Exception):
+                finished.Status!=TaskStatus.RanToCompletion || finished.Result==null?"no_result":
+                !Telegram.Safe(finished.Result.Report) || finished.Result.Report.Contains(p.Token)?"reply_unavailable":null;
+            if(code!=null) {
+                Refuse("eve_refused_",code,"Проверку EVE завершить не удалось. Ввода не было. Автоматического повтора нет.",
+                    Refusal.Explain(finished.Exception,code));
+                return;
             }
             lastLook=finished.Result;
             if(permit!=null) Remember("Наблюдение Малой в "+lastLook.Seen+" UTC (Unix): "+lastLook.Report);
-            Say(lastLook.Status(now));
+            foreach(string field in lastLook.Unread) trace("eve_unread_"+field+" invalid_label");
+            Say(lastLook.Status(now)+(lastLook.Unread.Length==0?"":" "+Refusal.Explain("invalid_label")+Refusal.Tail("invalid_label")));
         }
-        bool SetupFailure(AggregateException exception)
+        // The same code in control.log and on the phone.
+        void Refuse(string label,string code,string text,string why=null)
         {
-            var cli=exception.InnerException as PilotProgram.UnsupportedCli;
-            if(cli!=null) { Say(cli.Detail);return true; }
-            var error=exception.InnerException as Prompts.PromptError;
-            if(error==null) return false;
-            Say("Не удалось прочитать pilot-control/prompts/"+error.FileName+". Проверь файл и кодировку UTF-8.");
-            return true;
+            trace(label+code);
+            Say(text+" "+(why??Refusal.Explain(code))+Refusal.Tail(code));
         }
         void StopOrder(bool takeover)
         {
@@ -530,7 +531,8 @@ namespace EveOS
                 if(job.Task.IsCanceled) {
                     if(replyTo!=null)replyTo.Complete("cancelled");
                 } else if(job.Task.IsFaulted) {
-                    if(!SetupFailure(job.Task.Exception)) Say("Сейчас не могу подключиться к Codex. /status и /stop доступны.");
+                    string code=Refusal.Code(job.Task.Exception);
+                    Refuse("senior_refused_",code,"Старшая не смогла ответить. /status и /stop доступны.",Refusal.Explain(job.Task.Exception,code));
                 } else Decide(job,job.Task.Result,now);
             }
         }

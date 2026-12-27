@@ -26,6 +26,54 @@ namespace EveOS
             Require(!d.Busy,"timeout");
         }
         static void Drain(Director d) { while(d.HasOutput) d.Pop(); }
+        static EveObservation Look(string ship,string type="Astero",string system="Irnin",string station="Irnin VIII - Moon 8 - Bureau")
+        {
+            return EveObservation.Parse(Json.Encode(new {place="hangar",ship,type,system,station}),1);
+        }
+        static void LabelTests()
+        {
+            // The name belongs to the player, the client prints the type after it.
+            foreach(var name in new[]{"*Мой - Astero (Astero)","Мой - Astero","<Мой> - [Astero] (Astero)","\"Мой\" & : - / Astero +"}) {
+                var seen=Look(name);
+                Require(seen.Unread.Length==0 && seen.Report.Contains("Корабль — Astero. Имя корабля — Мой") &&
+                    !seen.Report.Contains("*") && !seen.Report.Contains("(Astero)") && seen.Report.Contains("Irnin VIII"),"ship name "+seen.Report);
+            }
+            foreach(var name in new[]{"***","https://example.com/x","1234567890:"+new string('a',35),"sk-"+new string('b',30),
+                "bearer abc","name@example",new string('x',97)}) {
+                var seen=Look(name);
+                Require(String.Join(",",seen.Unread)=="ship" && seen.Report.Contains("Корабль — Astero. Имя корабля — не прочитано") &&
+                    seen.Report.Contains("Irnin VIII") && !seen.Report.Contains(name),"unread name "+seen.Report);
+            }
+            var part=Look("317",system:"Irnin<script>");
+            Require(String.Join(",",part.Unread)=="system" && part.Report.Contains("Система — не прочитано") &&
+                part.Report.Contains("317") && part.Report.Contains("Irnin VIII"),"one bad field");
+            var none=Look("*","A*","B*","C*");
+            Require(none.Unread.Length==4 && none.Report.Contains("Виден ангар") && !none.Report.Contains("*"),"all fields bad");
+            Require(Look(null,null,null,null).Unread.Length==0 && Look("","","","").Unread.Length==0,"empty fields");
+            foreach(var json in new[]{"{\"place\":\"hangar\",\"ship\":1,\"type\":null,\"system\":null,\"station\":null}",
+                "{\"place\":\"hangar\",\"ship\":null,\"type\":null,\"system\":null}","{\"place\":\"dock\",\"ship\":null,\"type\":null,\"system\":null,\"station\":null}",
+                "{\"place\":\"hangar\",\"ship\":null,\"type\":null,\"system\":null,\"station\":null,\"note\":\"x\"}"})
+                try { EveObservation.Parse(json,1);throw new Exception("loose schema"); }
+                catch(InvalidOperationException) {} catch(ArgumentException) {}
+            // The phone, control.log and the code agree, whatever the exception was.
+            foreach(var pair in new Dictionary<string,Exception>{{"timeout",new TimeoutException()},{"capture_timeout",new TimeoutException("capture_timeout")},
+                {"senior_incomplete",new InvalidOperationException("senior_incomplete")},{"io_error",new IOException("C:\\private")},
+                {"app_server_closed",new IOException("app_server_closed")},{"internal_error",new Exception("private text")},
+                {"codex_request_failed",new InvalidOperationException("turn/start failed -32000 private text")},{"usage_limit",new InvalidOperationException(Refusal.Turn("usageLimitExceeded","x"))}}) {
+                var trace=new List<string>();
+                var d=new Director(Sample(),x=>{},null,(l,t)=>{},100,(stop,q)=>{throw pair.Value;},null,trace.Add);
+                d.Receive(Message(1,"/eve",100),100);Settle(d,100);
+                var text=d.Pop();
+                Require(trace.Contains("eve_refused_"+pair.Key) && text.Contains("Код "+pair.Key+".") && text.Contains(Refusal.Explain(pair.Key)) &&
+                    !text.Contains("private") && !d.HasOutput,"refusal "+pair.Key+" / "+text);
+            }
+            var log=new List<string>();
+            var partial=new Director(Sample(),x=>{},null,(l,t)=>{},100,(stop,q)=>Look("***"),null,log.Add);
+            partial.Receive(Message(1,"/eve",100),100);Settle(partial,100);
+            var shown=partial.Pop();
+            Require(shown.Contains("Astero") && shown.Contains("Код invalid_label.") && log.Contains("eve_unread_ship invalid_label"),"partial answer");
+            Console.WriteLine("PASS / player's ship name, one unreadable field, links and keys, strict schema, refusal code on the phone and in the log");
+        }
         static void ObservationTests()
         {
             var window=new Map{{"found",true},{"pid",1},{"active",false},{"minimized",false}};
@@ -45,10 +93,11 @@ namespace EveOS
                 throw new InvalidOperationException("unsafe tools");
             } catch(InvalidOperationException e) { if(e.Message!="capture_tools_mismatch") throw; }
             try {
-                EveObservation.Parse(Json.Encode(new {place="space",ship="317",system="A",station="B"}));
+                EveObservation.Parse(Json.Encode(new {place="space",ship="317",type="Astero",system="A",station="B"}),1);
                 throw new InvalidOperationException("false station");
             } catch(InvalidOperationException e) { if(e.Message!="station_unverified") throw; }
-            string report=EveObservation.Parse(Json.Encode(new {place="hangar",ship="317 (Astero)",system="A",station="B"}));
+            LabelTests();
+            string report=EveObservation.Parse(Json.Encode(new {place="hangar",ship="317",type="Astero",system="A",station="B"}),1).Report;
             int reads=0,flights=0;
             var p=Sample();
             var d=new Director(p,x=>{},null,(l,t)=>flights++,100,(stop,q)=>{
@@ -66,7 +115,7 @@ namespace EveOS
             d.Receive(Message(4,"Старшая, проверь EVE",101),101);
             d.Receive(Message(4,"/eve",101),101);
             Settle(d,101);
-            Require(d.Pop().Contains("317 (Astero)") && !d.HasOutput,"missing report");
+            Require(d.Pop().Contains("Astero. Имя корабля — 317") && !d.HasOutput,"missing report");
             d.Receive(Message(5,"/status",104),104);
             Require(d.Pop().Contains("3 с назад") && reads==1 && flights==0 && !p.Running,"status triggered capture");
             d.Receive(Message(6,"/eve",105),105);
