@@ -137,7 +137,7 @@ namespace EveOS
                     // the picture is not what it was. Begin anew, any time.
                     if(Report.Began)sound(false);
                     Report.Forget();
-                    channel=null;rest=null;order=null;ordering=null;firstAt=-1;state=new RuleTable.State();
+                    channel=null;rest=null;order=null;ordering=null;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();
                     lock(gate){halt=null;halted.Reset();}
                     say("Ещё ничего не нажато, начну заново. Причина: "+ShowWords.End(end)+".");
                 }
@@ -156,7 +156,7 @@ namespace EveOS
         }
         static bool Early(string end){
             return end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost" ||
-                end=="target_lost" || end=="target_changed" || end=="more_enemies" || end=="shield_low" || end=="capture_failed";
+                end=="target_lost" || end=="target_changed" || end=="target_unclear" || end=="more_enemies" || end=="shield_low" || end=="capture_failed";
         }
 
         // Before anything is taken: EVE in front, no button, a mouse at rest.
@@ -244,9 +244,12 @@ namespace EveOS
                     if(!Capture(shot))return Ended()??"capture_failed";
                     var seen=shot.Read.Seen;
                     var view=sight.Observe(BlueprintEyes.Read(shot.Read,shot.Ship,ship));
+                    var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
+                    // The row is known to be this card's.
+                    if(active!=null && !active.Distance.HasValue)active.Distance=(int?)view[Blueprint.Distance];
                     cards.Observe(seen.Cards,shot.At);
                     shot.AgeMs=clock.ElapsedMilliseconds-shot.At;
-                    if(seen.Rows!=null)crowd=seen.Rows.Length>1?crowd+1:0;
+                    if(seen.Rows!=null)crowd=seen.Rows.Length>plan.MaxEnemies?crowd+1:0;
                     // Below the reader's floor the blueprint cannot count any more.
                     if(view[Blueprint.Shield].HasValue)low=view.AtMost.Contains(Blueprint.Shield.Name) ||
                         danger.Any(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal))))?low+1:0;
@@ -255,14 +258,23 @@ namespace EveOS
                     range=view.Readings.Blocked!=null?range+1:0;
                     // Blind to the shield the hands pause, they do not give up.
                     string wait=crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??view.Readings.NoHands;
+                    // Of a group the client makes the next locked one active itself.
+                    bool next=plan.Group && (view.Assigned=="after_loss" || view.Assigned=="again");
                     if(Report.Began){
                         end=view.Readings.Stop??(crowd>=Twice?"more_enemies":low>=Twice?"shield_low":range>=Twice?"wrong_setting":view.Lost!=null?"target_lost":
-                            view.Assigned!=null?"target_changed":null);
+                            view.Assigned!=null && !next?plan.Group && view.Assigned=="unclear"?"target_unclear":"target_changed":null);
                         if(end!=null){
                             Halt(end);
                             Note(shot,view,null);
                             return end;
                         }
+                        if(next){
+                            string news=BlueprintWords.Capital(BlueprintWords.Why(view.Assigned=="again"?"again":"next_locked"))+". ";
+                            say(news);
+                            Report.Next(clock.ElapsedMilliseconds,view,news);
+                        }
+                        // Meant for the last target, and nothing was sent yet.
+                        if(order!=null && order.Gestures==0 && (next || view.Issue=="target_unproven")){order.Revoke("target_gone");Drop();}
                     }else{
                         wait=wait??(seen.Rows==null || seen.Rows.Length==0?"no_enemy":!view[Blueprint.Distance].HasValue?"card_distance_unread":
                             !view[Blueprint.Shield].HasValue?"shield_unread":null);
@@ -342,7 +354,10 @@ namespace EveOS
                 if(card==null)return;
                 ordering=rule;
                 order=new CardManeuver(channel,"show-"+ ++requests,card.Ref,plan.Maneuver==Blueprint.Order.Orbit?"W":"E",
-                    ()=>clock.ElapsedMilliseconds,()=>Why==null);
+                    ()=>clock.ElapsedMilliseconds,()=>Why==null,null,
+                    // The caption of the last target may still stand there.
+                    plan.Group && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"));
+                orderFor=view.Readings.Subject;again=order.Again;
             }
         }
         // Drives the one card gesture: look twice, press, take the mouse away.
@@ -358,14 +373,25 @@ namespace EveOS
                 if(sent)Gestures++;
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
                 Report.Act(ordering,Interlocked.Read(ref lastAt),view,order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail);
+                // The caption was another one before, so the next one is ours.
+                if(plan.Group && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
             }
             // The table looks for the order itself, no need to wait for more.
             else if(waiting && view[Blueprint.Ordered]==1)order.Revoke("order_seen");
             if(Operator(order.Detail))Halt("operator_mouse");
             if(!order.Done)return;
-            files.Line(new {type="maneuver",utc=ChaseWriter.Stamp(DateTime.UtcNow),report=order.Report()});
-            order=null;ordering=null;
+            // The caption did not change, see Agreed.
+            if(again && order.Agreed && orderFor==view.Readings.Subject)sight.Given();
+            Drop();
         }
+        void Drop(){
+            files.Line(new {type="maneuver",utc=ChaseWriter.Stamp(DateTime.UtcNow),report=order.Report()});
+            order=null;ordering=null;orderFor=null;again=false;
+        }
+        // Whom the running gesture was meant for, and whether it repeats the
+        // caption that was there before.
+        int? orderFor;
+        bool again;
         long lastAt;
         void Press(Rule rule,Shot shot,View view){
             Map reply=null;
@@ -430,6 +456,8 @@ namespace EveOS
                 using(var m=new MemoryStream()){b.Save(m,ImageFormat.Png);return m.ToArray();}}).ToArray()};
             files.Frame(f);
             files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,ageMs=s.AgeMs,view=view.Report(),
+                rows=s.Read.Seen.Rows==null?null:s.Read.Seen.Rows.Select(r=>new {distanceM=r.Distance,selected=r.Selected,inCaption=r.InCaption}).ToArray(),
+                cards=s.Read.Seen.Cards==null?null:s.Read.Seen.Cards.Select(c=>new {slot=c.Slot,active=c.Active,distanceM=c.Distance,covered=c.Covered}).ToArray(),
                 maneuver=order==null?null:order.Report(),
                 decision=made==null?null:new {rule=made.Rule==null?null:made.Rule.Id,reason=made.Reason,silent=made.Silent}});
             Report.Frame(s.AgeMs);
@@ -456,12 +484,14 @@ namespace EveOS
         internal void Begin(long at,View v){from=Facts(v);}
         // Began, but nothing was pressed: the next beginning counts.
         internal void Forget(){from=null;deeds.Clear();}
+        // A group: somebody is gone, the show goes on with the active card.
+        internal void Next(long at,View v,string news){if(deeds.Count>0)deeds.Add(new Deed{At=at,Text=news+BlueprintWords.Capital(Facts(v))});}
         internal void Frame(long age){ages.Add(age);}
         internal void Act(Rule r,long at,View v,string what){
             deeds.Add(new Deed{Rule=r,At=at,Text=what+". Правило "+r.Id+": "+String.Join("; ",r.When.Select(BlueprintWords.Condition))+". Было: "+Facts(v)});
         }
         internal void Outcome(RuleTable.Outcome o){
-            var d=deeds.LastOrDefault(x=>x.Rule.Id==o.Rule);
+            var d=deeds.LastOrDefault(x=>x.Rule!=null && x.Rule.Id==o.Rule);
             if(d!=null)d.Then=o.Seen?"на экране видно через "+ShowWords.Seconds(o.AfterMs):"за "+ShowWords.Seconds(o.AfterMs)+" на экране не видно";
         }
         internal void End(string why,long at,bool shut){end=why;ended=at;locked=shut;}
@@ -473,7 +503,7 @@ namespace EveOS
             else{
                 t.AppendLine("Перед началом: "+from+".");
                 long zero=deeds.Count==0?0:deeds[0].At;
-                foreach(var d in deeds)t.AppendLine("+"+ShowWords.Seconds(d.At-zero)+"  "+BlueprintWords.Action(d.Rule,plan,ship)+" · "+d.Text+(d.Then==null?"":". Потом: "+d.Then)+".");
+                foreach(var d in deeds)t.AppendLine("+"+ShowWords.Seconds(d.At-zero)+"  "+(d.Rule==null?"":BlueprintWords.Action(d.Rule,plan,ship)+" · ")+d.Text+(d.Then==null?"":". Потом: "+d.Then)+".");
                 t.AppendLine(deeds.Count==0?"Ни одно правило не сработало.":"От первого действия до конца "+ShowWords.Seconds(ended-zero)+".");
             }
             t.AppendLine("Конец: "+ShowWords.End(end)+".");
@@ -496,7 +526,7 @@ namespace EveOS
         static readonly Dictionary<string,string> ends=new Dictionary<string,string>{
             {"time_over","минута вышла"},{"operator_mouse","ты взял мышь или клавиатуру"},{"operator_button","нажата кнопка мыши"},{"operator_key","нажат Esc или Ctrl+Shift+F12"},
             {"focus_lost","окно EVE больше не впереди или изменилось"},{"panic","аварийная остановка Ctrl+Shift+F12"},{"ctrl_c","остановлено в окне программы"},
-            {"target_lost","цели больше нет в захвате"},{"target_changed","активна другая цель"},{"more_enemies","в Overview больше одного врага"},
+            {"target_lost","цели больше нет в захвате"},{"target_changed","активна другая цель"},{"target_unclear","не видно, прежняя ли это цель"},{"more_enemies","врагов в Overview больше, чем разрешает чертёж"},
             {"shield_low","щит ниже порога чертежа или так низко, что не читается"},{"capsule","корабль потерян"},{"control_lost","управление отозвано"},{"capture_failed","кадр не получен"},
             {"input_uncertain","не удалось подтвердить, что ввод отпущен"},{"waited_too_long","условий для начала не дождался"},{"program_error","ошибка программы"},
             {"input_host_busy","ввод занят другой программой EveOS. Закрой окно DirectPilot или Flight и запусти показ снова"},
@@ -506,8 +536,8 @@ namespace EveOS
             {"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"}};
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"not_active","окно EVE впереди"},{"mouse_outside","мышь внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
-            {"operator_key","отпусти Esc"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","одна захваченная цель, её карточка активна"},
-            {"no_enemy","один враг в Overview"},{"more_enemies","в Overview должен остаться один враг"},{"shield_low","щит выше порога чертежа"},
+            {"operator_key","отпусти Esc"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","захваченная цель, её карточка активна"},
+            {"no_enemy","враг в Overview"},{"more_enemies","врагов в Overview должно быть не больше, чем разрешает чертёж"},{"shield_low","щит выше порога чертежа"},
             {"shield_unread","щит на HUD не читается, убери мышь и окна с приборов"}};
         internal static string End(string code){string s;return code!=null && ends.TryGetValue(code,out s)?s:BlueprintWords.Why(code);}
         internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:End(code);}
@@ -564,6 +594,8 @@ namespace EveOS
             string busy=Busy();
             if(busy!=null)return No(BlueprintWords.Capital(ShowWords.End(busy))+"."+(busy=="input_host_locked"?" "+ShowWords.Locked:""));
             if(check){Console.WriteLine("Готово к показу. Окно игры не запрашивалось, ничего не нажато.");return 0;}
+            // On the bench only, until the operator decides about a group (#124).
+            if(b.Group)return No("Чертёж для группы врагов, а показ против группы в игре ещё не разрешён. Нужен чертёж, где max_enemies нет или он равен 1.");
             // Only a person at the console starts it, never a pipe.
             if(Console.IsInputRedirected)return No("Слово набирает только человек в окне программы.");
             Console.WriteLine("Рефлекс минуту будет сам нажимать клавиши и мышь в EVE. Остановится сразу, если двинуть мышь, нажать её кнопку или Esc, либо уйти из окна игры.");
@@ -591,7 +623,7 @@ namespace EveOS
                     try{foreach(int tone in on?new[]{660,880}:new[]{440,330,330})Console.Beep(tone,150);}catch(Exception){}
                 });
                 Console.CancelKeyPress+=(s,e)=>{e.Cancel=true;show.Halt("ctrl_c");};
-                Console.WriteLine("Перейди в окно EVE. Нужен один враг, он захвачен и активен. Оставь мышь на пустом космосе и не трогай.");
+                Console.WriteLine("Перейди в окно EVE. "+(b.Group?"Врагов в Overview не больше "+b.MaxEnemies+", цели захвачены заранее, одна активна.":"Нужен один враг, он захвачен и активен.")+" Оставь мышь на пустом космосе и не трогай.");
                 try{end=show.Run(PatienceMs);}
                 catch(Exception e){
                     owner.Pause();

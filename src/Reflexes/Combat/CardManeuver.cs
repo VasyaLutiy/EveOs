@@ -15,6 +15,7 @@ namespace EveOS
     // So confirmation needs both halves of the gesture, from different frames:
     // the client showed the hint of E while the key was held, and this card
     // became the active one. Without either the order ends sent_unconfirmed.
+    // The hint is calibrated for E only, so a repeated W always ends that way.
     sealed class CardManeuver : IManeuver
     {
         internal const int FreshMs=500,FeedbackMs=2500,LateMs=2000,OrderMs=10000,LeadMs=100,ItemToleranceM=2500;
@@ -55,13 +56,18 @@ namespace EveOS
         public bool Done {get{return phase==Phase.Done && !left.HasValue;}}
         public bool AwaitingFeedback {get{return phase==Phase.Feedback;}}
         internal int Gestures {get{return gestures;}}
+        internal bool Again {get{return retarget;}}
+        // A repeated caption proves nothing by itself, but after a complete click
+        // on this card nothing spoke against it: the same card is active, caption
+        // and range are right, Selected Item agrees or is not legible.
+        internal bool Agreed {get{return Status=="confirmed" || Status=="sent_unconfirmed" && (Detail=="key_unproven" || Detail=="nothing_changed" || Detail=="addressee_unread");}}
         public bool StopRun {get;private set;}
         public int InputMs {get;private set;}
 
         internal CardManeuver(PilotChannel channel,string request,int cardRef,string mode,Func<long> clock,
             Func<bool> valid,Action<string> log=null,bool again=false)
         {
-            if(cardRef<1 || (mode!="W" && mode!="E") || again && mode!="E")throw new ArgumentException("invalid_card_order");
+            if(cardRef<1 || (mode!="W" && mode!="E"))throw new ArgumentException("invalid_card_order");
             pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;retarget=again;
             lastGood=now();
             expires=lastGood+OrderMs;

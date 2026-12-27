@@ -3,7 +3,8 @@
 # -Record: folder of cmd_runners\observe recording 2026-12-27 15:29, not published.
 # -Cards: folders of the shows of 2026-12-27 17:41 and 17:44. Below the card stand a
 # number of the tactical grid and the icon of a working web.
-param([string]$Record='',[string[]]$Cards=@(),[string]$Blueprint='astero-show-1',[string]$Ship='astero',[string]$Only='')
+# -Group: recording O, 2026-12-27 00:19, a fight with groups of up to five.
+param([string]$Record='',[string[]]$Cards=@(),[string]$Group='',[string]$Blueprint='astero-show-1',[string]$Ship='astero',[string]$Only='')
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
@@ -43,11 +44,23 @@ try {
     if($code -ne 3){throw "A pipe started the show, exit $code"}
     "     exit 3: $("$said".Trim() -split "`n" | Select-Object -Last 1)"
     'PASS a pipe cannot start the show'
+    # A blueprint for a group passes the check and stays on the ground.
+    $many="bin\ShowGroup-$PID.json"
+    try {
+        $plan=[IO.File]::ReadAllText((Resolve-Path docs\blueprints\astero.json).ProviderPath)
+        [IO.File]::WriteAllText("$PWD\$many",([regex]'"version"').Replace($plan,'"max_enemies": 3, "version"',1))
+        $ErrorActionPreference='Continue'
+        'SHOW' | & .\bin\EveOS.ReflexShow.exe --ship docs\blueprints\astero.ship.json --blueprint $many 2>&1 | Out-String -OutVariable said | Out-Null
+        $code=$LASTEXITCODE
+        $ErrorActionPreference='Stop'
+        if($code -ne 3 -or "$said" -notmatch 'max_enemies'){throw "A group blueprint was not refused, exit $code"}
+    } finally {Remove-Item -LiteralPath $many -ErrorAction SilentlyContinue}
+    'PASS a blueprint for a group stays on the bench'
 
     if(!$Record){'SKIP the flight on the simulator: give -Record';return}
     $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}
     & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS /main:EveOS.ReflexShowTests /out:bin\ReflexShowTests.exe @test "$PSScriptRoot\ReflexShowTests.cs"
     if($LASTEXITCODE){throw 'Test build failed'}
-    & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Cards.Count){(Resolve-Path $Cards).ProviderPath -join '|'}else{'-'}) $Only
+    & .\bin\ReflexShowTests.exe (Resolve-Path $Record).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Cards.Count){(Resolve-Path $Cards).ProviderPath -join '|'}else{'-'}) $(if($Only){$Only}else{'-'}) $(if($Group){(Resolve-Path $Group).ProviderPath}else{'-'})
     if($LASTEXITCODE){throw 'Reflex show tests failed'}
 } finally {Pop-Location}

@@ -304,11 +304,12 @@ namespace EveOS
             {"unconfirmed","прошлый жест ещё не подтверждён на экране, жду"},{"gesture_running","ещё идёт прошлый жест"},
             {"setting_outside_corridor","уставка клиента вне коридора чертежа"},{"time_over","время наблюдения вышло"},{"capsule","корабль потерян, на экране капсула"},
             {"passport_stale","паспорт не сошёлся с HUD"},{"cards_unread","карточки целей не прочитаны"},{"active_card_unread","не видно, какая карточка активна"},
-            {"card_distance_unread","дистанция на карточке не прочитана"},{"no_rule_applies","ни одно правило не подошло"},
-            {"start","первая активная карточка"},{"operator","пилот выбрал другую карточку"},{"after_loss","прежняя карточка пропала"},
+            {"card_distance_unread","дистанция на карточке не прочитана"},{"target_unproven","жду, пропала прежняя цель или активна другая"},{"no_rule_applies","ни одно правило не подошло"},
+            {"start","первая активная карточка"},{"operator","пилот выбрал другую карточку"},{"after_loss","прежняя карточка пропала"},{"next_locked","прежней цели больше нет, веду следующую захваченную"},
+            {"again","одного врага больше нет, не видно, та же ли это цель, даю всё заново"},
             {"unclear","после перерыва не видно, что это прежняя цель"},{"target_lost","цели больше нет в захвате"}};
         static readonly HashSet<string> guards=new HashSet<string>{"no_subject","no_target","effect_unread","unconfirmed","gesture_running","setting_outside_corridor",
-            "passport_stale","cards_unread","active_card_unread","card_distance_unread"};
+            "passport_stale","cards_unread","active_card_unread","card_distance_unread","target_unproven"};
         internal static bool Knows(string code){return words.ContainsKey(code) || refusals.ContainsKey(code);}
         internal static string Why(string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
         internal static bool Guard(string silent){return guards.Contains(silent);}
@@ -365,6 +366,7 @@ namespace EveOS
             Func<double,string> km=m=>Number(Blueprint.Distance,m);
             yield return "Корабль: "+b.Ship+". Манёвр: "+Maneuver(b.Maneuver,b.ClientRangeM)+". Коридор: "+km(b.MinM)+" – "+km(b.MaxM)+".";
             yield return "Почему: "+b.Why;
+            yield return "Врагов в Overview: не больше "+b.MaxEnemies+(b.Group?". Захваченные цели по очереди.":".");
             foreach(var n in BlueprintCheck.Notes(b,ship))yield return "Заметка. "+Refuse(n);
             yield return "До вылета:";
             foreach(var s in b.Preflight)yield return s.Setting.HasValue?"- УСТАВКА КЛИЕНТА: "+Maneuver(s.Setting.Value,s.Metres.Value)+". "+s.Value:"- "+s.What+": "+s.Value;
@@ -379,7 +381,7 @@ namespace EveOS
         static readonly Dictionary<string,string> refusals=new Dictionary<string,string>{
             {"not_json","файл не читается как JSON"},{"wrong_type","здесь должно стоять значение другого вида"},{"missing_field","нет обязательного поля"},
             {"unknown_field","лишнее поле, программа его не знает"},{"unknown_version","другая версия формата, нужна "+Blueprint.Version},
-            {"unknown_signal","такого показания программа не читает"},{"unknown_value","такого значения в наборе нет"},{"empty","пусто, а должно быть хотя бы одно"},
+            {"unknown_signal","такого показания программа не читает"},{"unknown_value","такого значения в наборе нет"},{"empty","пусто, а должно быть хотя бы одно"},{"bad_enemies","число врагов должно быть целым и в пределах"},
             {"too_many","слишком много записей, предел"},{"too_long","текст слишком длинный, предел знаков"},{"duplicate_rule","два правила с одним именем"},
             {"bad_id","имя правила: только латинские буквы, цифры, дефис и подчёркивание"},{"bad_metres","метры должны быть целым числом больше нуля"},
             {"setting_incomplete","уставка клиента указана наполовину, нужны и вид, и метры"},{"action_fields","модуль нужен только включению и выключению, текст только сообщению"},

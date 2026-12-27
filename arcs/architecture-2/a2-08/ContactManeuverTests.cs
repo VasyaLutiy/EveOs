@@ -582,8 +582,19 @@ namespace EveOS
                 Console.WriteLine("PASS "+Host+" card: operator took the mouse under the key, no click, key released");
             }
             bool refused=false;
-            using(var b=CardBench.Trap())try{b.Assign(0,"W",true);}catch(ArgumentException){refused=true;}
-            Verify(refused,"retarget is for Keep only");
+            using(var b=CardBench.Trap())try{b.Assign(0,"Q",true);}catch(ArgumentException){refused=true;}
+            Verify(refused,"retarget is for W and E only");
+            // The show repeats W after a loss (#124). The hint is known for E only,
+            // so under W none is seen: one click, unconfirmed. CombatRun refuses it.
+            using(var b=CardBench.Trap()){
+                b.UnderKey=null;
+                b.Assign(0,"W",true);b.Finish();
+                // From Keep the caption changes, that is a proof of its own.
+                Verify(b.Order.Status=="confirmed" && b.Order.Detail=="E>W","E to W "+Json.Encode(b.Order.Report()));
+                b.Log.Clear();b.Assign(0,"W",true);b.Finish();
+                Verify(b.Sent=="+W click1469,38 -W" && b.Order.Status=="sent_unconfirmed","repeated W: "+b.Sent+" "+Json.Encode(b.Order.Report()));
+                Console.WriteLine("PASS "+Host+" card: a repeated W is one click, unconfirmed without a hint ("+b.Order.Detail+")");
+            }
         }
         static void ContactManeuvers(){
             OverviewRows();
