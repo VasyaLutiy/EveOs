@@ -124,6 +124,7 @@ namespace EveOS
             if(action=="interrupt"){
                 request.Only("action id");
                 // Cancel just this worker. Telegram /stop and /takeover retain their full revocation semantics.
+                stopCode="operator_stop";
                 link.Stop();
                 if(!permit.Revoked)permit.Owner.Pause();
                 if(Events!=null)Events.Revoke("interrupt",false);

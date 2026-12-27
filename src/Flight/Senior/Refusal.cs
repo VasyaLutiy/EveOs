@@ -41,18 +41,6 @@ namespace EveOS
             var first=Regex.Match(text,@"\A([a-z]+(?:_[a-z]+)+|timeout) ");
             return first.Success?first.Groups[1].Value:null;
         }
-        // A failed Codex turn names its cause in a closed list. Its free message stays out.
-        internal static string Turn(object codexErrorInfo,string otherwise)
-        {
-            switch(codexErrorInfo as string) {
-                case "usageLimitExceeded": case "sessionBudgetExceeded": case "rateLimitExceeded": return "usage_limit";
-                case "serverOverloaded": case "internalServerError": case "policyCapacityUnavailable": return "codex_overloaded";
-                case "unauthorized": return "codex_login";
-                case "modelNotFound": return "model_unavailable";
-                case "contextWindowExceeded": return "context_full";
-                default: return otherwise;
-            }
-        }
         static readonly Dictionary<string,string> Texts=Table(
             "timeout","Codex не ответил вовремя.",
             "capture_timeout","Снимок окна EVE не пришёл вовремя.",
@@ -105,6 +93,7 @@ namespace EveOS
             "message_stale","Обстановка изменилась, пока готовился ответ.",
             "message_not_text","Понимаю только обычный текст.",
             "message_unsafe","Сообщение длиннее 2400 знаков или похоже на ключ доступа.",
+            "log_not_deleted","Местный журнал разговора занят другой программой. Удали conversation.log на компьютере.",
             "chat_busy","Предыдущие ответы ещё готовятся.",
             "observe_disabled dispatch_disabled","Это отключено в permissions.json.",
             "observe_busy flight_busy","Малая или служба сейчас заняты.",

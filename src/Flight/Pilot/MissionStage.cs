@@ -145,7 +145,8 @@ namespace EveOS
                         link.Reports.Image((int)m["frameId"],DateTime.UtcNow.Ticks);
                 }
                 link.Fact="Последний инструмент — "+name+". Кадр наблюдения "+Frame+".";
-                audit("ok "+name+" observation="+Frame+" effects="+effects+PilotFeedback.Fields(m));
+                audit("ok "+name+" observation="+Frame+" effects="+effects+PilotFeedback.Fields(m)+
+                    (name=="ship_telemetry"?PilotFeedback.Telemetry(m):""));
                 return RolePolicy.Reply(raw,blocks.Any(b=>Equals(b.AsMap().Get("type"),"image"))?link.Reports:null);
             } catch {
 #if COMBAT_REFLEX
@@ -167,9 +168,9 @@ namespace EveOS
                 (m["frame"]==null || Frame>0 && Equals(m["frame"],Frame)),"invalid_mission_report");
             if(done) PilotProgram.Verify(verified && Frame>0 && Equals(m["frame"],Frame) && m["reason"]==null,"unverified_done");
             else PilotProgram.Verify(m["fact"]==null,"invalid_mission_report");
-            string note=m[done?"fact":"reason"] as string;
-            PilotProgram.Verify(!String.IsNullOrWhiteSpace(note) && note.Length<=240 &&
-                !note.Any(Char.IsControl) && !note.Contains("://") && !note.Contains("@"),"invalid_mission_note");
+            string raw=m[done?"fact":"reason"] as string,note=PilotReports.Note(raw,240);
+            PilotProgram.Verify(note!=null,"invalid_mission_note");
+            if(note!=raw) audit("pilot_note_cleaned");
             link.Fact="Отчёт Малой — "+note;
             audit("pilot_result "+m["status"]+" observation="+Frame);
             return m;

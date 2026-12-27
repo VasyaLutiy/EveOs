@@ -27,6 +27,7 @@ namespace EveOS
         }
         static int FlightMain(string[] args)
         {
+            Action<string> trace=null;
             try {
                 bool test=args.Length==1 && args[0]=="--check";
                 bool command=args.Length==1 && args[0]=="--command";
@@ -35,6 +36,7 @@ namespace EveOS
                     CheckOtherServers();
                     using(var vault=OpenVault())
                     using(var check=InputAuthority.Desktop()) {
+                        check.Marker=ControlLog.Open(Home,"recover");
                         var profile=vault.Load();
                         Require(profile.Mission==null && !Console.IsInputRedirected,"local_inspection_required");
                         Console.WriteLine("Сверь фактическое положение корабля, отсутствие других пилотов, отпускание кнопок и клавиш.");
@@ -45,6 +47,7 @@ namespace EveOS
                         profile.Running=false;profile.Locked=false;profile.Revision++;
                         profile.Fact="Оператор проверил ввод. Предыдущее поручение закрыто без повтора.";
                         profile.Observed=0;vault.Save(profile);
+                        Console.WriteLine("Блокировка снята. Служба не запущена.");
                     }
                     return 0;
                 }
@@ -58,6 +61,7 @@ namespace EveOS
                     Console.WriteLine("Проверка без игрового ввода и регистрации клавиш.");
                     CheckOtherServers();
                     using(var check=InputAuthority.Desktop()) {
+                        check.Marker=ControlLog.Open(Home,"check");
                         Require(check.Mode==ControlMode.Paused,"desktop_locked");
                         Console.WriteLine("Свободный канал EveOS. Ввод закрыт.");
                     }
@@ -78,9 +82,10 @@ namespace EveOS
                     var run=Guid.NewGuid().ToString("N");
                     string path=Path.Combine(Home,"flight-"+run+".log");
                     Action<string> log=s=>File.AppendAllText(path,DateTime.UtcNow.ToString("O")+" "+s+Environment.NewLine);
-                    // Only fixed routing labels. Never write operator text, binding data or images.
-                    Action<string> trace=s=>File.AppendAllText(Path.Combine(Home,"control.log"),
-                        DateTime.UtcNow.ToString("O")+" "+run+" "+s+Environment.NewLine);
+                    // Fixed routing labels and refusal codes only. The text of the conversation goes to
+                    // ConversationLog, which cleans, limits and forgets it. Neither file gets binding data or images.
+                    trace=ControlLog.Open(Home,run);
+                    owner.Marker=trace;
                     trace("flight_router_v14");
                     int pid=0;
                     var permit=new FlightPermit(owner,turn=>owner.GrantFlight(run,turn,pid,pilotKeys,RolePolicy.Current.Pilot),log,()=>{
@@ -92,55 +97,65 @@ namespace EveOS
                     });
                     int tested=0;
                     Console.CancelKeyPress+=(s,e)=>{e.Cancel=true;quit=true;permit.Stop(false);};
-                    if(first) {
-                        // The emergency chord and the lease watchdog belong to InputAuthority.
-                        // This mode never constructs LocalControls or registers function keys.
-                        try {
-                            Require(!quit && !permit.Revoked && owner.Mode==ControlMode.Paused,"flight_locked");
-                            Console.WriteLine("Один вылет 317 на каждый новый приказ. Дополнительные клавиши не назначены. Ввод пока закрыт.");
-                            Console.WriteLine("Telegram /stop или /takeover. Удержание Ctrl+Shift+F12 блокирует ввод. Без ответа Telegram 5 с — стоп.");
-                            Console.WriteLine(command?"EveOS Command включён. Принимаю поручения из локального чата и Telegram.":
-                                "Жду приказ в Telegram. После него однократно запрошу фокус EVE.");
-                            Serve(vault,p,api,permit,trace,command);
-                            return 0;
-                        } finally { permit.Stop(false); }
-                    }
-                    var keys=new Thread(delegate() {
-                        try {
-                            using(var controls=new LocalControls(owner,pause,manual,new HashSet<int>{pause,manual},mode=>{
-                                if(tested==0 && mode==ControlMode.Paused) {
-                                    tested=1;Console.WriteLine("Пауза проверена. Теперь нажми "+args[2]+".");return;
-                                }
-                                if(tested==1 && mode==ControlMode.Manual) {
-                                    owner.Pause();tested=2;ready.Set();return;
-                                }
-                                permit.Stop(mode==ControlMode.Manual);
-                                Console.WriteLine("Локальный отзыв. "+owner.Mode);
-                                if(tested<2) {quit=true;ready.Set();}
-                            })) {
-                                Console.WriteLine("Проверка в консоли. Нажми "+args[1]+" для паузы и затем "+args[2]+" для перехвата.");
-                                controls.Run(stop.Token);
-                            }
-                        } catch(Exception) {
-                            permit.Stop(false);quit=true;ready.Set();
-                            Console.Error.WriteLine("Локальные клавиши недоступны. Ввод закрыт.");
+                    using(new ConsoleClose(()=>{
+                        quit=true;
+                        permit.Close();
+                        trace("console_closed control="+owner.Mode);
+                    })) {
+                        if(first) {
+                            // The emergency chord and the lease watchdog belong to InputAuthority.
+                            // This mode never constructs LocalControls or registers function keys.
+                            try {
+                                Require(!quit && !permit.Revoked && owner.Mode==ControlMode.Paused,"flight_locked");
+                                Console.WriteLine("Один вылет 317 на каждый новый приказ. Дополнительные клавиши не назначены. Ввод пока закрыт.");
+                                Console.WriteLine("Telegram /stop или /takeover. Удержание Ctrl+Shift+F12 блокирует ввод. Без ответа Telegram 5 с — стоп.");
+                                Console.WriteLine(command?"EveOS Command включён. Принимаю поручения из локального чата и Telegram.":
+                                    "Жду приказ в Telegram. После него однократно запрошу фокус EVE.");
+                                Serve(vault,p,api,permit,trace,command,run);
+                                return 0;
+                            } finally { permit.Close(); }
                         }
-                    }) {IsBackground=true};
-                    keys.Start();
-                    try {
-                        var timer=Stopwatch.StartNew();
-                        while(!quit && !ready.Wait(100) && timer.ElapsedMilliseconds<60000) {}
-                        Require(!quit && ready.IsSet && tested==2 && !permit.Revoked,"keys_not_checked");
-                        Console.WriteLine("Один вылет 317. Оставь EVE в фокусе и курсор внутри. Жду отдельную команду в Telegram. Ctrl+Shift+F12 — аварийный стоп.");
-                        Serve(vault,p,api,permit,trace);
-                        return 0;
-                    } finally {
-                        permit.Stop(false);stop.Cancel();keys.Join();
+                        var keys=new Thread(delegate() {
+                            try {
+                                using(var controls=new LocalControls(owner,pause,manual,new HashSet<int>{pause,manual},mode=>{
+                                    if(tested==0 && mode==ControlMode.Paused) {
+                                        tested=1;Console.WriteLine("Пауза проверена. Теперь нажми "+args[2]+".");return;
+                                    }
+                                    if(tested==1 && mode==ControlMode.Manual) {
+                                        owner.Pause();tested=2;ready.Set();return;
+                                    }
+                                    permit.Stop(mode==ControlMode.Manual);
+                                    Console.WriteLine("Локальный отзыв. "+owner.Mode);
+                                    if(tested<2) {quit=true;ready.Set();}
+                                })) {
+                                    Console.WriteLine("Проверка в консоли. Нажми "+args[1]+" для паузы и затем "+args[2]+" для перехвата.");
+                                    controls.Run(stop.Token);
+                                }
+                            } catch(Exception) {
+                                permit.Stop(false);quit=true;ready.Set();
+                                Console.Error.WriteLine("Локальные клавиши недоступны. Ввод закрыт.");
+                            }
+                        }) {IsBackground=true};
+                        keys.Start();
+                        try {
+                            var timer=Stopwatch.StartNew();
+                            while(!quit && !ready.Wait(100) && timer.ElapsedMilliseconds<60000) {}
+                            Require(!quit && ready.IsSet && tested==2 && !permit.Revoked,"keys_not_checked");
+                            Console.WriteLine("Один вылет 317. Оставь EVE в фокусе и курсор внутри. Жду отдельную команду в Telegram. Ctrl+Shift+F12 — аварийный стоп.");
+                            Serve(vault,p,api,permit,trace,false,run);
+                            return 0;
+                        } finally {
+                            permit.Close();stop.Cancel();keys.Join();
+                        }
                     }
                 }
-            } catch(IOException e) { Console.Error.WriteLine("STOP / "+HostProblem(e)); }
-            catch(InvalidOperationException e) { Console.Error.WriteLine("STOP / "+HostProblem(e)); }
-            catch(Exception ex) { Console.Error.WriteLine("STOP / "+ex.GetType().Name); }
+            } catch(Exception e) {
+                string code=Refusal.Code(e);
+                bool known=e is IOException || e is InvalidOperationException;
+                Console.Error.WriteLine("STOP / "+(known?HostProblem(e):code+" / "+Refusal.Explain(e,code)));
+                // The phone is silent now, so the log is the only trace of the cause.
+                if(trace!=null) trace("service_stopped_"+code);
+            }
             return 1;
         }
     }

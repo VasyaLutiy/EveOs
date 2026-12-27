@@ -246,6 +246,7 @@ namespace EveOS
                     throw new InvalidOperationException("grant_denied");
                 var channel=new PilotChannel(this,++generation,mission,revision,run,turn,panel,keys,allowed);
                 host.Mark(true);
+                Note("control_mark_set reason=order");
                 active=channel;
                 deadline=now()+timeout;
                 mode=ControlMode.Pilot;
@@ -323,6 +324,31 @@ namespace EveOS
             Stop(current,ControlMode.Paused,current.LostControl?"control_lost":"link_expired");
         }
 
+        // Every change of the marker leaves a line with its cause, also when no order was given.
+        internal Action<string> Marker {get;set;}
+        void Note(string label)
+        {
+            var sink=Marker;
+            if(sink!=null) try { sink(label); } catch(Exception) {}
+        }
+        // The end of the process: window cross, sign-out or a normal exit. Unlike an
+        // ordinary pause, a gesture cut short here keeps the lock, because nobody is left
+        // to look at the result. The panic chord pressed while no grant was open has
+        // nothing to inspect, so it does not outlive the service.
+        internal void Shutdown()
+        {
+            lock(transitions) {
+                Stop(null,ControlMode.Paused,Closing);
+                lock(admission) {
+                    if(disposed || mode!=ControlMode.Locked || !idlePanic) return;
+                    try { host.Mark(false); } catch { return; }
+                    mode=ControlMode.Paused;reason=Closing;
+                    Note("control_mark_cleared reason=idle_panic_closed");
+                }
+            }
+        }
+        const string Closing="service_closed";
+        bool idlePanic;
         void Stop(PilotChannel expected,ControlMode target,string why)
         {
             lock(transitions) {
@@ -343,9 +369,15 @@ namespace EveOS
                     if(failed || held.Count!=0 || !clean) {
                         target=ControlMode.Locked;
                         reason="input_uncertain";
+                    } else if(Interrupted && why==Closing) {
+                        target=ControlMode.Locked;
+                        reason="input_interrupted";
                     }
                     try { host.Mark(target==ControlMode.Locked); }
                     catch { target=ControlMode.Locked; reason="state_write_failed"; }
+                    idlePanic=retiring==null && reason=="panic";
+                    if(target==ControlMode.Locked) Note("control_mark_set reason="+reason+" order="+(retiring==null?"none":"open"));
+                    else if(retiring!=null) Note("control_mark_cleared reason="+why);
                     if(target!=ControlMode.Locked) active=null;
                     LastStoppedAt=Stopwatch.GetTimestamp();
                     mode=target;
@@ -362,6 +394,7 @@ namespace EveOS
                 host.Mark(false);
                 mode=ControlMode.Paused;
                 reason="inspected";
+                Note("control_mark_cleared reason=inspected");
             }
         }
         public void Dispose()

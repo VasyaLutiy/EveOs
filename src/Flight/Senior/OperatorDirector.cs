@@ -21,7 +21,11 @@ namespace EveOS
         void ReplyTo(Ticket to,string text,string kind="reply")
         {
             if(to==null){SayTelegram(text);return;}
-            if(!Telegram.Safe(text) || text.Contains(p.Token)){to.Complete("reply_unavailable");return;}
+            if(!Telegram.Safe(text) || text.Contains(p.Token)){
+                trace("reply_unavailable");Log("ОТКАЗ","reply_unavailable");
+                to.Complete("reply_unavailable");return;
+            }
+            Log("СТАРШАЯ · локально",text);
             to.Complete(kind,text);
         }
         void ReviewReply(string text)
@@ -64,6 +68,7 @@ namespace EveOS
             var ticket=Events.Inbox.Accept(id,out error);
             if(ticket==null)return DenyCommand(error);
             // Never synthesize an update_id, advance the Telegram offset or pulse the lease.
+            Log("ОПЕРАТОР · локально",text);
             WithSender(ticket,()=>HandleText(text,now,now));
             return new {ok=true,id,accepted=true,mode=demo?"simulation":"live"};
         }

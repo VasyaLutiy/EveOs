@@ -79,6 +79,11 @@ namespace EveOS
                 if(Manual) Owner.TakeOver();else Owner.Pause();
             }
         }
+        // Revoked first: no late order can open a channel while the process is leaving.
+        internal void Close()
+        {
+            lock(gate) { Revoked=true;Owner.Shutdown(); }
+        }
         internal void End()
         {
             lock(gate) {

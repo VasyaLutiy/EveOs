@@ -31,6 +31,8 @@ namespace EveOS
                 case "senior_busy": return "senior_busy / Профиль Старшей занят другой запущенной службой. Останови её и повтори.";
                 case "input_host_locked": case "desktop_locked":
                     return error.Message+" / Прошлый ввод завершился без подтверждения. Осмотри игру, затем Run-Flight.cmd --recover.";
+                case "unresolved_previous_mission":
+                    return "unresolved_previous_mission / Прошлое поручение закрылось без итога. Осмотри игру, затем Run-Flight.cmd --recover.";
                 case "profile_missing": return "profile_missing / Нет привязки Telegram. Сначала Run-Senior.cmd --setup.";
             }
             var missing=error as FileNotFoundException;

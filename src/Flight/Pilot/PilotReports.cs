@@ -57,10 +57,33 @@ namespace EveOS
         int number,firstFrame;
         string question;
         Snapshot answer;
+        // Links and anything that looks like a credential. A key is long after "sk-", a name such as "Task-9" is not.
+        const string Private=@"://|www\.|sk-[a-z0-9_-]{8,}|wsk_live_|bearer\s|data:image|base64,|[a-z0-9_+/=-]{40,}|[0-9]{5,20}:[a-z0-9_-]{25,}";
         internal static bool Valid(string value)
         {
             return !String.IsNullOrWhiteSpace(value) && value.Length<=320 &&
-                !Regex.IsMatch(value,@"(?i)[\p{C}\p{Zl}\p{Zp}]|://|www\.|sk-|wsk_live_|bearer\s|data:image|base64,|[a-z0-9_+/=-]{40,}|[0-9]{5,20}:[a-z0-9_-]{25,}");
+                !Regex.IsMatch(value,@"(?i)[\p{C}\p{Zl}\p{Zp}]|"+Private);
+        }
+        // Layout is not content: a line break or extra length must not lose a finished report.
+        internal static string Line(string value,int max)
+        {
+            if(value==null) return null;
+            string text=Regex.Replace(value,@"[\s\p{Cc}\p{Zl}\p{Zp}]+"," ").Trim();
+            if(text.Length<=max) return text;
+            // Never cut inside a word: half of a key would no longer look like one.
+            int end=text.LastIndexOf(' ',max-2);
+            return end>0?text.Substring(0,end)+" …":text;
+        }
+        // The closing note of an order that has already been carried out. Names in EVE may hold
+        // any punctuation. Only a word with a link, a mention or a key is hidden.
+        internal static string Note(string value,int max)
+        {
+            string text=Line(value,Int32.MaxValue);
+            if(String.IsNullOrEmpty(text)) return null;
+            text=Regex.Replace(text,@"(?i)\S*bearer\s+\S+","[скрыто]");
+            text=Regex.Replace(text,@"\S+",m=>Regex.IsMatch(m.Value,@"(?i)@|"+Private)?"[скрыто]":m.Value);
+            text=Line(text,max);
+            return text.Length<=max?text:text.Substring(0,max-1)+"…";
         }
         internal bool Ask(string text)
         {
@@ -92,13 +115,12 @@ namespace EveOS
             var copy=new Map(args);
             copy.Remove("report");
             var data=args["report"] as Map;
-            string text=data==null?null:data.Get("summary") as string;
+            string text=data==null?null:Line(data.Get("summary") as string,320);
             if(frame<=0 || !Valid(text) || !Equals(data.Get("frame"),frame) ||
                 (data.ContainsKey("needsHelp") && (Published==null || !(data["needsHelp"] is bool))) ||
                 data.Keys.Any(k=>k!="frame" && k!="summary" && k!="answerTo" && k!="needsHelp")) {
                 audit("report_ignored");return copy;
             }
-            text=text.Trim();
             bool reply=data.ContainsKey("answerTo");
             lock(gate) {
                 if(reply && (question==null || firstFrame==0 || firstFrame>frame || !Equals(data["answerTo"],number))) {

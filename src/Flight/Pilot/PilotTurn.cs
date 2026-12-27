@@ -208,7 +208,7 @@ namespace EveOS
                             Verify(owner.Mode==ControlMode.Paused,"release_unverified");
                             if(Equals(done["status"],"failed")) {
                                 var error=done.Get("error") as Map;
-                                throw new InvalidOperationException("turn_failed "+PilotRpc.Safe(error==null?null:error.Get("message")));
+                                throw new InvalidOperationException(PilotRpc.TurnCode(error==null?null:error.Get("codexErrorInfo"),"turn_failed")+" "+PilotRpc.Safe(error==null?null:error.Get("message")));
                             }
                             Verify(Equals(done["status"],interrupted?"interrupted":"completed"),"turn_status_mismatch");
                         } else if(method=="item/started" || method=="item/completed") {

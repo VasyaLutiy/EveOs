@@ -98,7 +98,7 @@ namespace EveOS
                     new object[]{new {type="text",text=Json.Encode(new {question})},
                         new {type="image",url="data:image/jpeg;base64,"+jpeg}},stop);
                 var data=Json.Parse(result).AsMap();
-                string summary=data.Get("summary") as string;
+                string summary=PilotReports.Line(data.Get("summary") as string,320);
                 PilotProgram.Verify(data.Count==1 && PilotReports.Valid(summary),"invalid_report");
                 return new EveObservation("Малая · "+summary.Trim(),seen);
             }

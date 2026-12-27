@@ -91,6 +91,7 @@ namespace EveOS
             if(args.Length==1 && args[0]=="--command-demo")return CommandDemo();
             if(args.Length==1 && args[0]=="--command-demo-no-events")return CommandDemo(false);
             if(args.Length==1 && args[0]=="--event-test")return CheckEvents();
+            if(args.Length==3 && args[0]=="--close-stand")return CloseStand(args[1],args[2]);
 #endif
             if(args.Length==1 && args[0]=="--skills-mcp") {
                 // Fail closed before the MCP handshake. stdout is reserved for JSON-RPC.
@@ -162,6 +163,7 @@ namespace EveOS
                         Console.Write("Удалить локальную привязку и память Старшей? Введи UNLINK > ");
                         if(Console.ReadLine()!="UNLINK") return 2;
                         vault.Unlink();
+                        ConversationLog.Erase(Home);
                         Console.WriteLine("Привязка и локальная память удалены.");
                         return 0;
                     }

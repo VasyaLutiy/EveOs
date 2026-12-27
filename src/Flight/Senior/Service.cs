@@ -17,12 +17,13 @@ namespace EveOS
             finally { SeniorBrain.Release(folder); }
         }
 
-        static void Serve(Vault vault,Profile profile,Telegram api,FlightPermit permit=null,Action<string> trace=null,bool command=false)
+        static void Serve(Vault vault,Profile profile,Telegram api,FlightPermit permit=null,Action<string> trace=null,bool command=false,string run=null)
         {
             Func<string,Intent> think=SeniorBrain.Answer;
             Func<string,CancellationToken,Intent> live=null;
             if(permit!=null) live=(ctx,stop)=>SeniorBrain.AnswerFlight(ctx,RolePolicy.Current,null,stop);
             var director=new Director(profile,vault.Save,think,Launch,Now(),(token,q)=>EveObservation.Inspect(token,false,q),permit,trace,live);
+            director.Talk=new ConversationLog(Home,run??Guid.NewGuid().ToString("N"),profile);
             bool connected=false;
             Console.WriteLine("Старшая на связи. /help в личном чате. Ctrl+C завершает службу.");
             Task<object[]> poll=null;
@@ -69,7 +70,7 @@ namespace EveOS
                         }
                     } catch(TelegramFailure ex) {
                         director.Lost();
-                        if(trace!=null) trace("telegram_offline");
+                        if(trace!=null) trace("telegram_offline code="+ex.Code);
                         connected=false;
                         if(director.ShutdownRequested) break;
                         if(ex.Code==401 || ex.Code==403 || ex.Code==409) throw;
@@ -80,7 +81,7 @@ namespace EveOS
                     Thread.Sleep(80);
                 }
             } finally {
-                director.Halt(false);
+                director.Halt(false,"service_stopping");
                 var limit=Stopwatch.StartNew();
                 while(director.Busy && limit.ElapsedMilliseconds<18000) {
                     director.Tick(Now());Thread.Sleep(100);

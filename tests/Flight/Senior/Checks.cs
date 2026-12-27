@@ -59,7 +59,7 @@ namespace EveOS
             foreach(var pair in new Dictionary<string,Exception>{{"timeout",new TimeoutException()},{"capture_timeout",new TimeoutException("capture_timeout")},
                 {"senior_incomplete",new InvalidOperationException("senior_incomplete")},{"io_error",new IOException("C:\\private")},
                 {"app_server_closed",new IOException("app_server_closed")},{"internal_error",new Exception("private text")},
-                {"codex_request_failed",new InvalidOperationException("turn/start failed -32000 private text")},{"usage_limit",new InvalidOperationException(Refusal.Turn("usageLimitExceeded","x"))}}) {
+                {"codex_request_failed",new InvalidOperationException("turn/start failed -32000 private text")},{"usage_limit",new InvalidOperationException(PilotRpc.TurnCode("usageLimitExceeded","x"))}}) {
                 var trace=new List<string>();
                 var d=new Director(Sample(),x=>{},null,(l,t)=>{},100,(stop,q)=>{throw pair.Value;},null,trace.Add);
                 d.Receive(Message(1,"/eve",100),100);Settle(d,100);
@@ -235,6 +235,8 @@ namespace EveOS
                     Console.WriteLine("PASS / DPAPI encrypted save, replace, reload and unlink");
                 } finally { File.Delete(Path.Combine(root,"running.lock"));SeniorBrain.Release(root); }
                 ObservationTests();
+                TalkChecks();
+                CloseChecks();
                 return CheckHandoff(false);
             } catch(InvalidOperationException e) { Console.Error.WriteLine("FAIL / "+PilotRpc.Safe(e.Message));return 1; }
         }
