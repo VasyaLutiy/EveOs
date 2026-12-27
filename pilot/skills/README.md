@@ -8,6 +8,8 @@
 | Оценка обстановки и угроз, выбор рефлекса | [eve-logic](eve-logic/SKILL.md) |
 | Паспорт корабля в доке и сверка с HUD перед боем | [eve-ship-calibration](eve-ship-calibration/SKILL.md) |
 | Ракетный крейсер: запас капы на варп, дистанция, залп пяти пусковых | [eve-cruiser-flight](eve-cruiser-flight/SKILL.md) |
+| Осторожная разведка и PvE в лоусеке, Local и отход | [eve-low-sec](eve-low-sec/SKILL.md) |
+| Захват цели на Astero с инжектором, скрамблер и сетка | [eve-astero-hunter](eve-astero-hunter/SKILL.md) |
 | Боевая дистанция, манёвр и отход | [eve-combat-tactics](eve-combat-tactics/SKILL.md) |
 | [Ручной полёт без MWD](../../docs/MANUAL-FLIGHT.md), старт, тактическая сетка и остановка | [eve-spatial-maneuver](eve-spatial-maneuver/SKILL.md#старт-и-поворот) |
 | Astero и управление дронами | [eve-astero-drones](eve-astero-drones/SKILL.md) |
