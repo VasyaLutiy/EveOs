@@ -174,7 +174,7 @@ namespace EveOS
             internal int? Enemy,Before;
             internal Proposal Facts;
         }
-        sealed class Track {
+        internal sealed class Track {
             internal int Ref,Distance;
             internal OverviewContact Row;
             internal long ReadAt,SpeedAt;
@@ -266,6 +266,18 @@ namespace EveOS
         internal void KeepFailed(){
             foreach(var t in tracks.Concat(ended))t.Said.Remove("Keep");
         }
+
+        // For another skill on the same frames, see HoldDistance: who is who and
+        // whom the order addresses. Valid after Observe, to be read only.
+        internal IEnumerable<Track> Known {get{return tracks;}}
+        internal CardTracker.Track[] Locked {get{return cards.Tracks;}}
+        internal int? EnemyOf(int cardRef){int enemy;return links.TryGetValue(cardRef,out enemy)?enemy:(int?)null;}
+        internal int[] Fitting(int cardM){return tracks.Where(t=>Fits(t,cardM,last.Value)).Select(t=>t.Ref).ToArray();}
+        // Null when it was not read on this frame.
+        internal string Order {get{return order;}}
+        internal int? OrderRangeM {get{return rangeKm*Km;}}
+        internal int? OrderOn {get{return addressee;}}
+        internal int? Selection {get{return selection;}}
 
         internal Proposal Observe(Observation o){
             if(last.HasValue && o.At<=last)return new Proposal{At=o.At,Reason="stale_frame"};
@@ -735,20 +747,22 @@ namespace EveOS
                 o.Rows.Where((r,i)=>seen[i]!=null && seen[i].Ref==addressee).Any(r=>r.InCaption==false))addressee=null;
         }
 
+        // The late distance of a card against what the row has shown lately.
+        static bool Fits(Track t,int cardM,long at){
+            var shown=t.Past.Where(x=>at-x.Key<=CardLagMs).Select(x=>x.Value).DefaultIfEmpty(t.Distance).ToArray();
+            return t.Past.Count>0 && cardM>=shown.Min()-Km && cardM<=shown.Max()+Km;
+        }
         void FollowCards(Observation o){
             cards.Observe(o.Cards,o.At);
-            Func<Track,int,bool> fits=(t,d)=>t.Past.Count>0 &&
-                d>=t.Past.Where(x=>o.At-x.Key<=CardLagMs).Select(x=>x.Value).DefaultIfEmpty(t.Distance).Min()-Km &&
-                d<=t.Past.Where(x=>o.At-x.Key<=CardLagMs).Select(x=>x.Value).DefaultIfEmpty(t.Distance).Max()+Km;
             foreach(int card in links.Keys.ToArray()){
                 var c=cards.Tracks.FirstOrDefault(x=>x.Ref==card);
                 var t=tracks.FirstOrDefault(x=>x.Ref==links[card]);
-                if(c==null || t==null || !fits(t,c.Distance))links.Remove(card);
+                if(c==null || t==null || !Fits(t,c.Distance,o.At))links.Remove(card);
             }
             for(bool more=true;more;){
                 more=false;
                 foreach(var c in cards.Tracks.Where(x=>!links.ContainsKey(x.Ref))){
-                    var fit=tracks.Where(t=>!links.ContainsValue(t.Ref) && fits(t,c.Distance)).ToArray();
+                    var fit=tracks.Where(t=>!links.ContainsValue(t.Ref) && Fits(t,c.Distance,o.At)).ToArray();
                     if(fit.Length!=1)continue;
                     links[c.Ref]=fit[0].Ref;more=true;
                 }

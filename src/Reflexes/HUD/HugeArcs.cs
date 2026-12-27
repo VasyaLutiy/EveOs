@@ -206,11 +206,14 @@ namespace EveOS {
             given=new[]{shield,armor,hull};agrees=null;
         }
         internal bool OutOfDate {get{return agrees==false;}}
+        // Degrees a layer should take on this ring by the given HP. All arrays
+        // are shield, armour, hull. A ring further off belongs to another fit.
+        internal const double Off=.6;
+        internal static double Expected(double[] ring,int[] hp,int layer){return ring.Sum()*hp[layer]/hp.Sum(v=>(double)v);}
         void Compare(double[] ring,int?[] tooltip){
             // Once out of date, never again current: another fit is not a return.
             if(given==null || agrees==false)return;
-            double sum=ring.Sum(),hp=given.Sum(v=>(double)v);
-            agrees=Enumerable.Range(0,3).All(i=>Math.Abs(sum*given[i]/hp-ring[i])<=.6 &&
+            agrees=Enumerable.Range(0,3).All(i=>Math.Abs(Expected(ring,given,i)-ring[i])<=Off &&
                 (!tooltip[i].HasValue || tooltip[i]==given[i]));
         }
         internal void Drop(){Array.Clear(exact,0,3);seen=-1;}

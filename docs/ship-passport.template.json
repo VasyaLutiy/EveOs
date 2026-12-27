@@ -1,0 +1,14 @@
+{
+  "shieldHp": null,
+  "armorHp": null,
+  "hullHp": null,
+  "cruiseMps": null,
+  "module": null,
+  "moduleMps": null,
+  "moduleSlot": null,
+  "alignS": null,
+  "lockRangeM": null,
+  "weapons": [
+    { "name": "weapon", "charge": "loaded charge", "loaded": true, "main": true, "fullM": null, "limitM": null, "minM": null }
+  ]
+}
