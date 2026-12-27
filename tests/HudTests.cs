@@ -1145,11 +1145,43 @@ namespace EveOS
             Assert(r.Str("status")=="unconfirmed" && r.Str("current")=="unknown" && presses==5,"nothing read after the key is reported as unknown");
             service.Retire();service=null;
         }
+        // Seen in flight: the cloak worked, its bright disc hid it from the classic
+        // signature and the single F2 came back unconfirmed.
+        static void CloakGlow(){
+            foreach(string phase in new[]{"idle","active","steady"})
+            foreach(double bright in new[]{0,.25,.5,.75,1})
+            using(var frame=new Bitmap(1920,1008)){
+                using(var g=Graphics.FromImage(frame)){
+                    PaintHuge(g,"idle","absent");
+                    PaintLook(g,Look("cloak",phase),HugeHud.SlotCenter("upper-2").Value,phase,bright);
+                }
+                var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                if(h.At("upper-2")!="cloak" || h.At("middle-1")!="mwd" || h.IconState(h.CloakSlot)!=(phase=="idle"?"inactive":"active"))
+                    throw new Exception("cloak "+phase+" "+bright+" read as "+h.At("upper-2")+" "+h.IconState(h.CloakSlot));
+            }
+            var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
+            string now="idle";
+            var events=new System.Collections.Generic.List<string>();
+            demo.TestDraw=(g,n)=>{
+                PaintHuge(g,"idle","absent");
+                PaintLook(g,Look("cloak",now),HugeHud.SlotCenter("upper-2").Value,now,n%5/4.0);
+            };
+            demo.AfterEffect=(kind,code)=>{events.Add(kind+code);if(kind=="key.down" && code==113)now="active";};
+            var session=new Session("mouse",demo,true,ModuleKeys(),true);
+            service=new Server("mouse",session);
+            var source=Call("screenshot",new Map(),false,2);
+            var r=Call("press_key",new Map{{"sessionId",session.Id},{"sourceFrameId",source["frameId"]},{"operationId","cloak-glow"},
+                {"module","cloak"},{"desired","active"},{"uiReady",true},{"bindingVerified",true}});
+            Assert(r.Str("status")=="confirmed" && r.Str("current")=="active" && String.Join(",",events)=="key.down113,key.up113",
+                "cloak read through its glow, one F2 confirmed");
+            service.Retire();service=null;
+        }
         static void ModuleKeysTest(){
             ModuleLooks();
             ModuleFits();
             foreach(var f in Fitted)ModuleKey(f);
             ModuleEndings();
+            CloakGlow();
         }
         // Private 1920 x 1008 frames. Prints what stands in every slot of the bank.
         static void ModuleReplay(string dir){
@@ -1674,8 +1706,14 @@ namespace EveOS
                 Assert(ShipHud.Read(frame,p,960,907,96).Huge==null,"Huge rejects mismatched DPI");
                 var keys=PilotChannel.AstraKeys();
                 var fit=Json.Parse(Json.Encode(keys.Keyboard.Fit(h))).AsMap();
-                Assert(fit.Str("status")=="guarded" && fit.Str("mwd")=="recheck" && fit.Str("cloak")=="unknown",
-                    "Huge independent fit and unverified cloak");
+                Assert(fit.Str("status")=="guarded" && fit.Str("mwd")=="recheck" && fit.Str("cloak")=="verify_binding" &&
+                    h.Huge.IconState(h.Huge.CloakSlot)=="active","Huge independent fit, working cloak on a recorded frame");
+                // Raw pictures over a light nebula. The cloak works on every one of them.
+                foreach(string name in "J P00 P01 P02 P03 P04 P05 P06 P09".Split(' '))
+                using(var other=HugeFrame(HugeDir+"samples/"+name+"-hud.png")){
+                    var seen=ShipHud.Read(other,p,960,907,120).Huge;
+                    if(seen.CloakSlot.Name!="upper-2" || seen.IconState(seen.CloakSlot)!="active")throw new Exception("cloak on "+name);
+                }
                 var journal=new ShipEvents();
                 journal.Add(h,0,p);journal.Add(h,200,p);
                 Assert(journal.Snapshot(p,200,null,false).Get("hugeHud")!=null &&
@@ -1700,7 +1738,7 @@ namespace EveOS
                 var info=sample.Get("hugeHud").AsMap();
                 var modules=info.Get("modules").AsMap();
                 Assert(modules.Get("mwd").AsMap().Str("slot")=="middle-1" &&
-                    modules.Get("cloak").AsMap().Str("status")=="unknown" &&
+                    modules.Get("cloak").AsMap().Str("slot")=="upper-2" &&
                     sample.Str("mwd")=="unknown" && sample.Str("cloak")=="unknown",
                     "Huge MCP reports icon evidence separately from activity");
                 Assert((bool)info["observationOnly"] && Equals(info["shieldArcWhitePct"],100) &&
@@ -1726,9 +1764,9 @@ namespace EveOS
                 };
                 var masked=command("F2");
                 masked["desired"]="active";masked["bindingVerified"]=true;
-                var denied=Call("press_key",masked,true);
-                Assert(denied.Str("reason")=="module_slot_unbound" && Equals(denied["inputEvents"],0),
-                    "Huge rejects unrecognized cloak even with binding verification");
+                var kept=Call("press_key",masked);
+                Assert(kept.Str("status")=="already_satisfied" && kept.Str("current")=="active" && Equals(kept["keyEvents"],0),
+                    "Huge working cloak needs no key");
                 var stop=command("Ctrl+Space");
                 stop.Remove("uiReady");
                 Assert(Call("press_key",stop,true).Str("reason")=="ui_not_ready","Huge stop requires UI check");
