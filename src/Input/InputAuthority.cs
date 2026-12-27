@@ -57,6 +57,7 @@ namespace EveOS
         }
         internal void CombatSource(int captured,Func<long> clock){
             var r=background;
+            session.ReflexInput=clock!=null;
             keyAt=upAt=-1;
             if(r!=null)sourceAt=clock==null?-1:r.Now-(clock()-captured);
         }

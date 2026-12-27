@@ -84,7 +84,7 @@ namespace EveOS
         {
             string help="One key from get_window.allowedKeys. Check binding, focus, cursor inside EVE and no text field or modal. "+
                 "Send "+String.Join(", ",Common)+". Use a fresh single-use screenshot (30 s) and a unique operationId. Never retry. "+
-                "Send only the fields of one variant. ";
+                "Send only the fields of one variant. Moving the mouse does not cancel a key. ";
             if(ManualFlight!=null)help+="Arrows steer. Check your ship's HUD speed before turning. "+
                 "Read ownSpeedDisplay on a fresh Huge screenshot (imageIndex, or request its region if null). "+
                 "At rest, establish motion by a permitted method first. No manual start key is mapped. "+
@@ -97,7 +97,9 @@ namespace EveOS
             if(Modules.Length>0)help+=Module.Help(String.Join(", ",moduleKeys))+
                 "Supply module or its key, uiReady=true and desired active or inactive. For candidate bindings verify in client before bindingVerified=true. "+
                 "Check keyboardFit on Huge. The server rechecks slot and state before and after a single command. "+
-                "Huge MWD waits for stable readings through brief gaps, including shutdown. Activation does not prove movement. Stop on unconfirmed. Never toggle again to verify. ";
+                "On Huge a module waits for stable readings through brief gaps, including shutdown. "+
+                "current=active: it works. deactivating: the cycle ends by itself, send nothing. unknown: it was not read. "+
+                "Without auto-repeat a module stops after its cycle. A key never cuts a cycle short. Activation does not prove movement. Stop on unconfirmed. Never toggle again to verify. ";
             return help;
         }
         static object ByKey(string[] keys)

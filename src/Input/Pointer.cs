@@ -51,6 +51,10 @@ namespace EveOS
         // Offset at the last check, and the sum already corrected in this request.
         // The signed sum lets noise cancel out while a slow push still adds up.
         int offX,offY,driftX,driftY;
+        // A key acts on the focused client wherever the mouse is. Set for one key
+        // request of the pilot. Focus, mouse buttons, modifiers and the stop keys
+        // are checked as always.
+        internal bool AnyPosition { get; set; }
         internal bool Drifted { get { return offX!=0 || offY!=0 || driftX!=0 || driftY!=0; } }
         internal object Drift { get { return new {dx=driftX+offX,dy=driftY+offY}; } }
         internal void ResetDrift() { offX=offY=driftX=driftY=0; }
@@ -175,6 +179,7 @@ namespace EveOS
         }
         void Locate(int x,int y,bool exact,string stage)
         {
+            if (AnyPosition) return;
             string detail=device.Trace==null?null:device.Trace.Detail;
             int px=x,py=y;
             for (int i=0;;i++)

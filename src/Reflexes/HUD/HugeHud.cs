@@ -7,6 +7,52 @@ using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace EveOS {
+    // One look of a module in the bank, 9 x 9 blocks of RGB. A working module
+    // keeps its picture while the disc behind it pulses from grey to blue. With
+    // the bright phase given too, every moment between them is the same module.
+    internal sealed class ModuleIcon {
+        internal readonly string Module;
+        internal readonly byte[] Idle,Glow;
+        // The plate with the number of charges changes and is left out.
+        readonly bool charges;
+        // Signatures of the classic HUD differ in scale and need more room.
+        readonly bool classic;
+        internal ModuleIcon(string module,byte[] idle){Module=module;Idle=idle;classic=true;}
+        internal ModuleIcon(string module,byte[] idle,byte[] glow,bool counted){
+            Module=module;Idle=idle;Glow=glow;charges=counted;
+        }
+        bool Skip(int block){return charges && block/9>=6 && Math.Abs(block%9-4)<=2;}
+        // Check both colour error and spatial correlation. A dim, almost
+        // uniform patch can otherwise resemble the darker cloak template.
+        internal bool Fits(int[] seen){
+            double bright=0;
+            if(Glow!=null){
+                double along=0,length=0;
+                for(int i=0;i<seen.Length;i++){
+                    if(Skip(i/3))continue;
+                    double step=Glow[i]-Idle[i];
+                    along+=(seen[i]-Idle[i])*step;length+=step*step;
+                }
+                bright=length==0?0:Math.Max(-.25,Math.Min(1.25,along/length));
+            }
+            int n=0,unreliable=0;
+            double error=0,a=0,b=0,aa=0,bb=0,ab=0;
+            for(int block=0;block<81;block++){
+                if(Skip(block))continue;
+                double off=0;
+                for(int i=3*block;i<3*block+3;i++){
+                    double actual=seen[i],expected=Glow==null?Idle[i]:Idle[i]+bright*(Glow[i]-Idle[i]);
+                    n++;off+=Math.Abs(actual-expected);
+                    a+=actual;b+=expected;aa+=actual*actual;bb+=expected*expected;ab+=actual*expected;
+                }
+                if(off>3*75 && ++unreliable>4)return false;
+                error+=off;
+            }
+            double norm=(n*aa-a*a)*(n*bb-b*b);
+            return error<=(classic?26:16)*n && norm>0 && n*ab-a*b>=(classic?.90:.94)*Math.Sqrt(norm);
+        }
+    }
+
     // A passive observation, deliberately separate from ShipHud's calibrated HP,
     // capacitor and module fields. The position is in client pixels, not desktop pixels.
     internal sealed class HugeHud {
@@ -27,10 +73,12 @@ namespace EveOS {
         internal readonly string Vessel;
         internal readonly HugeRing Ring;
         readonly Rectangle visibleBank;
+        readonly Dictionary<string,Slot> modules;
 
-        HugeHud(Point center,int[] pixels,HugeDial dial,Func<PointF,HugeTooltip> text,bool slots,Slot mwd,Slot cloak,Rectangle visible){
+        HugeHud(Point center,int[] pixels,HugeDial dial,Func<PointF,HugeTooltip> text,bool slots,Dictionary<string,Slot> found,Slot missing,Rectangle visible){
             Center=center;
-            MwdSlot=mwd;CloakSlot=cloak;visibleBank=visible;CompleteBank=visible==Bank;
+            modules=found;unseen=missing;
+            MwdSlot=Module("mwd");CloakSlot=Module("cloak");visibleBank=visible;CompleteBank=visible==Bank;
             Ring=HugeRing.Find(pixels,W,dial);
             Charge=HugeCapacitor.Read(pixels,W,dial);
             // The capsule has four spokes, and so has a small ship. But it has no
@@ -78,6 +126,15 @@ namespace EveOS {
                 modules=new {completeBank=CompleteBank,mwd=MwdSlot.Report(),cloak=CloakSlot.Report()}};
         }
 
+        readonly Slot unseen;
+        internal Slot Module(string name){
+            Slot slot;
+            return modules.TryGetValue(name,out slot)?slot:unseen;
+        }
+        // The module identified in this slot. Null is no evidence of an empty one.
+        internal string At(string slot){
+            return modules.Where(m=>m.Value.Name==slot).Select(m=>m.Key).SingleOrDefault();
+        }
         // The bank moves relative to the classic gauges. Its icons retain the
         // original 9 x 9 RGB signatures. No shortcut or activity is inferred.
         internal sealed class Slot {
@@ -100,6 +157,11 @@ namespace EveOS {
             FirstX+Pitch*(Columns-1)+Pitch/2+Outer+1,RowY[2]+Outer+1);
         static Point Position(int row,int col){
             return new Point(FirstX+Pitch*col+(row==1?Pitch/2:0),RowY[row]);
+        }
+        internal static Point? SlotCenter(string name){
+            for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++)
+                if(name==RowNames[row]+"-"+(col+1))return Position(row,col);
+            return null;
         }
         // Coverage refers to the entire indicator, including the outer ring.
         // A covered area can still contain an overlay or an unrecognised icon.
@@ -127,17 +189,22 @@ namespace EveOS {
             }
             return false;
         }
-        static Slot FindSlot(int[] pixels,Rectangle area,byte[] icon){
-            Slot found=null;
+        static Dictionary<string,Slot> FindSlots(int[] pixels,Rectangle area,ModuleIcon[] icons){
+            var found=new Dictionary<string,Slot>();
             for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
                 var point=Position(row,col);
                 int x=point.X,y=point.Y;
                 if(!area.Contains(x-Radius,y-Radius) || !area.Contains(x+Radius,y+Radius))continue;
-                if(!Matches(pixels,area.Width,x-area.X,y-area.Y,icon))continue;
-                if(found!=null)return new Slot("ambiguous_icon");
-                found=new Slot(RowNames[row]+"-"+(col+1),point);
+                var seen=Blocks(pixels,area.Width,x-area.X,y-area.Y);
+                foreach(string module in icons.Where(i=>i.Fits(seen)).Select(i=>i.Module).Distinct())
+                    found[module]=found.ContainsKey(module)?new Slot("ambiguous_icon"):
+                        new Slot(RowNames[row]+"-"+(col+1),point);
             }
-            return found??new Slot(area==Bank?"icon_unverified":"bank_incomplete");
+            // One slot never identifies two modules.
+            foreach(var name in found.Where(f=>f.Value.Center.HasValue).GroupBy(f=>f.Value.Name)
+                .Where(g=>g.Count()>1).SelectMany(g=>g.Select(f=>f.Key)).ToArray())
+                found[name]=new Slot("conflicting_icons");
+            return found;
         }
         // A countdown masks the very icon we would otherwise use to locate it.
         // Keep only per-position evidence. ShipEvents owns continuity and identity.
@@ -197,29 +264,18 @@ namespace EveOS {
             if(top<=2 && dark>=260 && edge>=320 && rim<=5)return Marker.Idle;
             return Marker.Unknown;
         }
-        // Check both colour error and spatial correlation. A dim, almost
-        // uniform patch can otherwise resemble the darker cloak template.
-        static bool Matches(int[] pixels,int stride,int x,int y,byte[] icon){
-            int n=0,error=0,unreliable=0;
-            double a=0,b=0,aa=0,bb=0,ab=0;
+        static int[] Blocks(int[] pixels,int stride,int x,int y){
+            var seen=new int[243];
+            int n=0;
             for(int j=-12;j<=12;j+=3)for(int i=-12;i<=12;i+=3){
                 int r=0,g=0,blue=0;
                 for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
                     int c=pixels[(y+j+dy)*stride+x+i+dx];
                     r+=(c>>16)&255;g+=(c>>8)&255;blue+=c&255;
                 }
-                int block=0;
-                for(int k=0;k<3;k++){
-                    int actual=(k==0?r:k==1?g:blue)/9,expected=icon[n++];
-                    block+=Math.Abs(actual-expected);
-                    a+=actual;b+=expected;aa+=actual*actual;bb+=expected*expected;ab+=actual*expected;
-                }
-                if(block>3*75 && ++unreliable>4)return false;
-                error+=block;
-                if(error>26*icon.Length)return false;
+                seen[n++]=r/9;seen[n++]=g/9;seen[n++]=blue/9;
             }
-            double norm=(n*aa-a*a)*(n*bb-b*b);
-            return norm>0 && n*ab-a*b>=.90*Math.Sqrt(norm);
+            return seen;
         }
         static int[] CopyPixels(Bitmap image,Rectangle clientArea,Rectangle box){
             box.Offset(-clientArea.X,-clientArea.Y);
@@ -231,7 +287,7 @@ namespace EveOS {
             }finally{image.UnlockBits(data);}
             return pixels;
         }
-        internal static HugeHud TryRead(Bitmap image,Rectangle clientArea,int dpi,byte[] mwd=null,byte[] cloak=null){
+        internal static HugeHud TryRead(Bitmap image,Rectangle clientArea,int dpi,params ModuleIcon[] icons){
             if(dpi!=120 || !clientArea.Contains(Region) || image.Size!=clientArea.Size)return null;
             var pixels=CopyPixels(image,clientArea,Region);
             PointF middle;
@@ -254,16 +310,12 @@ namespace EveOS {
             };
             var visible=Rectangle.Intersect(clientArea,Bank);
             bool slots=visible==Bank && AnySlot(CopyPixels(image,clientArea,Bank));
-            if(visible.Width<=0 || visible.Height<=0 || mwd==null || cloak==null){
-                var missing=new Slot(mwd==null || cloak==null?"icons_not_requested":"bank_incomplete");
-                return new HugeHud(c,pixels,dial,text,slots,missing,missing,Rectangle.Empty);
-            }
+            if(visible.Width<=0 || visible.Height<=0 || icons.Length==0)
+                return new HugeHud(c,pixels,dial,text,slots,new Dictionary<string,Slot>(),
+                    new Slot(icons.Length==0?"icons_not_requested":"bank_incomplete"),Rectangle.Empty);
             var bank=CopyPixels(image,clientArea,visible);
-            var propulsion=FindSlot(bank,visible,mwd);
-            var masking=FindSlot(bank,visible,cloak);
-            if(propulsion.Center.HasValue && propulsion.Center==masking.Center)
-                propulsion=masking=new Slot("conflicting_icons");
-            var hud=new HugeHud(c,pixels,dial,text,slots,propulsion,masking,visible);
+            var hud=new HugeHud(c,pixels,dial,text,slots,FindSlots(bank,visible,icons),
+                new Slot(visible==Bank?"icon_unverified":"bank_incomplete"),visible);
             if(hud.CompleteBank){
                 for(int row=0;row<RowY.Length;row++)for(int col=0;col<Columns;col++){
                     var point=Position(row,col);

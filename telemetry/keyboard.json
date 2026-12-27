@@ -14,6 +14,22 @@
       "key": "Alt+F1", "source": "operator", "date": "2026-12-21"
     },
     {
+      "module": "scrambler", "slot": "middle-2",
+      "key": "Alt+F2", "source": "operator", "date": "2026-12-27"
+    },
+    {
+      "module": "injector", "slot": "middle-3",
+      "key": "Alt+F3", "source": "operator", "date": "2026-12-27"
+    },
+    {
+      "module": "web", "slot": "middle-4",
+      "key": "Alt+F4", "source": "operator", "date": "2026-12-27"
+    },
+    {
+      "module": "repair", "slot": "lower-1",
+      "key": "Ctrl+F1", "source": "operator", "date": "2026-12-27"
+    },
+    {
       "module": "cloak", "offsetX": 156, "slot": "upper-2",
       "key": "F2", "source": "candidate", "date": "2026-12-21"
     }

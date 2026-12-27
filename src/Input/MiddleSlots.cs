@@ -39,10 +39,9 @@ namespace EveOS
                 string visibility=huge!=null?huge.MiddleVisibility(n):frame!=null && frame.Matched?"unsupported":"unknown";
                 string observedModule=null,state="unknown",presence="unknown";
                 if(visibility=="visible"){
-                    var icon=huge.MwdSlot.Name==slot?huge.MwdSlot:huge.CloakSlot.Name==slot?huge.CloakSlot:null;
-                    if(icon!=null){
-                        observedModule=icon==huge.MwdSlot?"mwd":"cloak";
-                        state=huge.IconState(icon);
+                    observedModule=huge.At(slot);
+                    if(observedModule!=null){
+                        state=huge.IconState(huge.Module(observedModule));
                         presence="present";
                     }else if(emptySlots.Contains(slot))presence="empty";
                 }
@@ -64,7 +63,7 @@ namespace EveOS
                 else if(source=="candidate"){status="verify_binding";reason="binding_unconfirmed";}
                 else status="recheck";
                 result[n-1]=new {slot,visibility,presence,observedModule,state,module,key,source,binding,
-                    missionAllowed,systemRestriction=n==4?"Alt+F4":null,status,reason};
+                    missionAllowed,systemRestriction=n==4 && key!="Alt+F4"?"Alt+F4":null,status,reason};
             }
             return result;
         }

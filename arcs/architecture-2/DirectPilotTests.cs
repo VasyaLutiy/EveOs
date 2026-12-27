@@ -370,22 +370,28 @@ namespace EveOS
                 }
                 return true;
             });
-            run("after a complete key the same",()=>{
+            run("after a complete key a lost focus pauses the same way",()=>{
                 var r=new SoftRig();
                 var a=r.Source("key","F12");
-                r.Then=(kind,code)=>{if(kind=="key.up")Moved(r);};
+                r.Then=(kind,code)=>{if(kind=="key.up")r.D.InBackground=true;};
                 var m=r.Call("press_key",a);
-                r.Then=null;
-                return (int)m["keyEvents"]==2 && Equals(m["inputCompleted"],true) && r.Paused(m,"pointer_moved",true) &&
+                r.Then=null;r.D.InBackground=false;
+                return (int)m["keyEvents"]==2 && Equals(m["inputCompleted"],true) && r.Paused(m,geometry,true) &&
                     Equals(r.Focus().Get("checkPreviousInput"),true) && r.Keys()==1;
             });
-            run("-3 px while a key is held does not cut the hold",()=>{
-                var r=new SoftRig();
-                var a=r.Source("key","F12","holdMs",120);
-                r.Then=(kind,code)=>{if(kind=="key.down")r.D.Nudge(-3,0);};
-                var m=r.Call("press_key",a);
-                return m.Str("status")=="captured" && Equals(m["holdCompleted"],true) &&
-                    (int)m["cursorDrift"].AsMap()["dx"]==-3 && r.D.Cursor==at(847,328);
+            run("a moved mouse neither cancels a key nor cuts its hold",()=>{
+                foreach(string when in new[]{"before","key.down","key.up"}){
+                    var r=new SoftRig();
+                    var a=r.Source("key","F12","holdMs",120);
+                    var from=r.D.Cursor;
+                    if(when=="before")Moved(r);
+                    r.Then=(kind,code)=>{if(kind==when)Moved(r);};
+                    var m=r.Call("press_key",a);
+                    if(m.Str("status")!="captured" || !Equals(m["holdCompleted"],true) || (int)m["completedMoves"]!=0 ||
+                       r.D.Cursor!=at(from.X-185,from.Y-259) || r.Keys()!=1 || !Equals(r.Window()["controlLost"],false) ||
+                       !Equals(r.Window()["focusPaused"],false))return false;
+                }
+                return true;
             });
             run("1 px during and between plain presses completes the click",()=>{
                 foreach(string kind in new[]{"left","right","double"})foreach(string when in new[]{"button.down","button.up"})
@@ -423,7 +429,6 @@ namespace EveOS
                     cut("click",r=>r.D.InBackground=true,"button.down",geometry) &&
                     cut("click",r=>r.D.Nudge(20,0),"button.up","pointer_moved") &&
                     cut("shortcut",r=>r.D.Nudge(1,0),"key.down","pointer_moved") &&
-                    cut("press_key",Moved,"key.down","pointer_moved") &&
                     cut("press_key",r=>r.D.InBackground=true,"key.down",geometry);
             });
             run("panic stays hard before input and during a pause",()=>{

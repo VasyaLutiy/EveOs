@@ -6,15 +6,17 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace EveOS
 {
-    // One instance belongs to one parsed Huge MWD request. Only captures made
+    // One instance belongs to one parsed module request on Huge. Only captures made
     // by its owner count. Neither status calls nor past monitor events vote.
-    sealed class MwdConfirmation
+    sealed class ModuleConfirmation
     {
-        // Field observations: activation seen up to ~2.8 s after release,
+        // Field observations with MWD: activation seen up to ~2.8 s after release,
         // one observed cycle ~9.9 s. Leave room for a fresh, stable series.
         internal const int BeforeMs=2400, OnMs=4000, OffMs=12000, PollMs=100;
-        readonly string slot,goal,initial;
+        readonly string module,slot,goal;
         readonly Point position;
+        string initial,last="unknown";
+        long lastAt;
         readonly HashSet<HugeHud> seen=new HashSet<HugeHud>();
         long started,previous,first,lastEvidence;
         int consecutive,samples,gaps;
@@ -22,12 +24,22 @@ namespace EveOS
         internal bool AfterRelease {get{return sent;}}
         internal bool Started {get;private set;}
         internal bool TimedOut {get{return outcome=="timeout";}}
+        // The cycle was already running out before any input. Identified tells
+        // whether the module itself was seen in the slot by then.
+        internal bool Ending {get{return outcome=="cycle_in_progress" && !sent;}}
+        internal bool Identified {get;private set;}
+        // The latest single reading. It explains a timeout and confirms nothing.
+        internal string Last {get;private set;}
         string gap,outcome;
-        internal MwdConfirmation(HugeHud source,string before,string desired)
+        // before is unknown when the source frame could not be read. The slot
+        // then comes from the binding and the series has to prove it.
+        internal ModuleConfirmation(HugeHud source,string name,string at,string before,string desired)
         {
-            slot=source.MwdSlot.Name;
-            position=source.MwdSlot.Center.Value;
+            module=name;slot=at;
+            position=HugeHud.SlotCenter(slot).Value;
             initial=before;goal=desired;
+            Identified=source.Module(module).Name==slot;
+            Last="unknown";
             seen.Add(source);
         }
         internal int Limit {get{return !sent?BeforeMs:goal=="active"?OnMs:OffMs;}}
@@ -40,7 +52,12 @@ namespace EveOS
             first=0;consecutive=samples=gaps=0;
             outcome=gap=null;
         }
-        string Stop(string reason){outcome=reason;return "unknown";}
+        string Stop(string reason)
+        {
+            outcome=reason;
+            return "unknown";
+        }
+        void Note(string state,long now){last=state;lastAt=now;}
         internal void Interrupt(){outcome="interrupted";}
         string Wait(string reason)
         {
@@ -54,15 +71,19 @@ namespace EveOS
         {
             if(outcome!=null)throw new InvalidOperationException("check_completed");
             if(frame!=null)samples++;
-            if(now-started>=Limit)return Stop("timeout");
+            if(now-started>=Limit){
+                if(now-lastAt<=ShipEvents.FreshMs)Last=last;
+                return Stop("timeout");
+            }
             if(now<previous || now-previous>ShipEvents.FreshMs)return Stop("stale_sample");
             previous=now;
             if(monitoring!=(live!=null))return Stop("monitor_changed");
             var h=frame==null?null:frame.Huge;
             if(h==null || !h.CompleteBank)return Stop("hud_lost");
             if(!seen.Add(h))return Stop("repeated_sample");
-            var icon=h.MwdSlot;
-            if(h.CloakSlot.Name==slot || (icon.Name!=null && icon.Name!=slot))
+            var icon=h.Module(module);
+            string there=h.At(slot);
+            if((there!=null && there!=module) || (icon.Name!=null && icon.Name!=slot))
                 return Stop("slot_changed");
             if(!icon.Center.HasValue && icon.Reason!="icon_unverified")return Stop("ambiguous_slot");
             // A countdown at the old position can explain a hidden icon during
@@ -72,13 +93,16 @@ namespace EveOS
             if(marker==HugeHud.Marker.Countdown || live=="deactivating"){
                 if(!sent || goal!="inactive")return Stop("cycle_in_progress");
                 if(marker==HugeHud.Marker.Countdown)lastEvidence=now;
+                Note("deactivating",now);
                 return Wait("countdown");
             }
             if(!icon.Center.HasValue)return Wait("icon_obscured");
-            if(icon.Center.Value!=position)return Stop("slot_changed");
             lastEvidence=now;
+            Identified=true;
             string state=h.IconState(icon);
             if(state=="unknown")return Wait("indicator_unreadable");
+            Note(state,now);
+            if(initial=="unknown")initial=state;
             if(!sent && state!=initial)return Stop("state_changed");
             if(sent && state!=goal)return Wait(null);
             if(consecutive++==0)first=now;

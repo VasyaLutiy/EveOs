@@ -32,7 +32,7 @@ namespace EveOS
 #if DSCAN
             if(Tools.Allows(m,"ship_telemetry",session.PressEnabled,session.CombatEnabled,session.FocusEnabled)){
                 session.ObserveFrame=ObserveHud;
-                session.ModuleState=name=>hudTimer==null?null:(string)HudSummary(false)[name];
+                session.ModuleState=name=>hudTimer==null || name!="mwd" && name!="cloak"?null:(string)HudSummary(false)[name];
                 session.ModuleSample=SampleModule;
                 session.PublishModuleCheck=PublishModuleCheck;
                 session.GuardFailed=why=>{
