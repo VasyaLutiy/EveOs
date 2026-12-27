@@ -78,9 +78,44 @@ namespace EveOS
             Require(!d.HasOutput && flights==0 && reads==2 && !d.Status(106).Contains("Astero"),"late observation");
             Console.WriteLine("PASS / capture-only MCP, private explicit look, cached status, no replay or late report");
         }
+        static void HostChecks()
+        {
+            foreach(var name in new[]{"EveOS","EveOS.DirectPilot","EveOS.DirectPilot.Profile","EveOS.DirectPilot.Profile.v4",
+                "EveOS.DirectPilot.Profile.v5","EveOS.Mouse","EveOS.Click","EveOS.Hover","EveOS.Pointer"})
+                Require(InputServer(name),"input server "+name);
+            foreach(var name in new[]{"EveOS.Flight","EveOS.Starter","EveOS.Observe","EveOS.MouseDemo","EveOS.Navigator","NotEveOS",null})
+                Require(!InputServer(name),"not input server "+name);
+            var folder=SeniorBrain.DirectoryForTurn();
+            string busy=null,channel=null;
+            try {
+                using(OpenVault(folder)) {
+                    try { using(OpenVault(folder)) {} }
+                    catch(IOException e) { busy=HostProblem(e); }
+                }
+            } finally { File.Delete(Path.Combine(folder,"running.lock"));SeniorBrain.Release(folder); }
+            // Another pilot keeps the shared channel open, as DirectPilot does during its session.
+            using(new InputHost(true,false)) {
+                try { using(new InputHost(true,true)) {} }
+                catch(IOException e) { channel=HostProblem(e); }
+            }
+            var texts=new List<string>{busy,channel,HostProblem(new IOException("disk")),
+                HostProblem(new FileNotFoundException("x",@"C:\private\profile.yaml")),HostProblem(new InvalidOperationException("desktop_locked")),
+                HostProblem(new InvalidOperationException("profile_missing")),HostProblem(new InvalidOperationException("wrong_bot"))};
+            Require(channel!=null && channel.StartsWith("input_host_busy") && busy!=null && busy.StartsWith("senior_busy") && new HashSet<string>(texts).Count==texts.Count &&
+                texts[3].Contains("profile.yaml") && !texts[3].Contains("private"),"host problems");
+
+            // The operator must see both versions, even in a plain chat.
+            var d=new Director(Sample(),x=>{},c=>{PilotProgram.RequireCli("eveos_pilot/0.181.0 (Windows)");return null;},(l,t)=>{},100);
+            d.Receive(Message(1,"Привет",100),100);
+            Settle(d,100);
+            var answer=d.Pop();
+            Require(answer.Contains("0.181.0") && answer.Contains("0.180.0"),"cli answer");
+            Console.WriteLine("PASS / input servers of any version, distinct host causes, CLI versions in chat");
+        }
         static int Tests()
         {
             try {
+                HostChecks();
                 var p=Sample();
                 int turns=0,launches=0;
                 Func<string,Intent> think=context=>{

@@ -231,6 +231,8 @@ namespace EveOS
                 catch(InvalidOperationException ex) {
                     var error=ex as Prompts.PromptError;
                     if(error!=null) current.Fact="Проверь pilot-control/prompts/"+error.FileName+".";
+                    var cli=ex as PilotProgram.UnsupportedCli;
+                    if(cli!=null) current.Fact=cli.Detail;
                     if(ex.Message=="input_host_busy") current.Fact="Ввод занят отдельным сервером EveOS. Закрой отдельную сессию пилота перед полётом через Telegram.";
                     if(CallTrace.SafeReason(ex.Message)!=null || Regex.IsMatch(ex.Message,@"\A[a-z_]{1,60}\z")) {
                         trace("flight_refused_"+ex.Message);
@@ -397,7 +399,7 @@ namespace EveOS
             bool cancelled=stopLook.IsCancellationRequested || offline;
             stopLook.Dispose();stopLook=null;
             if(cancelled) {if(replyTo!=null)replyTo.Complete("cancelled");return;}
-            if(finished.IsFaulted && PromptFailure(finished.Exception)) return;
+            if(finished.IsFaulted && SetupFailure(finished.Exception)) return;
             if(finished.Status!=TaskStatus.RanToCompletion || finished.Result==null || !Telegram.Safe(finished.Result.Report) ||
                 finished.Result.Report.Contains(p.Token)) {
                 Say("Проверку EVE завершить не удалось. Ввода не было. Автоматического повтора нет.");return;
@@ -406,8 +408,10 @@ namespace EveOS
             if(permit!=null) Remember("Наблюдение Малой в "+lastLook.Seen+" UTC (Unix): "+lastLook.Report);
             Say(lastLook.Status(now));
         }
-        bool PromptFailure(AggregateException exception)
+        bool SetupFailure(AggregateException exception)
         {
+            var cli=exception.InnerException as PilotProgram.UnsupportedCli;
+            if(cli!=null) { Say(cli.Detail);return true; }
             var error=exception.InnerException as Prompts.PromptError;
             if(error==null) return false;
             Say("Не удалось прочитать pilot-control/prompts/"+error.FileName+". Проверь файл и кодировку UTF-8.");
@@ -526,7 +530,7 @@ namespace EveOS
                 if(job.Task.IsCanceled) {
                     if(replyTo!=null)replyTo.Complete("cancelled");
                 } else if(job.Task.IsFaulted) {
-                    if(!PromptFailure(job.Task.Exception)) Say("Сейчас не могу подключиться к Codex. /status и /stop доступны.");
+                    if(!SetupFailure(job.Task.Exception)) Say("Сейчас не могу подключиться к Codex. /status и /stop доступны.");
                 } else Decide(job,job.Task.Result,now);
             }
         }

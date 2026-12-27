@@ -19,11 +19,11 @@ namespace EveOS
         }
         static void CheckOtherServers()
         {
-            foreach(var name in new[]{"EveOS.DirectPilot","EveOS.DirectPilot.Profile","EveOS.Mouse","EveOS.Click","EveOS.Hover","EveOS.Pointer","EveOS"}) {
-                var found=Process.GetProcessesByName(name);
-                foreach(var process in found) process.Dispose();
-                if(found.Length!=0) throw new InvalidOperationException("Другой сервер ввода открыт — "+name+".");
-            }
+            string found=null;
+            foreach(var process in Process.GetProcesses()) using(process)
+                if(found==null && InputServer(process.ProcessName)) found=process.ProcessName+", PID "+process.Id;
+            if(found!=null) throw new InvalidOperationException("Открыт другой сервер ввода EveOS — "+found+
+                ". Заверши эту сессию пилота и повтори.");
         }
         static int FlightMain(string[] args)
         {
@@ -33,7 +33,7 @@ namespace EveOS
                 bool first=command || args.Length==1 && args[0]=="--first-flight";
                 if(args.Length==1 && args[0]=="--recover") {
                     CheckOtherServers();
-                    using(var vault=new Vault(Home))
+                    using(var vault=OpenVault())
                     using(var check=InputAuthority.Desktop()) {
                         var profile=vault.Load();
                         Require(profile.Mission==null && !Console.IsInputRedirected,"local_inspection_required");
@@ -65,11 +65,12 @@ namespace EveOS
                 }
                 int pause=first?0:Key(args[1]),manual=first?0:Key(args[2]);
                 if(!first) Require(pause!=manual,"duplicate_keys");
-                using(var vault=new Vault(Home))
+                using(var vault=OpenVault())
                 using(var owner=InputAuthority.Desktop(perOrder:true))
                 using(var stop=new CancellationTokenSource())
                 using(var ready=new ManualResetEventSlim()) {
-                    Require(vault.Exists && owner.Mode==ControlMode.Paused,"profile_missing_or_desktop_locked");
+                    Require(vault.Exists,"profile_missing");
+                    Require(owner.Mode==ControlMode.Paused,"desktop_locked");
                     var p=vault.Load();
                     Require(!p.Locked && !p.Running && p.Mission==null,"unresolved_previous_mission");
                     var api=new Telegram(p.Token);
@@ -137,8 +138,8 @@ namespace EveOS
                         permit.Stop(false);stop.Cancel();keys.Join();
                     }
                 }
-            } catch(IOException) { Console.Error.WriteLine("Проверь доступ к профилю и закрой другую службу Старшей."); }
-            catch(InvalidOperationException e) { Console.Error.WriteLine("STOP / "+PilotRpc.Safe(e.Message)); }
+            } catch(IOException e) { Console.Error.WriteLine("STOP / "+HostProblem(e)); }
+            catch(InvalidOperationException e) { Console.Error.WriteLine("STOP / "+HostProblem(e)); }
             catch(Exception ex) { Console.Error.WriteLine("STOP / "+ex.GetType().Name); }
             return 1;
         }

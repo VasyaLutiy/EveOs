@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
@@ -11,8 +12,43 @@ namespace EveOS
             try { run(); } catch(Exception e) { if(e.Message==expected) return; throw; }
             throw new Exception("expected_denial_"+expected);
         }
+        static Map ThreadReply()
+        {
+            return new Map{{"isolatedDynamicTools",true},{"modelProvider","openai"},{"model",Model},{"approvalPolicy","never"},
+                {"sandbox",new Map{{"type","readOnly"}}},{"instructionSources",new object[0]},
+                {"thread",new Map{{"id","t"},{"ephemeral",true},{"turns",new object[0]}}}};
+        }
+        static void CompatibilityChecks()
+        {
+            const string rest=" (Windows 10.0; x86_64) unknown (eveos_pilot; 0.3.0)";
+            Verify(RequireCli("eveos_pilot/0.180.0"+rest)=="0.180.0","checked_cli");
+            foreach(var agent in new[]{"eveos_pilot/0.179.0"+rest,"eveos_pilot/0.181.0"+rest,"eveos_pilot/0.180.01"+rest,
+                "eveos_pilot/10.180.0"+rest,"eveos_pilot/0.180.0-beta"+rest,"eveos_pilot/0.180.0+1"+rest,"eveos_pilot/0.180"+rest,
+                "eveos_pilot/0.181.0 (Windows; x86_64) unknown (eveos_pilot; 0.180.0)","eveos_pilot (0.180.0)","0.180.0","",null}) {
+                Deny(()=>RequireCli(agent),"unsupported_cli");
+            }
+            try { RequireCli("eveos_pilot/0.181.0"+rest); }
+            catch(UnsupportedCli e) { Verify(e.Detail.Contains("0.181.0") && e.Detail.Contains("0.180.0"),"cli_detail"); }
+            try { RequireCli(null); }
+            catch(UnsupportedCli e) { Verify(e.Detail.Contains("неизвестной") && e.Detail.Contains("0.180.0"),"cli_detail"); }
+            Console.WriteLine("PASS / exact CLI release, similar and missing versions denied, both versions named");
+
+            Verify(IsolatedThread(ThreadReply())=="t","isolated_thread");
+            var broken=new List<Action<Map>>{
+                m=>m.Remove("isolatedDynamicTools"),m=>m["isolatedDynamicTools"]=false,m=>m["isolatedDynamicTools"]="true",
+                m=>m["instructionSources"]=new object[]{"AGENTS.md"},m=>m["approvalPolicy"]="on-request",m=>m["model"]="other",
+                m=>m["modelProvider"]="other",m=>m["sandbox"]=new Map{{"type","workspaceWrite"}},
+                m=>m["thread"].AsMap()["ephemeral"]=false,m=>m["thread"].AsMap()["parentThreadId"]="p",
+                m=>m["thread"].AsMap()["turns"]=new object[]{new Map()}};
+            foreach(var spoil in broken) {
+                var reply=ThreadReply();spoil(reply);
+                Deny(()=>IsolatedThread(reply),"thread_isolation");
+            }
+            Console.WriteLine("PASS / "+broken.Count+" replies without confirmed isolation denied");
+        }
         static void SelfTest()
         {
+            CompatibilityChecks();
             Verify(OutputSchema().Items("required",4).Length==4,"schema");
             Verify(!Timely("old","current",false) && !Timely("current","current",true),"stale_hint");
             bool paused=false;
