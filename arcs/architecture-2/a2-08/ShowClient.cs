@@ -287,6 +287,14 @@ namespace EveOS
         static readonly int[,] scavenger={{1,27000},{2,25000},{4,24000},{8,23000},{14,22000},{19,21000},{21,19000},{23,18000},{24,16000},{28,15000},
             {29,13000},{31,12000},{33,9959},{36,8428},{38,6995},{39,5737},{41,4794},{44,4373}},
             webbed={{44,9602},{51,9264},{55,8933},{57,8550},{59,8133},{62,7695},{66,7244},{68,6787},{70,6328},{72,5871},{76,5420},{77,4978},{79,4550},{81,4144}};
+        // The ship is lost: its locks and its modules go, the HUD is that of a capsule
+        // from a recording, not published. DialHidden: something over a part of the shield arc.
+        // HudHidden: over the modules as well.
+        internal volatile bool DialHidden,HudHidden;
+        internal static string[] Capsules=new string[0];
+        volatile string pod;
+        internal long LostAt=-1;
+        internal void Lose(string capsule){Next.Enqueue(()=>{pod=capsule;LostAt=Now;Slots.Clear();FiresAt=null;Target=Selected=null;mwd=scrambler=web=null;Ordered=false;});}
         // How long one capture takes. The live client is slower than this one.
         internal int CaptureMs;
         internal ShowClient(string folder,string[] other){
@@ -445,6 +453,9 @@ namespace EveOS
                 if(Rockets)Rack(g);
                 Put(g,Phase(scrambler,641,652),3,Icon(2));
                 Put(g,Phase(web,630,652),3,Icon(4));
+                if(pod!=null)Cut(g,pod,new Rectangle(0,0,640,406),0,0);
+                if(DialHidden)g.FillRectangle(Brushes.DimGray,800,805,60,30);
+                if(HudHidden)g.FillRectangle(Brushes.DimGray,740,780,500,220);
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);
                 if(spoil=="blank")g.Clear(Color.Black);
                 if(spoil=="cards")g.FillRectangle(Brushes.Black,1376,0,170,130);
