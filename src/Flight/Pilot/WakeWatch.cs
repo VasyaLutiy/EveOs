@@ -24,6 +24,22 @@ namespace EveOS
             try{if(File.Exists(file))known.AddRange(((object[])Json.Parse(File.ReadAllText(file))).OfType<string>().Take(Most));}
             catch(Exception){known.Clear();}
         }
+        // Tabs whose table was read since the start. When one of them loses its
+        // heading, something covers it or the reader fails. For a moment after a
+        // click the client shows one tab open and the table of another, so a tab
+        // counts only when it was read for a while without a break.
+        const int SettledMs=1500;
+        readonly List<string> read=new List<string>();
+        string open;
+        long since;
+        internal bool WasRead(string tab){return read.Any(x=>HugePanelReader.SameTab(x,tab));}
+        // tab: null when no table was read on this picture.
+        internal void Read(string tab,long at){
+            if(tab==null || !HugePanelReader.SameTab(open,tab)){open=tab;since=at;return;}
+            if(at-since<SettledMs || WasRead(tab))return;
+            read.Insert(0,tab);
+            if(read.Count>Most)read.RemoveAt(Most);
+        }
         internal bool Shows(string tab){return known.Any(x=>HugePanelReader.SameTab(x,tab));}
         internal void Learn(string tab){
             if(tab==null || Shows(tab))return;
@@ -65,6 +81,7 @@ namespace EveOS
         string blind;
         const int UnreadMs=10000,UnreadLogMs=60000;
         long unreadAt=-1,unreadLogged=-1;
+        bool blank;
         int looks;
         double lookMs;
 
@@ -141,13 +158,14 @@ namespace EveOS
                 o=Read(shot,at,tabs);
             }
             Blind(null);
-            Unread(o.Lost,at);
+            Unread(o.Blank?null:o.Lost,at);
+            if(o.Blank!=blank && (blank=o.Blank))WakeLog.Write("tab_without_pilots",new Map{{"heading",o.Lost}});
             // Nobody asked the reader for a frame that the reflex has meanwhile.
             if(busy())return false;
             looks++;lookMs+=clock.ElapsedMilliseconds-began;
             if(looks%600==0)WakeLog.Write("alive",new Map{{"looks",looks},{"meanMs",Math.Round(lookMs/looks)}});
             var e=rule.Observe(o);
-            if(rule.Present && o.Enemies!=null && o.Enemies.Seen>0 && !rule.Close)tabs.Learn(o.Tab);
+            if(rule.Present && o.Enemies!=null && o.Enemies.Seen>0 && !rule.Close && tabs.WasRead(o.Tab))tabs.Learn(o.Tab);
             foreach(string note in rule.Notes)WakeLog.Write(note,Facts(o));
             if(e!=null){
                 var facts=Facts(o);
@@ -165,6 +183,10 @@ namespace EveOS
             var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots,out lost));
             string tab=HugePanelReader.OpenTab(s.Panel,table);
             var o=new WakeRule.Look{At=at,Lost=lost,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+            bool known=rows!=null || pilots!=null;
+            tabs.Read(known?tab:null,at);
+            // A tab on which enemies could be told before is unread now, not blank.
+            o.Blank=!known && table.HasValue && !o.TabShows && !tabs.WasRead(tab);
             if(pilots!=null)Count(o);
             return o;
         }

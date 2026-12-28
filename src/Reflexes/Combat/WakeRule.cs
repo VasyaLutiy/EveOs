@@ -15,6 +15,8 @@ namespace EveOS {
             internal ChaseRule.Presence Enemies;
             // Which heading was missing then, for the log.
             internal string Lost;
+            // The table is whole, but it is not one on which enemies can be told.
+            internal bool Blank;
             internal string Tab;
             // This tab has shown an enemy before, so an empty one means something.
             internal bool TabShows;
@@ -26,13 +28,18 @@ namespace EveOS {
         }
         // Inbound and Landed are about one pilot after another, #135.
         internal enum Kind {Enemy,WarpEnd,Inbound,Landed}
-        internal enum List {Empty,Unproven,Unread}
+        internal enum List {Empty,Unproven,Unread,Blank}
         internal sealed class Event {
             internal Kind Kind;
             internal long At;
             internal int Rows,Unread;
             internal int? NearestM;
             internal bool InWarp;
+            // Blank was explained, and no other tab was read since.
+            internal bool Known;
+            // The end of a warp: the list was the table of pilots, where players are told
+            // by the colour of the row. On any other only the red icons of NPCs are.
+            internal bool Players;
             // Seconds from the picture to the end of the warp, null when unknown.
             internal double? ExitS;
             internal List List;
@@ -68,7 +75,7 @@ namespace EveOS {
         internal bool Hunting {get;private set;}
         // What was decided without a message, for the log.
         internal readonly List<string> Notes=new List<string>();
-        bool started,unsure;
+        bool started,unsure,explained;
         int streak,empties,fast,steady;
         long? emptyAt,blindAt,endedAt;
         long speedAt;
@@ -88,6 +95,7 @@ namespace EveOS {
         internal Event Observe(Look o){
             Notes.Clear();
             Close=false;
+            if(o.Enemies!=null)explained=false;
             bool ended=FollowWarp(o);
             if(ended)endedAt=o.At;
             Blind(o);
@@ -259,30 +267,37 @@ namespace EveOS {
         }
         static double Fall(KeyValuePair<long,double> a,KeyValuePair<long,double> b){return Math.Log(a.Value/b.Value)/(b.Key-a.Key);}
         Event Arrived(Look o){
+            if(o.Enemies==null){
+                if(o.At-endedAt<ListMs){Close=true;return null;}
+                // Whoever was on the list before is at the old place.
+                Present=false;streak=0;endedAt=null;
+                bool known=explained && o.Blank;
+                explained|=o.Blank;
+                return new Event{Kind=Kind.WarpEnd,At=o.At,List=o.Blank?List.Blank:List.Unread,Known=known};
+            }
             if(Present || streak>0){
                 // Told before, or the next picture will tell.
                 if(Present)endedAt=null;
                 return null;
             }
-            if(o.Enemies==null){
-                if(o.At-endedAt<ListMs){Close=true;return null;}
-            }else if(empties<2){Close=true;return null;}
+            if(empties<2){Close=true;return null;}
             endedAt=null;
-            return new Event{Kind=Kind.WarpEnd,At=o.At,List=o.Enemies==null?List.Unread:
-                o.TabShows || HugePanelReader.SameTab(o.Tab,enemyTab)?List.Empty:List.Unproven};
+            return new Event{Kind=Kind.WarpEnd,At=o.At,Players=o.Pilots!=null,List=o.TabShows || HugePanelReader.SameTab(o.Tab,enemyTab)?List.Empty:List.Unproven};
         }
     }
 
     // The words of a message. Facts from the screen and no advice.
     static class WakeWords {
         internal const string Mark="[EveOS] ";
+        const string Blank="На открытой вкладке Overview нет колонки Militia, врагов по ней EveOS не распознаёт. Пока открыта такая вкладка, буду сообщать только о выходе из варпа.";
         static readonly CultureInfo ru=new CultureInfo("ru-RU");
         // lateMs: how old the picture is by now.
         internal static string Say(WakeRule.Event e,long lateMs){
             if(e.Kind==WakeRule.Kind.WarpEnd)
-                return Mark+"Корабль вышел из варпа. "+(e.List==WakeRule.List.Empty?"В Overview врагов нет.":
-                    e.List==WakeRule.List.Unproven?"В открытой вкладке Overview врагов не видно, но она ещё ни разу их не показывала.":
-                    "Открытая вкладка Overview не читается, есть ли враги, неизвестно.");
+                return Mark+"Корабль вышел из варпа."+(e.List==WakeRule.List.Blank?e.Known?"":" "+Blank:" "+(
+                    e.List==WakeRule.List.Unread?"Открытая вкладка Overview не читается, есть ли враги, неизвестно.":
+                    !e.Players?"На открытой вкладке Overview враждебных NPC не видно"+(e.List==WakeRule.List.Unproven?", но она ещё ни разу их не показывала":"")+". Игроков по ней EveOS не распознаёт, есть ли враги среди них, неизвестно.":
+                    e.List==WakeRule.List.Unproven?"В открытой вкладке Overview врагов не видно, но она ещё ни разу их не показывала.":"В Overview врагов нет."));
             if(e.Kind==WakeRule.Kind.Inbound || e.Kind==WakeRule.Kind.Landed)return Mark+Pilots(e);
             string text=Mark+(e.Unsure?"В Overview пилот, сторона не распознана: ":"В Overview враг: ")+e.Rows+" "+Rows(e.Rows)+", "+
                 (e.NearestM.HasValue?(e.Unread>0?"ближайший из прочитанных ":"ближайший ")+Distance(e.NearestM.Value):"дистанция не прочитана")+".";
