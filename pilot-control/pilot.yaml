@@ -1,7 +1,8 @@
 # EveOS Pilot Profile v1. Загружается один раз при запуске.
 version: 1
 pilot: Astra
-ship: Astero-317
+# auto: корабль узнаётся по картинкам модулей. Имя из ships оставляет только его клавиши.
+ship: auto
 mission: standard
 
 # Выбор враждебного NPC при свободном выборе. Расстояния в метрах, время в мс.
@@ -11,9 +12,10 @@ targetSelection:
   lookAheadMs: 2000
   switchAdvantageM: 2000
 
-# Имя оснащения -> файл привязок в telemetry/. Несколько фитов могут использовать один HUD.
+# Имя корабля -> файл привязок в telemetry/. Новый корабль добавляется строкой и файлом.
 ships:
   Astero-317: keyboard.json
+  Kestrel: keyboard-kestrel.json
 
 # Команды Combat, сочетания запуска и номера слотов. Слот без привязки не даёт клавишу.
 capabilities:

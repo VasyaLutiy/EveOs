@@ -65,6 +65,7 @@ results/
 # Keep only reviewed configuration and OCR tables in data directories.
 /telemetry/*
 !/telemetry/keyboard.json
+!/telemetry/keyboard-kestrel.json
 !/telemetry/Astero-317.json
 !/telemetry/drone-font-13.json
 /examples/*

@@ -47,7 +47,6 @@ if not defined EVEOS_THREAD set "COMBAT_ARG=,'--combat','--focus','--panic-chord
 set "MISSION_ARG="
 set "MISSION_NAME="
 set "BLUEPRINT_ARG="
-set "BLUEPRINT_TOOL="
 set "SHADOW_EXE=%PROJECT%\bin\EveOS.HugeShadow.v12.exe"
 set "MOTION_CHECK="
 set "PLAIN_WINDOW="
@@ -67,11 +66,11 @@ for %%A in ("%~1" "%~2" "%~3" "%~4") do (
         set "MISSION_ARG=,'--mission=motion'"
         set "MISSION_NAME=motion"
     ) else if /i "%%~A"=="--blueprint" (
-        rem Live input of the reflex by a blueprint, #129. Only a fresh session from the Starter mode.
-        if not defined FRESH_PILOT goto usage
+        rem Live input of the reflex by a blueprint, #129. Open only in the process started with this
+        rem flag, new or resumed. A resume without it is closed, whatever the chat had before.
+        if defined EVEOS_THREAD goto usage
         if defined MISSION_NAME goto usage
         set "BLUEPRINT_ARG=,'--blueprint'"
-        set "BLUEPRINT_TOOL=combat_blueprint"
     ) else if /i "%%~A"=="--direct" (
         set "PLAIN_WINDOW=1"
     ) else if /i "%%~A"=="check" (
@@ -120,17 +119,13 @@ if defined PILOT_SANDBOX (
     call :ensureSkills
     if errorlevel 1 goto failed
     set TRAINING=-c "mcp_servers.eveos_skills.command='%SKILLS%'" -c "mcp_servers.eveos_skills.args=['--skills-mcp']"
-)
-rem A plain resume inherits the pilot workspace, but keeps client approval policy.
-set "APPROVE_EVEELITE="
-if defined PILOT_SANDBOX if defined FRESH_PILOT set "APPROVE_EVEELITE=1"
-if defined PILOT_SANDBOX if defined EVEOS_ROOT set "APPROVE_EVEELITE=1"
-if defined APPROVE_EVEELITE (
-    rem Only named tools in the local EveElite profile. New MCP methods require explicit review.
-    for %%T in (get_window focus_game screenshot get_cursor get_keyboard move_cursor hover click drag scroll press_key shortcut type_bookmark drone dscan hacking_vision ship_telemetry combat_reflex %BLUEPRINT_TOOL%) do call :approveTool eveos_mouse %%T
-    for %%T in (celestial atlas) do call :approveTool eveos_navigator %%T
+    rem Every pilot session, new or resumed, runs all EveOS tools without a question from Codex.
+    rem Decision of the operator, 28 Dec 2026. An approval opens no input, the servers keep their own
+    rem refusals. The list is by name, a new tool asks until it is added here.
+    for %%T in (get_window focus_game screenshot get_cursor get_keyboard move_cursor hover click drag scroll press_key shortcut type_bookmark drone dscan hacking_vision ship_telemetry reaction_test combat_reflex combat_reflex_async combat_blueprint) do call :approveTool eveos_mouse %%T
+    for %%T in (celestial atlas navigator wormhole_chain) do call :approveTool eveos_navigator %%T
     for %%T in (list_skills read_skill create_skill update_skill) do call :approveTool eveos_skills %%T
-    echo EveElite pilot - read-only shell. Mouse, Atlas, Celestial and skill editor pre-approved.
+    echo EveElite pilot - read-only shell. All EveOS tools pre-approved.
 )
 rem Passive sidecar for a fresh debug pilot only. No access from trials or engineering sessions.
 set "SHADOW_CONFIG="
@@ -145,6 +140,7 @@ if defined MOTION_CHECK (
 if defined FRESH_PILOT if defined PILOT_SANDBOX if defined DEBUG_ARG if not defined REFLEX_ARG (
     if exist "%SHADOW_EXE%" (
         set SHADOW_CONFIG=-c "mcp_servers.eveos_shadow.command='%SHADOW_EXE%'" -c "mcp_servers.eveos_shadow.args=['--pilot-capture']" -c "mcp_servers.eveos_shadow.tool_timeout_sec=150"
+        for %%T in (combat_shadow combat_shadow_async) do call :approveTool eveos_shadow %%T
         echo EveOS Combat Shadow v12 - separate async observations on the same PID, no ship control.
     ) else (
         echo Combat Shadow unavailable. See COMBAT-SHADOW.md for the offline build.
@@ -158,7 +154,7 @@ echo MCP eveos_mouse - fast mode, real mouse movement, clicks, drag and wheel. K
 if defined COMBAT_ARG echo Combat shortcuts enabled for Astra Light. Verify bindings in the EVE client before use.
 if defined REFLEX_ARG if "%TRIAL_NAME:~0,3%"=="PvE" echo %TRIAL_NAME% - group Blood NPC only. Single-target band requires Combat120 or ordinary launch.
 if defined REFLEX_ARG if "%TRIAL_NAME:~0,6%"=="Combat" echo %TRIAL_NAME% - single named Blood NPC only. Supports band.
-if defined BLUEPRINT_ARG echo FIGHT WITH THE REFLEX - combat_blueprint is open for this whole session. Moving the mouse takes the ship back.
+if defined BLUEPRINT_ARG echo FIGHT WITH THE REFLEX - combat_blueprint is open until this window closes. Moving the mouse takes the ship back.
 if defined COMBAT_ARG echo EMERGENCY STOP: Ctrl+Shift+F12. Esc only cancels current input.
 if defined COMBAT_ARG echo focus_game available on request. No automatic focus at startup.
 if defined DEBUG_ARG echo Local diagnostics enabled in "%LOCALAPPDATA%\EveOS\Logs"
@@ -181,7 +177,7 @@ exit /b 0
 echo Paid WaveSpeed proxy disabled. Use Resume-Astra-Mouse.cmd --debug for direct Codex. 1>&2
 exit /b 3
 :usage
-echo Usage: Resume-Astra-Mouse.cmd [--fresh] [--debug] [--direct] [check or --reflex-Combat15/Combat120/PvE120 optionally +MWD] 1>&2
+echo Usage: Resume-Astra-Mouse.cmd [--fresh] [--debug] [--direct] [--blueprint or --reflex-Combat15/Combat120/PvE120 optionally +MWD] [check] 1>&2
 exit /b 2
 :approveTool
 set PILOT_APPROVALS=%PILOT_APPROVALS% -c "mcp_servers.%~1.tools.%~2.approval_mode='approve'"

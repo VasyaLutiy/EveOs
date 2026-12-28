@@ -249,7 +249,9 @@ namespace EveOS
                 rows.Where((r,i)=>!enabled || MiddleKeys[i]==null).All(r=>r.Get("key")==null && r.Get("source")==null && r.Get("module")==null),
                 mission+" inventory needs a frame and never assigns by index");
             if(enabled){
-                Assert(rows[0].Str("module")=="mwd" && rows[0].Str("key")=="Alt+F1" && rows[0].Str("source")=="operator" &&
+                // Two ships, one key: which module it is, only a frame tells.
+                Assert(rows[0].Get("module")==null && rows[0].Items("oneOf",4).SequenceEqual(new object[]{"mwd","afterburner"}) &&
+                    rows[1].Str("module")=="scrambler" && rows[1].Get("oneOf")==null && rows[0].Str("key")=="Alt+F1" && rows[0].Str("source")=="operator" &&
                     rows[0].Str("reason")=="frame_required" && rows.Select(r=>r.Get("key") as string).SequenceEqual(MiddleKeys) &&
                     rows.Where((r,i)=>MiddleKeys[i]==null).All(r=>r.Str("binding")=="unmapped") &&
                     rows[3].Str("reason")==(MiddleKeys[3]==null?"system_shortcut":"frame_required") &&
@@ -914,9 +916,13 @@ namespace EveOS
             }
         }
         // Module, slot, key and the chord it sends. The slots and keys are data.
-        static readonly string[][] Fitted={
+        static readonly string[][] Astero={
             new[]{"mwd","middle-1","Alt+F1"},new[]{"scrambler","middle-2","Alt+F2"},new[]{"injector","middle-3","Alt+F3"},
             new[]{"web","middle-4","Alt+F4"},new[]{"repair","lower-1","Ctrl+F1"}};
+        // The second ship. The rest of its bank has no picture in the profile.
+        static readonly string[][] Kestrel={
+            new[]{"afterburner","middle-1","Alt+F1"},new[]{"scrambler","middle-2","Alt+F2"},new[]{"web","middle-4","Alt+F4"}};
+        static string[][] Fitted=Astero;
         static string ModuleFit(Action<Map> change=null){
             var file=Json.Parse(PlainFit()).AsMap();
             file["modules"]=file.Items("modules",12).Concat(Fitted.Skip(1).Select(f=>(object)new Map{
@@ -925,6 +931,8 @@ namespace EveOS
             return Json.Encode(file);
         }
         static KeyBindings ModuleKeys(Action<Map> change=null){
+            // The keyboard as it is shipped, with both of them.
+            if(Fitted==Kestrel)return PilotChannel.ProfileKeys(PilotProfile.Load(null));
             string fit=ModuleFit(change);
             return PilotChannel.ProfileKeys(new PilotProfile(File.ReadAllText(PilotProfile.PathName()),f=>fit));
         }
@@ -941,7 +949,7 @@ namespace EveOS
             return phase=="active" || phase=="timer"?looks.Last():looks.First();
         }
         static void PaintBank(Graphics g,Func<string,string> phase,double bright,Func<string,string> slot=null){
-            PaintHuge(g,"absent","idle");
+            PaintHuge(g,"absent",Fitted==Kestrel?"absent":"idle");
             foreach(var f in Fitted)
                 PaintLook(g,Look(f[0],phase(f[0])),HugeHud.SlotCenter(slot==null?f[1]:slot(f[0])).Value,phase(f[0]),bright);
         }
@@ -966,6 +974,21 @@ namespace EveOS
                         seen++;
                     }
                 }
+            }
+            // The two that share a slot, in every slot and phase of the glow.
+            foreach(double bright in new[]{0,.25,.5,.75,1})
+            foreach(string phase in new[]{"idle","active"})
+            foreach(string m in new[]{"afterburner","mwd"})
+            foreach(string slot in Fitted.Select(f=>f[1]))
+            using(var frame=new Bitmap(1920,1008)){
+                using(var g=Graphics.FromImage(frame)){
+                    PaintHuge(g,"absent","absent");
+                    PaintLook(g,Look(m,phase),HugeHud.SlotCenter(slot).Value,phase,bright);
+                }
+                var h=ShipHud.Read(frame,p,960,907,120).Huge;
+                if(h.At(slot)!=m || h.Identified.Count!=1 || h.IconState(h.Module(m))!=(phase=="idle"?"inactive":"active") ||
+                    slot.StartsWith("middle-") && HugeHud.MiddleModule(frame,new Rectangle(0,0,1920,1008),slot[7]-'0',p.Icons)!=m)
+                    throw new Exception(m+" "+phase+" "+bright+" in "+slot+" read as "+h.At(slot));
             }
             Assert(seen==250,"five modules, idle and working, five phases of the glow, every slot: 250 readings, none substituted");
             var lost=Bank(m=>m=="web"?"absent":m=="repair"?"timer":"idle",0).Huge;
@@ -1074,11 +1097,12 @@ namespace EveOS
             Assert(r.Str("reason")=="module_state_uncertain" && r["verification"].AsMap().Str("result")=="timeout" && events.Count==0,
                 name+" unreadable series forbids the key");
             open();
-            taken=Fitted.First(f=>f[0]!=name)[0];
+            string stranger=name=="afterburner"?"mwd":name=="mwd"?"afterburner":Fitted.First(f=>f[0]!=name)[0];
+            taken=stranger;
             Assert(Call("press_key",request("active"),true).Str("reason")=="module_slot_unbound" && events.Count==0,
                 name+" slot with "+taken+" in it gets no key");
             taken=null;
-            var swapped=request("active");taken=Fitted.First(f=>f[0]!=name)[0];
+            var swapped=request("active");taken=stranger;
             Assert(Call("press_key",swapped,true).Str("reason")=="module_observation_changed" && events.Count==0,
                 name+" replaced after the source frame gets no key");
             open();
@@ -1179,10 +1203,76 @@ namespace EveOS
                 "cloak read through its glow, one F2 confirmed");
             service.Retire();service=null;
         }
+        // One keyboard for all the ships in pilot.yaml. Nobody says which one flies.
+        static void BothShips(){
+            string yaml=File.ReadAllText(PilotProfile.PathName()),dir=Path.GetDirectoryName(KeyboardProfile.PathName());
+            Func<string,string> file=name=>File.ReadAllText(Path.Combine(dir,name));
+            Func<string,Func<string,string>,KeyBindings> load=(ship,read)=>
+                PilotChannel.ProfileKeys(new PilotProfile(yaml.Replace("ship: auto","ship: "+ship),read));
+            Func<KeyBindings,string[][],Func<string,string>,Map> fit=(keys,ship,phase)=>{
+                Fitted=ship;
+                try{return Json.Parse(Json.Encode(keys.Keyboard.Fit(Bank(phase,0)))).AsMap();}finally{Fitted=Astero;}
+            };
+            Func<Map,string> told=f=>(f.Get("ship")??"-")+" "+(f.Get("shipReason")??"-");
+            Func<Map,string[]> modules=f=>MiddleRows(f).Take(4).Select(r=>(r.Get("module")??"-")+(r.Get("oneOf")==null?"":"?")).ToArray();
+            var both=load("auto",file);
+            Assert(both.Keyboard.Modules.SequenceEqual(new[]{"mwd","scrambler","injector","web","repair","cloak","afterburner"}) &&
+                String.Join(" ",both.Names)==String.Join(" ",load("Astero-317",file).Names),"both ships use the keys of the first one, none is new");
+            var one=fit(both,Astero,m=>"idle");
+            Assert(told(one)=="Astero-317 -" && one.Str("mwd")=="recheck" && modules(one).SequenceEqual(new[]{"mwd","scrambler","injector","web"}),
+                "the first ship is recognised");
+            var two=fit(both,Kestrel,m=>"idle");
+            Assert(told(two)=="Kestrel -" && two.Str("afterburner")=="recheck" && two.Str("afterburnerSlot")=="middle-1" &&
+                modules(two).SequenceEqual(new[]{"afterburner","scrambler","-","web"}) && MiddleRows(two)[2].Str("binding")=="unmapped",
+                "the second ship is recognised, a passive module gets no key of the first ship");
+            Assert(told(fit(both,Astero,m=>m=="repair"?"timer":"idle"))=="- ship_unclear" &&
+                told(fit(both,Kestrel,m=>m=="afterburner"?"timer":"idle"))=="- ship_unclear","one countdown leaves the ship open");
+            Assert(told(fit(both,new[]{new[]{"web","middle-1"},new[]{"scrambler","middle-2"}},m=>"idle"))=="- other_ship","other modules are neither ship");
+            var asKestrel=load("Kestrel",file);
+            Assert(!asKestrel.Names.Contains("Alt+F3") && !asKestrel.Keyboard.Modules.Contains("mwd") &&
+                told(fit(asKestrel,Astero,m=>"idle"))=="- other_ship","a ship chosen by name has only its own keys, the other ship is noticed");
+            Action<string,string> bad=(what,data)=>{
+                bool denied=false;
+                try{load("auto",f=>f=="keyboard.json"?file(f):data);}catch(ArgumentException){denied=true;}catch(InvalidDataException){denied=true;}
+                Assert(denied,"second ship refused: "+what);
+            };
+            string kestrel=file("keyboard-kestrel.json");
+            bad("another key for the same slot",kestrel.Replace("Alt+F1","Ctrl+F6"));
+            bad("the same key for another slot",kestrel.Replace("\"middle-1\"","\"middle-3\""));
+            bad("two modules of one ship in one slot",kestrel.Replace("middle-2","middle-1").Replace("Alt+F2","Alt+F1"));
+            bad("its own list of ships",kestrel.Replace("\"module\": \"web\",","\"module\": \"web\", \"ships\": [\"x\"],"));
+
+            // A key without a module, and the frame does not show what stands there.
+            foreach(var ship in new[]{Astero,Kestrel}){
+                Fitted=ship;
+                try{
+                    string phase="absent";
+                    int sent=0;
+                    var demo=new Demo{Width=1920,Height=1008,TestDpi=120,TestDraw=(g,n)=>PaintBank(g,m=>m==ship[0][0]?phase:"idle",0)};
+                    demo.AfterEffect=(kind,code)=>{if(kind=="key.down" && code==112){sent++;phase="active";}};
+                    var session=new Session("mouse",demo,true,both,true);
+                    service=new Server("mouse",session);
+                    var frame=Call("screenshot",new Map(),false,2);
+                    phase="idle";
+                    // The rest of the second ship also fits the first one with some of
+                    // its modules hidden. Then the key alone is not enough, a name is.
+                    bool open=ship==Kestrel;
+                    var r=Call("press_key",new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},{"operationId","both-ships"},
+                        {"key","Alt+F1"},{"desired","active"},{"uiReady",true}},open);
+                    Assert(open?r.Str("reason")=="module_slot_unbound" && sent==0:r.Str("status")=="confirmed" && r.Str("module")=="mwd" && sent==1,
+                        "Alt+F1 without a name and with the icon hidden: "+(open?"no press, it may be either ship":"mwd, told by the rest of the bank"));
+                    service.Retire();service=null;
+                }finally{Fitted=Astero;}
+            }
+        }
         static void ModuleKeysTest(){
             ModuleLooks();
             ModuleFits();
             foreach(var f in Fitted)ModuleKey(f);
+            BothShips();
+            Fitted=Kestrel;
+            foreach(var f in Fitted)ModuleKey(f);
+            Fitted=Astero;
             ModuleEndings();
             CloakGlow();
         }

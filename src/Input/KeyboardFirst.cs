@@ -16,7 +16,8 @@ namespace EveOS
         Map[] slots;
         readonly Map shortcuts;
         internal string[] ShortcutKeys {get{return shortcuts.Values.Cast<string>().ToArray();}}
-        internal string[] CandidateKeys {get{return slots.Where(s=>s.Str("source")=="candidate").Select(s=>s.Str("key")).ToArray();}}
+        internal string[] CandidateKeys {get{return slots.GroupBy(s=>s.Str("key"))
+            .Where(g=>g.All(s=>s.Str("source")=="candidate")).Select(g=>g.Key).ToArray();}}
         internal string[] CandidateModules {get{return slots.GroupBy(s=>s.Str("module"))
             .Where(g=>g.All(s=>s.Str("source")=="candidate")).Select(g=>g.Key).ToArray();}}
         static readonly Dictionary<string,string> UiKeys=new Dictionary<string,string>{
@@ -45,12 +46,12 @@ namespace EveOS
                 extra.Add(key,key=="Ctrl+Space"?new[]{Step.Code("Ctrl"),Step.Code("Space")}:CombatProfile.Codes(key));
             }
             var configured=file.Get("modules") as object[];
-            if(configured==null || configured.Length>12)throw new ArgumentException("invalid_keyboard_modules");
+            if(configured==null || configured.Length>32)throw new ArgumentException("invalid_keyboard_modules");
             slots=configured.Select(v=>v.AsMap()).ToArray();
             ReadEmptySlots(file);
-            var seen=new HashSet<string>();
+            var known=new List<Map>();
             foreach(var s in slots){
-                s.Only("module offsetX slot key source date");
+                s.Only("module offsetX slot key source date ships");
                 string module=s.Str("module"),key=s.Str("key"),slot=s.Str("slot");
                 // Only the classic HUD finds an icon by its offset. It knows two modules.
                 bool other=module!="mwd" && module!="cloak";
@@ -58,8 +59,7 @@ namespace EveOS
                     throw new ArgumentException("invalid_module_slot");
                 int x=other?0:s.Num("offsetX",-360,360);
                 s.Str("date");
-                if((s.Str("source")!="candidate" && s.Str("source")!="operator" && s.Str("source")!="client") ||
-                    !seen.Add(module+"."+x) || !(other || module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
+                if((s.Str("source")!="candidate" && s.Str("source")!="operator" && s.Str("source")!="client") || !(other || module=="mwd" && (x==hud.Mwd.X || x==hud.AlternateMwd.X) ||
                     module=="cloak" && x==hud.Cloak.X))throw new ArgumentException("invalid_module_slot");
                 // A remap must still be one of the bounded function chords.
                 if(emptySlots.Contains(slot) || (slot=="middle-4" && s.Str("source")=="candidate"))
@@ -69,11 +69,19 @@ namespace EveOS
                 bool closing=key=="Alt+F4";
                 if(closing && (slot!="middle-4" || s.Str("source")!="operator"))
                     throw new ArgumentException("invalid_module_key");
-                if(!seen.Add(slot) || !System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A(upper|middle|lower)-[1-8]\z") ||
+                // One key for one place. Two modules may share it only when they never
+                // stand on the same ship.
+                if(known.Any(o=>{
+                    bool place=o.Str("slot")==slot,same=o.Str("module")==module && Equals(o.Get("offsetX"),s.Get("offsetX"));
+                    return place!=(o.Str("key")==key) || place && same || (place || same) && Ships(o).Intersect(Ships(s)).Any();
+                }) || !System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A(upper|middle|lower)-[1-8]\z") ||
                     !System.Text.RegularExpressions.Regex.IsMatch(key,@"\A((Ctrl|Alt)\+)?F[1-8]\z"))
                     throw new ArgumentException("invalid_module_key");
-                extra.Add(key,closing?new[]{Step.Code("Alt"),Step.Code("F4")}:CombatProfile.Codes(key));
+                known.Add(s);
+                extra[key]=closing?new[]{Step.Code("Alt"),Step.Code("F4")}:CombatProfile.Codes(key);
             }
+            fitted=slots.SelectMany(s=>Ships(s).Where(n=>n!="").Select(n=>new {ship=n,module=s.Str("module"),slot=s.Str("slot")}))
+                .GroupBy(f=>f.ship).ToDictionary(g=>g.Key,g=>g.Select(f=>new KeyValuePair<string,string>(f.module,f.slot)).ToArray());
             if(extra.Keys.Any(keys.ContainsKey))throw new ArgumentException("duplicate_keyboard_binding");
             foreach(var pair in extra)keys.Add(pair.Key,pair.Value);
         }
@@ -92,12 +100,37 @@ namespace EveOS
             return info;
         }
         internal Dictionary<string,string> SlotKeys(){
-            return slots.ToDictionary(s=>s.Str("slot"),s=>s.Str("key"));
+            return slots.GroupBy(s=>s.Str("slot")).ToDictionary(g=>g.Key,g=>g.First().Str("key"));
         }
-        // Null when the module has no key or, on the classic HUD, two places.
-        internal string SlotOf(string module){
-            var bound=slots.Where(s=>s.Str("module")==module).ToArray();
-            return bound.Length==1?bound[0].Str("slot"):null;
+        // Its places on all ships.
+        internal string[] SlotsOf(string module){
+            return slots.Where(s=>s.Str("module")==module).Select(s=>s.Str("slot")).Distinct().ToArray();
+        }
+        // Module and slot of every ship. Empty when the file is loaded without a list
+        // of ships: then there is only one, and it has no name.
+        readonly Dictionary<string,KeyValuePair<string,string>[]> fitted;
+        static string[] Ships(Map slot){return slot.Get("ships") as string[]??new[]{""};}
+        // Ships that nothing on this frame contradicts.
+        string[] Possible(HugeHud hud){
+            return fitted.Where(f=>hud==null || hud.Identified.All(f.Value.Contains)).Select(f=>f.Key).ToArray();
+        }
+        // The bindings that may be meant on this frame. When no listed ship fits,
+        // all of them, and the picture of each module decides.
+        Map[] Likely(IEnumerable<Map> bindings,HugeHud hud){
+            var all=bindings.ToArray();
+            var ships=Possible(hud);
+            return ships.Length==0?all:all.Where(s=>Ships(s).Intersect(ships).Any()).ToArray();
+        }
+        // The modules tell the ship, not its hull: another one with the same modules
+        // in the same slots looks the same. A module that is hidden for a moment
+        // leaves it open.
+        void Recognise(HugeHud hud,Map result)
+        {
+            if(fitted.Count==0)return;
+            var ships=Possible(hud);
+            bool sure=hud.CompleteBank && ships.Length==1 && fitted[ships[0]].Length==hud.Identified.Count;
+            result["ship"]=sure?ships[0]:null;
+            result["shipReason"]=sure?null:ships.Length==0?"other_ship":"ship_unclear";
         }
         internal string[] Modules {get{return slots.Select(s=>s.Str("module")).Distinct().ToArray();}}
         internal void Restrict(HashSet<string> allowed,HashSet<string> positions){
@@ -119,6 +152,7 @@ namespace EveOS
         internal object Fit(ShipHud h,bool pressAllowed=true)
         {
             var result=new Map{{"profile",Hud.Name},{"middleSlots",MiddleSlots(h,pressAllowed)}};
+            if(h.Huge!=null)Recognise(h.Huge,result);
             if(!pressAllowed){
                 result["status"]="blocked";
                 result["reason"]="mission_denied";
@@ -178,6 +212,7 @@ namespace EveOS
             var bound=slots.Where(s=>(module=="" || s.Str("module")==module) &&
                 (key=="" || s.Str("key")==key)).ToArray();
             var slot=bound.SingleOrDefault(s=>MatchesSlot(s,source));
+            if(slot==null && bound.Length>1)bound=Likely(bound,source.Huge);
             // One unreadable frame is no refusal. The series before the press
             // still has to prove this module in this slot.
             if(slot==null && bound.Length==1 && ModuleRequest.Hidden(bound[0],source.Huge))slot=bound[0];

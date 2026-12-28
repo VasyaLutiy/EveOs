@@ -1,5 +1,5 @@
 {
-  "profile": "Astero-317",
+  "profile": "EVE-HUD",
   "offsetX": 0,
   "alternateMwdX": 283,
   "classicSlots": {
@@ -36,6 +36,11 @@
       "module": "mwd",
       "idle": "3dbHz8i2o5qKlI6FfnlyQD04MzQyMTQ0MDQ0/fXh/vz2/vv58PTxsbWtUltWMD48OVFLM0VD7NzD+vrw5/Ttz+zltN/SVYV9WHJzU2hoXn56q5F86OzbudHE3/b21fv5gsLBLmFkLUxPS3JvXUc82dXKp8W3uPDuvfX0nfTxWbazP359PG9tNy4pi4F7VGVaTI+FarSqQKKZYcfCV6qmU5uVMTMtNjIsLywnKj49SGZlIFVVN4GBPJCLZLOsMTMwMjEwJyoqJzY2U3JvMVJTSXV2Uo+MWY+MMTMxMzMyMzI0LzU3RF9bYH99a42MXIKBPFdW",
       "glow": "39zN1M2yq6qcrLGvn7G0g6ezeKGucpeiaYiR/PTh/P73/Pz79fHrsbaqdY6MgrG5e6+4cJyl7dzA/vft5/Pxze3qsuHZV4+MgLzCg8DJiMHJrZBx6erds9TH3fj12/j5fMfAVKKkarC5fb3GX1lN3NTJq8S2uvDlwPT0nPTzbM/QZb/Dbb3BZXx+kI2EU2ZaT5GBabixTri0atvZZ9HRbcrKdZqjaH5+QUtOPFpaV46ORouRZL3BZcfIdc3OcpGfd5inZIqTX4aMerC0Zquyd8HJeMbNd73BZ4GKb46Zc5mjcp6ofbC5icDIi8LLf7S7YY6R"
+    },
+    {
+      "module": "afterburner",
+      "idle": "MDQ1Skc/S0EzQDctNzU0MjMzMDQzMDQ1MTIzbmti3tfJ4tnHwbmrsaylnJaPT0hDNTIxMDQzvKaT8+bZ9PLv7/Xz6u/qrr2zW2NaNzQvMTMwlHlV07+m8u/k2+zmxefejt3UPn14LkI+MDUvRDkjknlm597Krsu9ufDvkPPyVLm4LGprKj8/MS8tQDIrzb60lbCmeNfNT8zCVd/XQb63IGVjNTAxLS8ldG1gVldOPXRlOIB4KomFKZ2XKnt4MTIyMTUtMDAkMCkfIyEaIiEfHzI0I01OK05LLzQ3MjE1MzI0LC4uJysrKywpLjExMTY4LzQy",
+      "glow": "fJufkaeojJiYjKKgk6+yjrG5ia22haOpgJWarra36Obb593LyMO1wMLBtb66l62xjq23iKKmysGs8+vd9fbw9Pn15fTqscGvb4WAk7C8iKmznoZm1sGq9PLn3+3oxOnhj97VPYN9c5qcg6iwZWRVkX1p6uDOssvCufLxjvb2Ub67Up6fdKCph56jVVdSzMK1mbKle9bPUs7HWeTaT9TOU6uviqexfZmbf4h7UlxHPnVpPYeFRKimQb68Vru9hJ+kjKe1fpKZTltTP05IRVxfTnl+YqCocKewe5KYh5qpi6Gye5ahcY6UcZCUe5qffpujd4+W"
     },
     {
       "module": "scrambler",

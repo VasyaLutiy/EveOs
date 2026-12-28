@@ -18,7 +18,10 @@ namespace EveOS
         static readonly Regex Slot=new Regex(@"\A(upper|middle|lower)-[1-8]\z");
         readonly Dictionary<string,string[]> groups=new Dictionary<string,string[]>();
         readonly Dictionary<string,string[]> missions=new Dictionary<string,string[]>();
-        readonly string pilot,ship,mission,fit;
+        readonly string pilot,ship,mission;
+        // Ship and its binding file. With "ship: auto" all of them.
+        readonly KeyValuePair<string,string>[] fits;
+        const string Auto="auto";
         internal readonly TargetSelectionPolicy TargetSelection;
         internal static string PathName(){
             return Path.Combine(Path.GetDirectoryName(KeyboardProfile.PathName()),"..","pilot-control","pilot.yaml");
@@ -77,7 +80,7 @@ namespace EveOS
                 }
             }
             Check(new[]{"version","pilot","ship","mission","ships","capabilities","missions"}.All(fields.ContainsKey)
-                && ships.ContainsKey(fields["ship"]) && missions.ContainsKey(fields["mission"]),"missing_field");
+                && (fields["ship"]==Auto?ships.Count!=0:ships.ContainsKey(fields["ship"])) && !ships.ContainsKey(Auto) && missions.ContainsKey(fields["mission"]),"missing_field");
             TargetSelection=fields.ContainsKey("targetSelection")?
                 TargetSelectionPolicy.Parse(selection):TargetSelectionPolicy.Default;
             foreach(var list in missions.Values)Check(list.All(groups.ContainsKey),"unknown_group");
@@ -85,10 +88,34 @@ namespace EveOS
             Check(missions.ContainsKey(mission),"unknown_mission");
             // A launcher may narrow the configured grant, never enlarge it.
             Check(!missions[mission].Except(missions[fields["mission"]]).Any(),"mission_escalation");
-            fit=readFit(ships[ship]);
+            fits=ships.Where(s=>ship==Auto || s.Key==ship).Select(s=>new KeyValuePair<string,string>(s.Key,readFit(s.Value))).ToArray();
         }
         internal KeyboardProfile Keyboard(Dictionary<string,int[]> keys){
-            return new KeyboardProfile(Json.Parse(fit).AsMap(),HudProfile.Load(),keys);
+            var hud=HudProfile.Load();
+            // A key belongs to a place, whatever stands there, so the files of all
+            // ships are one keyboard. The picture in the slot tells which module it is.
+            Map all=null;
+            var modules=new List<Map>();
+            foreach(var fit in fits){
+                var file=Json.Parse(fit.Value).AsMap();
+                // Each has to be right by itself as well.
+                new KeyboardProfile(file,hud,new Dictionary<string,int[]>(keys));
+                foreach(var m in file.Items("modules",12).Select(v=>v.AsMap())){
+                    Check(!m.ContainsKey("ships"),"ships_in_fit");
+                    var same=modules.FirstOrDefault(o=>new[]{"module","slot","key","source","offsetX"}.All(k=>Equals(o.Get(k),m.Get(k))));
+                    if(same==null)modules.Add(new Map(m){{"ships",new[]{fit.Key}}});
+                    else same["ships"]=((string[])same["ships"]).Concat(new[]{fit.Key}).ToArray();
+                }
+                if(all==null){all=new Map(file);continue;}
+                var shortcuts=all["shortcuts"].AsMap();
+                foreach(var s in file["shortcuts"].AsMap())shortcuts[s.Key]=s.Value;
+                // Empty only when it is empty on every ship.
+                var empty=(all.Get("emptySlots") as object[]??new object[0]).Intersect(file.Get("emptySlots") as object[]??new object[0]).ToArray();
+                all.Remove("emptySlots");
+                if(empty.Length!=0)all["emptySlots"]=empty;
+            }
+            all["modules"]=modules.ToArray<object>();
+            return new KeyboardProfile(all,hud,keys);
         }
         internal object Apply(CombatProfile combat,KeyboardProfile keyboard,
             Dictionary<string,int[]> keys,Dictionary<string,int[]> modifiers,out bool bookmark,out bool reflex){
@@ -128,7 +155,7 @@ namespace EveOS
             foreach(string k in modifiers.Keys.Where(k=>!allowed.Contains(k)).ToArray())modifiers.Remove(k);
             combat.Restrict(allowed);
             keyboard.Restrict(allowed,grantedSlots);
-            return new {version=1,pilot,ship,mission,groups=missions[mission],unboundSlots=inactive.ToArray(),
+            return new {version=1,pilot,ship,ships=fits.Select(f=>f.Key).ToArray(),mission,groups=missions[mission],unboundSlots=inactive.ToArray(),
                 combatReflex=reflex,typeBookmark=bookmark,targetSelection=TargetSelection.Report()};
         }
     }

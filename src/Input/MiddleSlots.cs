@@ -31,22 +31,25 @@ namespace EveOS
             for(int n=1;n<=8;n++){
                 string slot="middle-"+n;
                 bool missionAllowed=pressAllowed && (grantedSlots==null || grantedSlots.Contains(slot));
-                var bound=missionAllowed?slots.SingleOrDefault(s=>s.Str("slot")==slot):null;
-                string module=bound==null?null:bound.Str("module");
+                // Ships may have different modules here, always with the same key.
+                var here=slots.Where(s=>missionAllowed && s.Str("slot")==slot).ToArray();
+                string seen=huge==null || huge.MiddleVisibility(n)!="visible"?null:huge.At(slot);
+                var likely=here.Any(s=>s.Str("module")==seen)?here.Where(s=>s.Str("module")==seen).ToArray():Likely(here,huge);
+                var bound=likely.FirstOrDefault();
+                string module=likely.Length==1?bound.Str("module"):null;
                 string source=bound==null?null:bound.Str("source");
                 string key=bound==null?null:bound.Str("key");
                 string binding=!missionAllowed?"restricted":bound==null?"unmapped":source=="candidate"?"candidate":"verified";
                 string visibility=huge!=null?huge.MiddleVisibility(n):frame!=null && frame.Matched?"unsupported":"unknown";
-                string observedModule=null,state="unknown",presence="unknown";
+                string observedModule=seen,state="unknown",presence="unknown";
                 if(visibility=="visible"){
-                    observedModule=huge.At(slot);
                     if(observedModule!=null){
                         state=huge.IconState(huge.Module(observedModule));
                         presence="present";
                     }else if(emptySlots.Contains(slot))presence="empty";
                 }
                 bool conflict=observedModule!=null && (emptySlots.Contains(slot) ||
-                    module!=null && observedModule!=module);
+                    bound!=null && observedModule!=module);
                 if(conflict)binding="conflict";
                 string reason=null,status="blocked";
                 if(!missionAllowed)reason="mission_denied";
@@ -62,7 +65,7 @@ namespace EveOS
                 else if(state=="unknown")reason="module_state_uncertain";
                 else if(source=="candidate"){status="verify_binding";reason="binding_unconfirmed";}
                 else status="recheck";
-                result[n-1]=new {slot,visibility,presence,observedModule,state,module,key,source,binding,
+                result[n-1]=new {slot,visibility,presence,observedModule,state,module,oneOf=likely.Length>1?likely.Select(s=>s.Str("module")).ToArray():null,key,source,binding,
                     missionAllowed,systemRestriction=n==4 && key!="Alt+F4"?"Alt+F4":null,status,reason};
             }
             return result;

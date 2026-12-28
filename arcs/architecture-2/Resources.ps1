@@ -20,7 +20,7 @@ function Read-ResourceMap {
     foreach ($entry in (& (Join-Path $PSScriptRoot 'CombatAssets.ps1'))) {
         Measure-Resource combat $entry.Consumer $entry.Path $entry.SHA256
     }
-    foreach ($p in 'keyboard.json','drone-font-13.json','Astero-317.json') {Measure-Resource runtime Mouse "telemetry\$p"}
+    foreach ($p in 'keyboard.json','keyboard-kestrel.json','drone-font-13.json','Astero-317.json') {Measure-Resource runtime Mouse "telemetry\$p"}
     Measure-Resource runtime MotionRecorder 'assets\motion\astero-speed.csv'
     foreach ($p in 'permissions.json','event-bus.json','pilot.yaml') {Measure-Resource runtime Flight "pilot-control\$p"}
     foreach ($p in 'tsv','celestial.tsv','celestial.gz') {Measure-Resource package Navigator "navigator\3857798.$p"}

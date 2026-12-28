@@ -25,7 +25,7 @@ foreach ($cmd in (Get-ChildItem -LiteralPath (Join-Path $root 'cmd_runners') -Re
 }
 if (!$targets) { throw 'No compiler commands found' }
 $combat = @(& (Join-Path $PSScriptRoot 'CombatAssets.ps1') | ForEach-Object { $_.Path })
-$assets = $combat + @('telemetry\Astero-317.json','pilot-control\permissions.json','pilot-control\pilot.yaml','telemetry\keyboard.json',
+$assets = $combat + @('telemetry\Astero-317.json','pilot-control\permissions.json','pilot-control\pilot.yaml','telemetry\keyboard.json','telemetry\keyboard-kestrel.json',
     'pilot-control\event-bus.json','navigator\3857798.tsv',
     'navigator\3857798.celestial.tsv','navigator\3857798.celestial.gz')
 foreach ($file in $assets) {
