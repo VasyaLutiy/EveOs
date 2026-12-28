@@ -63,6 +63,8 @@ namespace EveOS
         // The window shows another session. This one wakes up with its next call.
         volatile bool left;
         string blind;
+        const int UnreadMs=10000,UnreadLogMs=60000;
+        long unreadAt=-1,unreadLogged=-1;
         int looks;
         double lookMs;
 
@@ -94,6 +96,15 @@ namespace EveOS
             if(why==blind)return;
             blind=why;
             WakeLog.Write(why==null?"eyes_open":"eyes_shut",new Map{{"reason",why}});
+        }
+        // Without the table no message about a pilot can come, and nobody would
+        // notice: log what was not recognised. Another tab looks just like that.
+        void Unread(string lost,long at){
+            if(lost==null){unreadAt=-1;return;}
+            if(unreadAt<0)unreadAt=at;
+            if(at-unreadAt<UnreadMs || unreadLogged>=0 && at-unreadLogged<UnreadLogMs)return;
+            unreadLogged=at;
+            WakeLog.Write("table_unread",new Map{{"heading",lost},{"forS",(at-unreadAt)/1000}});
         }
         void LookLoop(){
             try{
@@ -130,6 +141,7 @@ namespace EveOS
                 o=Read(shot,at,tabs);
             }
             Blind(null);
+            Unread(o.Lost,at);
             // Nobody asked the reader for a frame that the reflex has meanwhile.
             if(busy())return false;
             looks++;lookMs+=clock.ElapsedMilliseconds-began;
@@ -149,9 +161,10 @@ namespace EveOS
         internal static WakeRule.Look Read(Shot s,long at,WakeTabs tabs){
             Rectangle? table;
             PilotRow[] pilots;
-            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots));
+            string lost;
+            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots,out lost));
             string tab=HugePanelReader.OpenTab(s.Panel,table);
-            var o=new WakeRule.Look{At=at,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+            var o=new WakeRule.Look{At=at,Lost=lost,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
             if(pilots!=null)Count(o);
             return o;
         }

@@ -13,6 +13,8 @@ namespace EveOS {
             internal long At;
             // Null when the list was not read, Seen = 0 when it has no enemy.
             internal ChaseRule.Presence Enemies;
+            // Which heading was missing then, for the log.
+            internal string Lost;
             internal string Tab;
             // This tab has shown an enemy before, so an empty one means something.
             internal bool TabShows;

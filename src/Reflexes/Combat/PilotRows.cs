@@ -29,24 +29,101 @@ namespace EveOS {
     static partial class HugePanelReader {
         // Left and right end of a word in the reference headings.
         static readonly int[] distanceWord={34,80},nameWord={102,132},speedWord={329,365},radialWord={376,404},transversalWord={433,468};
-        // "Militia" is not among the references: its ink, summed up by columns.
-        static readonly double[] militiaWord={308,521,265,211,253,518,404,218,444,210,528,352,327,403,16,222,514,288,113,225,439,113,189,343,309,355,494,205};
-        const double WordSame=.90;
+        // "Militia" is not among the references: its ink, two hex digits a pixel.
+        static readonly string[] militiaWord={
+            "00000000000000000010030c050306000000000000060000000000000000",
+            "0011201300011f1a0f23143624161c010d1e06000b210900000000000000",
+            "0025542c00184f3809101140230f19001e471f00021a000003070a060000",
+            "002c5e44253757391b321c46261c2a04315d4b1f1d2f07133440403a0c00",
+            "0028484a444d5234243d2242272d3a05243e12001d400d0c1f1c2d472300",
+            "0029372c4f3f4335223e1e45252e3b01243910001a3e0c0e262c334f2400",
+            "002a3613201e37311e3f2144242a3a021f420a001e411b2f453031542600",
+            "002b3b0300073434224221422f313d0616461e051e3c1e363d0f1f482100",
+            "0224370600053233223b1a37393937080f39472f373d1828433e41552900",
+            "0010140000001516091703121f1f160000122a1e1c18010720322d2e1200",
+            "000000000000000000000000000000000000000000000000000000000000",
+            "000000000000000000000000000000000000000000000000000001000000"};
+        // The client draws in its own pixels and the picture is scaled by .8, so a
+        // window moved by one of them stands at another fraction of ours. Measured
+        // on the headings of three flights at every quarter of a pixel, across and
+        // down: the right word .94 and more, the best wrong one .81.
+        internal const double WordSame=.88;
+        const int WordLines=12;
         // From the last digit of a column to the heading of the next one.
         const int ColumnGap=14;
         sealed class Span {internal int Left,Right;}
 
-        static double Word(Raster b,int[] word,int left,int row){
-            var view=b.View();
-            return left<0 || left+word[1]-word[0]>=b.w?0:refs.Max(h=>h.MatchArea(view,left-word[0],row,word[0],word[1]));
+        static Dictionary<string,double[][]> wordInk;
+        // Every known picture of every word, line by line.
+        static Dictionary<string,double[][]> WordInk(){
+            var ink=wordInk;
+            if(ink!=null)return ink;
+            Func<int[],double[][]> cut=w=>refs.Select(h=>{
+                int n=w[1]-w[0];
+                return Enumerable.Range(0,n*WordLines).Select(i=>(double)Math.Max(0,h.Template.G(h.Left+w[0]+i%n,h.Row-25+i/n)-20)).ToArray();
+            }).ToArray();
+            ink=new Dictionary<string,double[][]>{{"distance",cut(distanceWord)},{"name",cut(nameWord)},{"velocity",cut(speedWord)},{"radial",cut(radialWord)},{"transversal",cut(transversalWord)},
+                {"militia",new[]{militiaWord.SelectMany(l=>Enumerable.Range(0,l.Length/2).Select(i=>(double)Convert.ToInt32(l.Substring(2*i,2),16))).ToArray()}}};
+            return wordInk=ink;
         }
-        static bool Militia(Raster b,int left,int row){
-            int n=militiaWord.Length;
-            if(left+n>b.w)return false;
-            var ink=Enumerable.Range(left,n).Select(x=>(double)Enumerable.Range(row-25,12).Sum(y=>Math.Max(0,b.G(x,y)-20))).ToArray();
-            double a=ink.Average(),m=militiaWord.Average(),aa=0,mm=0,am=0;
-            for(int i=0;i<n;i++){double u=ink[i]-a,v=militiaWord[i]-m;aa+=u*u;mm+=v*v;am+=u*v;}
-            return aa*mm>1 && am/Math.Sqrt(aa*mm)>=.95;
+        // How alike the place is to the word, at the best fraction of a pixel. The
+        // ground is taken off, so that any other word is not half the same already.
+        internal static double Word(HugeOverview.Raster b,string word,int left,int row){PointF at;return Word(b,word,left,row,out at);}
+        // at: how far the word stands from the place that was asked for.
+        static double Word(HugeOverview.Raster b,string word,int left,int row,out PointF at){
+            double best=0;
+            at=PointF.Empty;
+            foreach(var ink in WordInk()[word]){
+                int n=ink.Length/WordLines,atX=0,atY=0;
+                double near=0;
+                for(int dy=-1;dy<=1;dy++)for(int dx=-2;dx<=2;dx++){
+                    double s=Alike(ink,n,b,left+dx,row+dy,0,0);
+                    if(s>near){near=s;atX=dx;atY=dy;}
+                }
+                if(near>best){best=near;at=new PointF(atX,atY);}
+                if(near<.6)continue;
+                foreach(double y in parts)foreach(double x in parts){
+                    if(x==0 && y==0)continue;
+                    double s=Alike(ink,n,b,left+atX,row+atY,x,y);
+                    if(s>best){best=s;at=new PointF((float)(atX+x),(float)(atY+y));}
+                }
+            }
+            return best;
+        }
+        static readonly double[] parts={-.75,-.5,-.25,0,.25,.5,.75};
+        static double Alike(double[] ink,int n,HugeOverview.Raster b,int left,int row,double partX,double partY){
+            int x0=left+(int)Math.Floor(partX),y0=row-25+(int)Math.Floor(partY);
+            if(x0<0 || x0+n>=b.w || y0<0 || y0+WordLines>=b.h)return 0;
+            double u=partX-Math.Floor(partX),v=partY-Math.Floor(partY),sa=0,sb=0,aa=0,bb=0,ab=0;
+            Func<int,int,double> at=(x,y)=>Math.Max(0,b.G(x,y)-20);
+            for(int y=0,i=0;y<WordLines;y++){
+                double before=at(x0,y0+y)*(1-v)+(v==0?0:at(x0,y0+y+1)*v);
+                for(int x=0;x<n;x++,i++){
+                    double after=at(x0+x+1,y0+y)*(1-v)+(v==0?0:at(x0+x+1,y0+y+1)*v),q=before*(1-u)+after*u,p=ink[i];
+                    before=after;
+                    sa+=p;sb+=q;aa+=p*p;bb+=q*q;ab+=p*q;
+                }
+            }
+            aa-=sa*sa/ink.Length;bb-=sb*sb/ink.Length;
+            return aa*bb<=1?0:(ab-sa*sb/ink.Length)/Math.Sqrt(aa*bb);
+        }
+        // The column of distances drawn anew where the samples of the digits were
+        // taken: moved by the fraction of a pixel the heading is off.
+        static Raster Straight(Raster b,double dx,double dy){
+            const int width=110;
+            var moved=new Raster(b.w,b.h);
+            Func<double,double,double,double,double,double> cubic=(p,q,r,s,t)=>q+.5*t*(r-p+t*(2*p-5*q+4*r-s+t*(3*(q-r)+s-p)));
+            int x0=(int)Math.Floor(dx),y0=(int)Math.Floor(dy);
+            Func<int,int,int> keep=(v,n)=>Math.Max(0,Math.Min(n-1,v));
+            var line=new double[width*b.h];
+            for(int y=0;y<b.h;y++)for(int x=0;x<width;x++)
+                line[y*width+x]=cubic(b.G(keep(x+x0-1,b.w),y),b.G(keep(x+x0,b.w),y),b.G(keep(x+x0+1,b.w),y),b.G(x+x0+2,y),dx-x0);
+            for(int y=0;y<b.h;y++)for(int x=0;x<width;x++){
+                Func<int,double> at=i=>line[keep(y+y0+i,b.h)*width+x];
+                int v=(int)Math.Round(Math.Max(0,Math.Min(255,cubic(at(-1),at(0),at(1),at(2),dy-y0))));
+                moved.p[y*b.w+x]=v<<16|v<<8|v;
+            }
+            return moved;
         }
         // Where the words of the heading line stand.
         static List<Span> Words(Raster b,int row){
@@ -59,31 +136,49 @@ namespace EveOS {
             return words;
         }
         // Null when this is no table of pilots, or a heading is hidden.
-        internal static PilotRow[] PilotRows(Bitmap panel,out Header layout){
-            layout=null;
+        internal static PilotRow[] PilotRows(Bitmap panel,out Header layout){string lost;return PilotRows(panel,out layout,out lost);}
+        // lost: which heading was not found, and how near the best place came.
+        internal static PilotRow[] PilotRows(Bitmap panel,out Header layout,out string lost){
+            layout=null;lost="picture";
             if(!Ready || panel.Width!=544 || panel.Height!=610)return null;
             var b=new Raster(panel);
+            var view=b.View();
             int first=0;
-            double best=WordSame;
+            double best=0,fits=0;
             // Distance keeps its place, like the icons beside it.
-            for(int y=34;y<=b.h-9;y++){
-                double same=Word(b,distanceWord,distanceWord[0],y);
-                if(same>=best){best=same;first=y;}
+            for(int y=178;y<=b.h-9;y++){
+                double same=refs.Max(h=>h.MatchArea(view,0,y,distanceWord[0],distanceWord[1]));
+                if(same>best){best=same;first=y;}
             }
-            if(first<178)return null;
+            var off=PointF.Empty;
+            if(best>=.75)fits=Word(view,"distance",distanceWord[0],first,out off);
+            lost=Lost("distance",fits);
+            if(fits<WordSame)return null;
+            best=fits;
             var words=Words(b,first);
-            Func<Func<int,bool>,int> find=same=>words.FindIndex(w=>w.Left>90 && Enumerable.Range(-2,5).Any(i=>same(w.Left+i)));
-            int militia=find(x=>Militia(b,x,first)),name=find(x=>Word(b,nameWord,x,first)>=WordSame);
-            Func<int[],Span> column=word=>{
-                int i=find(x=>Word(b,word,x,first)>=WordSame);
+            string missing=null;
+            Func<string,bool,int> find=(word,ends)=>{
+                var same=words.Select(w=>w.Left<=90?0:Word(view,word,w.Left,first)).ToArray();
+                int i=Array.IndexOf(same,same.DefaultIfEmpty(0).Max());
                 // The last column has nothing to tell its end by.
-                return i<0 || i+1>=words.Count?null:new Span{Left=words[i].Left,Right=words[i+1].Left-ColumnGap};
+                if(i>=0 && same[i]>=WordSame && (!ends || i+1<words.Count))return i;
+                missing=missing??Lost(word,i<0?0:same[i]);
+                return -1;
             };
-            Span speed=column(speedWord),radial=column(radialWord),transversal=column(transversalWord);
-            if(militia<0 || speed==null || radial==null || name<0 || name+1>=words.Count)return null;
+            Func<string,Span> column=word=>{
+                int i=find(word,true);
+                return i<0?null:new Span{Left=words[i].Left,Right=words[i+1].Left-ColumnGap};
+            };
+            int militia=find("militia",false),name=find("name",true);
+            Span speed=column("velocity"),radial=column("radial");
+            lost=missing;
+            if(missing!=null)return null;
+            Span transversal=column("transversal");
+            lost=null;
             layout=refs[0].At(first,best);
             var attack=AttackProfile.Current;
             var rows=new List<PilotRow>();
+            Raster straight=null;
             for(int index=0,y=first;y+9<b.h;index++,y=first+(int)(index*RowPitch)){
                 var fill=RowFill(b,y);
                 // Nothing where the distance stands, or a row that is fading out.
@@ -91,7 +186,12 @@ namespace EveOS {
                 bool chosen;
                 var colour=attack.Known.Find(fill,out chosen);
                 bool enemy=attack.Attacks(colour);
-                int? distance=Even(b,GridLeft,95,y,fill.G)?GridDistance(b,first,y)??DrawnDistance(b,first,index)??PlainDistance(b,y,fill.G):null;
+                Func<Raster,int?> metres=q=>GridDistance(q,first,y)??DrawnDistance(q,first,index)??PlainDistance(q,y,fill.G);
+                int? distance=null;
+                if(Even(b,GridLeft,95,y,fill.G)){
+                    distance=metres(b);
+                    if(!distance.HasValue && (Math.Abs(off.X)>=.25 || Math.Abs(off.Y)>=.25))distance=metres(straight=straight??Straight(b,off.X,off.Y));
+                }
                 // Text of a window over the table is no pilot.
                 if(colour==null && !distance.HasValue)continue;
                 var v=ReadSpeed(b,speed,y,fill.G);
@@ -105,6 +205,19 @@ namespace EveOS {
             }
             return rows.ToArray();
         }
+        static string Lost(string word,double same){return word+" "+same.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);}
+#if WAKE_TESTS
+        // For each word the best place on the line and the best of the others.
+        internal static IEnumerable<KeyValuePair<double,double>> Headings(Bitmap panel){
+            Header layout;
+            if(PilotRows(panel,out layout)==null)yield break;
+            var b=new Raster(panel);
+            foreach(string word in WordInk().Keys.Where(w=>w!="distance")){
+                var same=Words(b,layout.Row).Select(w=>Word(b.View(),word,w.Left,layout.Row)).OrderByDescending(s=>s).ToArray();
+                yield return new KeyValuePair<double,double>(same[0],same[1]);
+            }
+        }
+#endif
         // For whoever asks for enemies only. A pilot whose colour is not recognised
         // may be one, so without an attack colour the list is unread and not empty.
         static OverviewContact[] PilotContacts(Bitmap panel,out Header layout){
@@ -202,22 +315,37 @@ namespace EveOS {
         }
         // The least alike of four parts, so that a common beginning does not carry
         // a different end. A short name leaves the same parts empty.
-        internal static double NameAlike(double[] a,double[] b){
-            if(a==null || b==null || a.Length!=b.Length)return 0;
-            int width=a.Length/NameHeight;
-            double worst=1;
-            for(int part=0;part<NameParts;part++){
-                double sa=0,sb=0,aa=0,bb=0,ab=0;
-                int n=0;
-                for(int i=0;i<a.Length;i++){
-                    if(i%width*NameParts/width!=part)continue;
-                    n++;sa+=a[i];sb+=b[i];aa+=a[i]*a[i];bb+=b[i]*b[i];ab+=a[i]*b[i];
+        internal static double NameAlike(double[] a,double[] b){return a==null || b==null?0:Alike(a,a.Length/NameHeight,b,b.Length/NameHeight,NameHeight,NameParts);}
+        // Two pictures of one line of text. Every row of the table stands at its own
+        // fraction of a pixel, and so does a window that was moved, therefore the
+        // best shift of up to a pixel counts. The text is where the other one is.
+        static double Alike(double[] a,int wa,double[] b,int wb,int height,int parts){
+            int width=Math.Min(wa,wb);
+            if(width<parts || Math.Abs(wa-wb)>width/4)return 0;
+            double best=0;
+            foreach(double dy in nudge)foreach(double dx in nudge){
+                double u=dx-Math.Floor(dx),v=dy-Math.Floor(dy),worst=1;
+                int x0=(int)Math.Floor(dx),y0=(int)Math.Floor(dy);
+                Func<int,int,double> at=(x,y)=>x<0 || y<0 || x>=wb || y>=height?0:b[y*wb+x];
+                for(int part=0;part<parts && worst>best;part++){
+                    double sa=0,sb=0,aa=0,bb=0,ab=0;
+                    int n=0;
+                    // The outer lines and columns have no neighbour to mix with.
+                    for(int y=1;y<height-1;y++)for(int x=Math.Max(1,(part*width+parts-1)/parts);x<Math.Min(width-1,((part+1)*width+parts-1)/parts);x++){
+                        double p=a[y*wa+x],q=u==0 && v==0?at(x+x0,y+y0):
+                            (at(x+x0,y+y0)*(1-u)+at(x+x0+1,y+y0)*u)*(1-v)+(at(x+x0,y+y0+1)*(1-u)+at(x+x0+1,y+y0+1)*u)*v;
+                        n++;sa+=p;sb+=q;aa+=p*p;bb+=q*q;ab+=p*q;
+                    }
+                    double s=aa-sa*sa/n,t=bb-sb*sb/n;
+                    bool noA=s<400*n,noB=t<400*n;
+                    worst=Math.Min(worst,noA && noB?1:noA || noB?0:(ab-sa*sb/n)/Math.Sqrt(s*t));
                 }
-                double u=aa-sa*sa/n,v=bb-sb*sb/n;
-                bool noA=u<400*n,noB=v<400*n;
-                worst=Math.Min(worst,noA && noB?1:noA || noB?0:(ab-sa*sb/n)/Math.Sqrt(u*v));
+                best=Math.Max(best,worst);
+                if(best>=.97)return best;
             }
-            return worst;
+            return best;
         }
+        // The whole place first: that is where it mostly is.
+        static readonly double[] nudge={0,-.5,.5,-1,1};
     }
 }
