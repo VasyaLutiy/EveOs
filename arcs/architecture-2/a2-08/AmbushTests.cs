@@ -502,6 +502,86 @@ namespace EveOS
                 return b.Sent==0 && (string)b.Status()["state"]=="stopped"?b.Quiet():"went on";
             }
         }
+        // The same without any rule on the shield, so nobody hands the ship back.
+        static string Dogged(){
+            var m=Json.Parse(Fire()).AsMap();
+            m["rules"]=m.Items("rules",32).Where(r=>(string)r.AsMap()["action"]!="alert").ToArray();
+            return Json.Encode(m);
+        }
+        static PilotBench Brave(bool alert){
+            var b=new PilotBench(record,alert?Fire():Dogged(),Armed(),true,crops,null);
+            b.Client.CaptureMs=60;b.Client.Rockets=true;
+            return b;
+        }
+        static int Faint(PilotBench b){lock(b.Told)return b.Told.Count(t=>t.Contains("Щит"));}
+        // The first live fight: the shield falls while he is being locked.
+        static string Falls(bool alert){
+            using(var b=Brave(alert)){
+                b.Client.LockMs=2500;
+                b.Client.Pressed=what=>{if(what=="Ctrl+pilot 0")b.Client.Empty=true;};
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Stands(ShowClient.Red,8896);
+                if(alert){
+                    if(!b.Stopped(9000))return Stop(b,"goes on");
+                    var end=b.Status();
+                    Console.WriteLine("  "+end["reason"]+" "+end["alert"]+", "+b.Client.Sent);
+                    return (string)end["reason"]=="shield_low" && end["alert"]!=null && Faint(b)==0 && b.Client.Sent=="Ctrl+pilot 0"?b.Quiet():"ended "+Json.Encode(end);
+                }
+                if(!b.Until(()=>Shots(b).Length>0 && b.Client.At("Alt+F2").Length>0 && b.Client.At("Alt+F4").Length>0,30000))return Stop(b,"no fire or no tackle");
+                Thread.Sleep(2000);
+                Console.WriteLine("  "+b.Client.Sent+", shield "+b.Status()["shieldPct"]+"\r\n  "+String.Join("\r\n  ",b.Told));
+                return Stop(b,Faint(b)!=1?"told "+Faint(b):(string)b.Status()["state"]!="flying"?"state":null);
+            }
+        }
+        // Nobody can read the shield for the whole fight. Unknown is not a number.
+        static string Unread(bool alert){
+            using(var b=Brave(alert)){
+                b.Client.DialHidden=true;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                Thread.Sleep(4000);
+                b.Client.Stands(ShowClient.Red,8896);
+                if(alert){
+                    if(!Waits(b,"shield_unread"))return Stop(b,"the reason "+State(b).Get("code"));
+                    Thread.Sleep(3000);
+                    return Stop(b,b.Sent==0?null:"pressed");
+                }
+                if(!b.Until(()=>Shots(b).Length>0 && b.Client.At("Alt+F2").Length>0,30000))return Stop(b,"no fight");
+                return Stop(b,b.Status()["shieldPct"]!=null || Log(b).Where(x=>(string)x["type"]=="frame").Any(x=>x["view"].AsMap()["signals"].AsMap()["shield_pct"]!=null)?"a number out of nothing":Faint(b)==0?null:"told");
+            }
+        }
+        // The ship is lost in the middle of the fight and he stays near. With a window
+        // over the HUD the loss is seen when it is gone, and until then nothing is pressed.
+        static string Lost(int which,string when,bool hidden){
+            if(which>=ShowClient.Capsules.Length)return "no picture of a capsule, see -Capsule";
+            using(var b=Brave(false)){
+                b.Client.RangeM=20000;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                if(when=="nobody there")b.Client.HudHidden=hidden;
+                else b.Client.Stands(ShowClient.Red,8896);
+                if(when!="nobody there" && !b.Until(()=>b.Client.Log.Any(x=>x.Value==when),30000))return Stop(b,"no "+when);
+                b.Client.HudHidden=hidden;
+                b.Client.Lose(ShowClient.Capsules[which]);
+                if(!b.Until(()=>b.Client.LostAt>=0,2000))return Stop(b,"no loss");
+                long at=b.Client.LostAt;
+                if(when=="nobody there")b.Client.Stands(ShowClient.Red,6000);
+                if(hidden){
+                    Thread.Sleep(6000);
+                    if(b.Client.Log.Any(x=>x.Key>at))return Stop(b,"pressed on the capsule");
+                    if((string)b.Status()["state"]=="stopped")return Stop(b,"ended without a sign");
+                    Console.WriteLine("  hidden: "+State(b).Get("waitingFor"));
+                    b.Client.HudHidden=false;
+                }
+                long open=b.Client.Now;
+                if(!b.Stopped(5000))return Stop(b,"goes on in the capsule");
+                Console.WriteLine("  "+when+": "+b.Status()["reason"]+" after "+(b.Client.Now-(hidden?open:at))+" ms, "+b.Client.Sent);
+                Thread.Sleep(1500);
+                if(b.Client.Log.Any(x=>x.Key>at))return "pressed on the capsule "+b.Client.Sent;
+                return (string)b.Status()["reason"]=="capsule"?b.Quiet():"ended "+b.Status()["reason"];
+            }
+        }
         // Fifteen seconds stay fifteen, whatever the operator does.
         static string Spent(){
             using(var b=Bench()){
@@ -738,7 +818,8 @@ namespace EveOS
             Console.OutputEncoding=new UTF8Encoding(false);
             if(args[0]=="--replay"){plan=args[2];return Replay(args[1],int.Parse(args[3]),int.Parse(args[4]));}
             record=args[0];crops=args[1];plan=args[2];ship=args[3];
-            string only=args.Length>4?args[4]:"";
+            string only=args.Length>4 && args[4]!="-"?args[4]:"";
+            ShowClient.Capsules=args.Skip(5).ToArray();
             Action<string,Func<string>> run=(name,test)=>{
                 if(only!="" && !only.Split(',').Any(o=>name.StartsWith(o+" ",StringComparison.Ordinal)))return;
                 var t=Stopwatch.StartNew();
@@ -794,6 +875,17 @@ namespace EveOS
             run("50 the mouse is left on the table",()=>Left(false));
             run("51 the hand while the mouse is taken away",()=>Left(true));
             run("52 the hand before the first picture",Slow);
+            run("53 the shield falls under the floor during the lock",()=>Falls(false));
+            run("54 the same with a rule that hands the ship back",()=>Falls(true));
+            run("55 the shield is never read",()=>Unread(false));
+            run("56 the same with a rule that hands the ship back",()=>Unread(true));
+            n=57;
+            foreach(int w in new[]{0,1})foreach(string x in new[]{"nobody there","Ctrl+pilot 0","W+card","F1 pilot 0"}){
+                int which=w;string when=x;
+                run(n+++" the ship is lost at "+when+", capsule "+(which+1),()=>Lost(which,when,false));
+            }
+            run("65 the ship is lost behind a window, nobody there",()=>Lost(1,"nobody there",true));
+            run("66 the ship is lost behind a window, in the fight",()=>Lost(1,"F1 pilot 0",true));
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

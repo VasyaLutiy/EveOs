@@ -144,7 +144,8 @@ namespace EveOS
             using(var s=new Shot()){
                 if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return false;}
                 ambush.Observe(Table(s.Panel),s.At);
-                var prey=ambush.Aim(Blind()??calm,s.At);
+                // The ship may be gone since the last full picture.
+                var prey=ambush.Aim(Blind()??(vessel.Look(s.Ship)?null:"ship_unseen")??calm,s.At);
                 var now=HugePanelReader.ReadCardArea(s.Cards);
                 if(prey==null || !ambush.Room(now,cardsBefore))return false;
                 if(clock.ElapsedMilliseconds-s.At>CardManeuver.FreshMs){ambush.Aim("late_frame",s.At);return false;}

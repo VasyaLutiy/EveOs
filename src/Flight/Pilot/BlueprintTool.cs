@@ -182,7 +182,7 @@ namespace EveOS
             return new {name="combat_blueprint",
                 description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web, and in an ambush the weapon when a rule says so. "+
                     "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
-                    "status: state, target, order, orderNote (no range order given yet and why, or not confirmed), modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
+                    "A low shield ends it only when the blueprint has an alert on the shield. Without one it fights on until the ship is lost, and you are told once. status: state, target, order, orderNote (no range order given yet and why, or not confirmed), modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
                     "It never commands drones. A blueprint without an ambush never locks anybody: without a locked target it waits and presses nothing, and takes the next active card. "+
                     "A blueprint with an ambush watches the tab Targets, which you open first, and locks a pilot of an attack colour by itself as soon as he is out of warp and near enough, then flies on him alone. list and status tell its limits, the colours and why it waits. You get a message when the fight begins and when it is lost. Until it locks somebody, the operator's mouse, Esc or another window only pauses it: status says paused, why and what is needed, and it goes on by itself. Meanwhile the cursor stays off Overview and you lock nobody. "+
                     "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",
@@ -251,7 +251,6 @@ namespace EveOS
             if(ship==null)return new[]{wrong,own}.Where(x=>x!=null).ToArray();
             var no=BlueprintCheck.Refusals(b,ship).Select(BlueprintWords.Refuse).ToList();
             if(own!=null)no.Add(own);
-            if(BlueprintFlight.Danger(b).Length==0)no.Add("Нет сообщения о щите, а по нему бой заканчивается.");
             string trap=Ambush.Refuse(b,AttackProfile.Current);
             if(trap!=null)no.Add(trap);
             if(b.Ambush!=null && !session.Bindings.Combat.Commands.Contains("lock_target"))no.Add("Засада: в правах миссии нет захвата цели.");
@@ -327,7 +326,7 @@ namespace EveOS
                                 run.Say,session.MouseSimulation?(Action<bool>)(on=>{}):BlueprintFlight.Tones){Piloted=true,LimitMs=run.LimitMs};
                             flight.Serve=c=>FightServe(run,flight,c);
                             flight.Glance=()=>Table(eyes);
-                            if(run.Plan.Ambush!=null)flight.Wake=Awaken;
+                            flight.Wake=Awaken;
                             run.Attach(flight,files);
                             try{end=flight.Run(60000);}
                             catch(Exception e){

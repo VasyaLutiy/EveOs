@@ -1,10 +1,12 @@
 # Offline. The ambush (#141) on the simulator of the show. No model.
 # -Record: folder of cmd_runners\observe recording 2026-12-27 15:29, not published.
 # -Contact: folder with the crops of the flight of 28 December, not published.
-# -Only: numbers of tests, "1,7". All of them take about twelve minutes.
+# -Capsule: two HUD pictures of a capsule (NNNN-3.png of the observer), one with the
+# usual arcs, one with others. Not published. Without them tests 57-66 fail.
+# -Only: numbers of tests, "1,7". All of them take about fifteen minutes.
 # -Replay: a recording of the observer. Only the decisions over it, nothing is pressed.
 param([string]$Record,[string]$Contact,[string]$Replay,[int]$Enemies=2,[int]$WithinM=20000,
-    [string]$Blueprint='astero-show-1-group',[string]$Ship='astero',[string]$Only='',[switch]$NoBuild)
+    [string]$Blueprint='astero-show-1-group',[string]$Ship='astero',[string]$Only='',[string[]]$Capsule=@(),[switch]$NoBuild)
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 Push-Location (Join-Path $PSScriptRoot '..\..\..')
@@ -24,7 +26,7 @@ try {
     if(!$Record -or !$Contact){throw 'Record and Contact are needed'}
     # The lock file and the logs of the simulator stay apart from other tests.
     $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path (Join-Path $old[0] "ambush-$PID")).FullName
-    & .\bin\AmbushTests.exe (Resolve-Path $Record).ProviderPath (Resolve-Path $Contact).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $Only
+    & .\bin\AmbushTests.exe (Resolve-Path $Record).ProviderPath (Resolve-Path $Contact).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Only){$Only}else{'-'}) @Capsule
     if($LASTEXITCODE){throw 'Ambush tests failed'}
 } finally {
     if($env:TEMP -ne $old[0]){Remove-Item -LiteralPath $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue}
