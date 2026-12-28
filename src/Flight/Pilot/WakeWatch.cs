@@ -155,16 +155,15 @@ namespace EveOS
             if(pilots!=null)Count(o);
             return o;
         }
-        // Of the pilots only enemies count. Without one, those of an unknown side.
+        // Of the pilots only the attack colours count. Without one, those of an unknown colour.
         internal static void Count(WakeRule.Look o){
-            var rows=Side(o.Pilots,PilotSide.Enemy);
-            if(o.Unsure=rows.Length==0 && o.Pilots.Any(p=>p.Side==PilotSide.Unknown))rows=Side(o.Pilots,PilotSide.Unknown);
-            o.Enemies=ChaseRule.Presence.Of(rows);
+            var rows=o.Pilots.Where(p=>p.Enemy).ToArray();
+            if(o.Unsure=rows.Length==0 && o.Pilots.Any(p=>p.Colour==null))rows=o.Pilots.Where(p=>p.Colour==null).ToArray();
+            o.Enemies=ChaseRule.Presence.Of(rows.Select(p=>p.Contact).ToArray());
         }
-        static OverviewContact[] Side(PilotRow[] pilots,PilotSide side){return pilots.Where(p=>p.Side==side).Select(p=>p.Contact).ToArray();}
         static Map Facts(WakeRule.Look o){
-            // How many of each side. The picture of a name stays in memory.
-            var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Side).ToDictionary(g=>g.Key.ToString(),g=>(object)g.Count());
+            // How many of each colour. The picture of a name stays in memory.
+            var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Colour==null?"unknown":p.Colour.Name).ToDictionary(g=>g.Key,g=>(object)g.Count());
             return new Map{{"pilots",pilots},{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
                 {"tabKnown",o.Tab==null?null:(object)o.TabShows},{"unit",o.Speed.Unit.ToString()},{"mps",o.Speed.Mps}};
         }

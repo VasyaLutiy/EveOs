@@ -17,8 +17,8 @@ namespace EveOS {
             // This tab has shown an enemy before, so an empty one means something.
             internal bool TabShows;
             internal WarpSpeed Speed;
-            // On the table of pilots only, null elsewhere. There Enemies counts
-            // the red rows, and when none is red those whose side is not told.
+            // On the table of pilots only, null elsewhere. There Enemies counts the
+            // rows of an attack colour, and without one those of an unknown colour.
             internal PilotRow[] Pilots;
             internal bool Unsure;
         }
@@ -34,8 +34,10 @@ namespace EveOS {
             // Seconds from the picture to the end of the warp, null when unknown.
             internal double? ExitS;
             internal List List;
-            // No red row among them.
+            // Not one of an attack colour among them.
             internal bool Unsure;
+            // Of these rows, as the pilot is told. Empty on a table without pilots.
+            internal string Colours="";
             // Of the nearest one, only for Landed.
             internal int? SpeedMps;
         }
@@ -46,17 +48,10 @@ namespace EveOS {
         // Between two readings of the speed at the end of a warp.
         const int SpeedGapMs=10000;
         // The end of a warp, by the client itself.
-        internal const double ExitMps=100;
+        internal const double ExitMps=PilotTracks.ExitMps;
         // No ship flies like this on its own drive.
         const double WarpMps=100000;
         const int FitMs=3000,ListMs=2000;
-        // The same for a pilot in Overview, where a longer number is cut.
-        const int SwiftMps=20000;
-        // Overview repaints about twice a second.
-        const int RepaintMs=600;
-        // No warp is watched on the list longer than this.
-        const int FlightMs=30000;
-        const double SameName=.8;
 
         internal bool Warping {get;private set;}
         internal bool Present {get;private set;}
@@ -133,80 +128,24 @@ namespace EveOS {
             if(streak<2){Close=true;return null;}
             Present=true;
             return new Event{Kind=Kind.Enemy,At=o.At,Rows=p.Seen,Unread=p.DistanceUnread,NearestM=p.NearestM,Unsure=o.Unsure,
+                Colours=o.Pilots==null || o.Unsure?"":PilotRow.Colours(o.Pilots.Where(r=>r.Enemy)),
                 InWarp=Warping,ExitS=Warping?ExitIn(o.At):null};
         }
-        // One pilot, known by the picture of the name while the watch lasts.
-        sealed class Pilot {
-            internal double[] Name;
-            internal bool Unsure,Told;
-            internal Flight Flight;
-            internal long SeenAt,Since,SlowAt;
-            internal int Swift;
-            internal int? LastM,Slowest;
-            // The row when the speed was at its lowest.
-            internal OverviewContact SlowRow;
-        }
-        enum Flight {None,Inbound,Landed,Leaving}
-        readonly List<Pilot> pilots=new List<Pilot>();
         // He comes in warp, he is out of it. Two messages, and none when he goes.
+        readonly PilotTracks pilots=new PilotTracks();
         Event FollowPilots(Look o){
-            pilots.RemoveAll(p=>o.At-p.SeenAt>EmptyMs);
-            var landed=new List<KeyValuePair<Pilot,PilotRow>>();
-            var coming=new List<KeyValuePair<Pilot,PilotRow>>();
-            var free=pilots.ToList();
-            foreach(var row in (o.Pilots??new PilotRow[0]).Where(r=>r.Side==PilotSide.Enemy || r.Side==PilotSide.Unknown)){
-                var p=free.OrderByDescending(x=>HugePanelReader.NameAlike(x.Name,row.Name)).FirstOrDefault(x=>HugePanelReader.NameAlike(x.Name,row.Name)>=SameName);
-                if(p==null)pilots.Add(p=new Pilot());
-                free.Remove(p);
-                p.Name=row.Name;p.Unsure=row.Side==PilotSide.Unknown;p.SeenAt=o.At;
-                if(Lands(p,row,o.At))landed.Add(new KeyValuePair<Pilot,PilotRow>(p,row));
-                else if(p.Flight==Flight.Inbound && !p.Told)coming.Add(new KeyValuePair<Pilot,PilotRow>(p,row));
-                p.LastM=row.Contact.Distance??p.LastM;
-            }
-            Hunting=pilots.Any(p=>p.Flight==Flight.Inbound || p.Flight!=Flight.Leaving && p.Swift>0);
+            pilots.Observe(o.Pilots,o.At);
+            for(int i=0;i<pilots.Leaves;i++)Notes.Add("pilot_leaves");
+            Hunting=pilots.All.Any(p=>p.Flight==PilotTracks.Flight.Inbound || p.Flight!=PilotTracks.Flight.Leaving && p.Swift>0);
             // Who is out of warp is the more urgent, the others wait for the next picture.
-            var some=landed.Count>0?landed:coming;
+            bool landed=pilots.Landed.Count>0;
+            var some=(landed?pilots.Landed:pilots.Coming.Where(p=>!p.Told)).ToList();
             if(some.Count==0)return null;
-            if(some.Any(x=>!x.Key.Unsure))some.RemoveAll(x=>x.Key.Unsure);
-            foreach(var x in some)x.Key.Told=true;
-            var near=some.OrderBy(x=>x.Value.Contact.Distance??int.MaxValue).First().Value.Contact;
-            return new Event{Kind=landed.Count>0?Kind.Landed:Kind.Inbound,At=o.At,Rows=some.Count,Unread=some.Count(x=>!x.Value.Contact.Distance.HasValue),
-                NearestM=near.Distance,SpeedMps=landed.Count>0?near.Velocity:null,Unsure=some[0].Key.Unsure};
-        }
-        static bool Repainted(OverviewContact a,OverviewContact b){return a.Distance!=b.Distance || a.Radial!=b.Radial || a.Transversal!=b.Transversal;}
-        // True on the picture that shows him out of the warp that brought him.
-        bool Lands(Pilot p,PilotRow row,long at){
-            if(row.SpeedAtLeast>=SwiftMps){
-                int? now=row.Contact.Distance;
-                bool? closer=row.Closer??(now.HasValue && p.LastM.HasValue && now!=p.LastM?now<p.LastM:(bool?)null);
-                p.Swift++;p.Slowest=null;
-                if(closer==false){
-                    if(p.Flight!=Flight.Leaving)Notes.Add("pilot_leaves");
-                    p.Flight=Flight.Leaving;
-                }else if(p.Flight==Flight.Inbound){
-                    if(at-p.Since>FlightMs)p.Flight=Flight.Leaving;
-                }else if(closer==true && p.Swift>=2){
-                    // One picture may be misread.
-                    p.Flight=Flight.Inbound;p.Since=at;p.Told=false;
-                }
-                return false;
-            }
-            int? speed=row.Contact.Velocity;
-            if(!speed.HasValue)return false;
-            p.Swift=0;
-            if(p.Flight!=Flight.Inbound){
-                if(p.Flight==Flight.Leaving)p.Flight=Flight.None;
-                return false;
-            }
-            // In warp the speed only falls. The client ends it at 100 m/s, and one
-            // who is no slower a repaint later flies on his own drive already. The
-            // same row again proves nothing, it may not have been repainted.
-            bool rises=speed>p.Slowest*1.03,holds=speed>=p.Slowest*.97 && at-p.SlowAt>=RepaintMs && Repainted(p.SlowRow,row.Contact);
-            if(!p.Slowest.HasValue || speed<p.Slowest*.97){p.SlowAt=at;p.SlowRow=row.Contact;}
-            p.Slowest=Math.Min(speed.Value,p.Slowest??int.MaxValue);
-            if(speed>ExitMps && !rises && !holds)return false;
-            p.Flight=Flight.Landed;p.Slowest=null;
-            return true;
+            if(some.Any(p=>!p.Unsure))some.RemoveAll(p=>p.Unsure);
+            foreach(var p in some)p.Told=true;
+            var near=some.OrderBy(p=>p.Row.Contact.Distance??int.MaxValue).First().Row.Contact;
+            return new Event{Kind=landed?Kind.Landed:Kind.Inbound,At=o.At,Rows=some.Count,Unread=some.Count(p=>!p.Row.Contact.Distance.HasValue),
+                NearestM=near.Distance,SpeedMps=landed?near.Velocity:null,Unsure=some[0].Unsure,Colours=PilotRow.Colours(some.Select(p=>p.Row))};
         }
         // True on the picture that shows the end of a warp.
         bool FollowWarp(Look o){
@@ -282,7 +221,7 @@ namespace EveOS {
                     e.List==WakeRule.List.Unproven?"В открытой вкладке Overview врагов не видно, но она ещё ни разу их не показывала.":
                     "Открытая вкладка Overview не читается, есть ли враги, неизвестно.");
             if(e.Kind==WakeRule.Kind.Inbound || e.Kind==WakeRule.Kind.Landed)return Mark+Pilots(e);
-            string text=Mark+(e.Unsure?"В Overview пилот, сторона не распознана: ":"В Overview враг: ")+e.Rows+" "+Rows(e.Rows)+", "+
+            string text=Mark+(e.Unsure?"В Overview пилот, сторона не распознана: ":"В Overview враг"+Painted(e)+": ")+e.Rows+" "+Rows(e.Rows)+", "+
                 (e.NearestM.HasValue?(e.Unread>0?"ближайший из прочитанных ":"ближайший ")+Distance(e.NearestM.Value):"дистанция не прочитана")+".";
             if(!e.InWarp)return text;
             if(!e.ExitS.HasValue)return text+" Корабль ещё в варпе.";
@@ -291,12 +230,13 @@ namespace EveOS {
         }
         static string Pilots(WakeRule.Event e){
             bool one=e.Rows==1,landed=e.Kind==WakeRule.Kind.Landed;
-            return (e.Unsure?one?"Пилот, сторона не распознана,":"Пилоты, сторона не распознана,":one?"Вражеский пилот":"Вражеские пилоты")+
+            return (e.Unsure?one?"Пилот, сторона не распознана,":"Пилоты, сторона не распознана,":(one?"Вражеский пилот":"Вражеские пилоты")+Painted(e))+
                 (landed?one?" вышел из варпа: ":" вышли из варпа: ":one?" в варпе, приближается: ":" в варпе, приближаются: ")+
                 (one?"":e.Rows+", ближайший "+(e.NearestM.HasValue && e.Unread>0?"из прочитанных ":""))+
                 (e.NearestM.HasValue?Distance(e.NearestM.Value):"дистанция не прочитана")+
                 (!landed?"":", "+(one?"":"его ")+(e.SpeedMps.HasValue?"скорость "+e.SpeedMps.Value.ToString("N0",ru).Replace('\u00a0',' ')+" м/с":"скорость не прочитана"))+".";
         }
+        static string Painted(WakeRule.Event e){return e.Colours==""?"":" ("+e.Colours+")";}
         static string Rows(int n){
             int d=n%10,h=n%100;
             return d==1 && h!=11?"строка":d>=2 && d<=4 && (h<12 || h>14)?"строки":"строк";

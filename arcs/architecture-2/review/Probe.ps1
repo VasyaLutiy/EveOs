@@ -5,7 +5,7 @@ $stage=Join-Path $env:TEMP ("EveOS-review-"+[Guid]::NewGuid().ToString("N"))
 $target=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru | Where-Object Entry -eq 'arcs\combat-reflexes\movement\test-execution.cmd')
 if($target.Count -ne 1 -or $target[0].Defines -notmatch 'CAPTURE_ONLY' -or $target[0].Defines -notmatch 'AUTHORITY_TESTS'){throw 'Simulator only'}
 $target=$target[0]
-foreach($file in ($target.Sources+@('telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','pilot-control\permissions.json','pilot-control\pilot.yaml','telemetry\drone-font-13.json','assets\combat\templates\npcs.csv'))){
+foreach($file in ($target.Sources+@('telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','telemetry\overview-colours.json','pilot-control\permissions.json','pilot-control\pilot.yaml','telemetry\drone-font-13.json','assets\combat\templates\npcs.csv'))){
     $dst=Join-Path $stage $file
     [void][IO.Directory]::CreateDirectory((Split-Path $dst))
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $dst

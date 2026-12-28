@@ -87,10 +87,12 @@ namespace EveOS
             internal readonly List<string> Said=new List<string>();
             internal long At;
             static double[] Name(int who){var r=new Random(who);return Enumerable.Range(0,72*14).Select(i=>r.Next(3)==0?200.0:0).ToArray();}
-            internal static PilotRow Row(int m,int? speed,bool? closer=null,int who=1,PilotSide side=PilotSide.Enemy){
+            internal static PilotRow Row(int m,int? speed,bool? closer=null,int who=1,string colour="red"){
                 bool whole=speed<10000;
-                return new PilotRow{Side=side,Name=Name(who),Closer=closer,SpeedAtLeast=whole?null:speed,
-                    Contact=new OverviewContact{Distance=m<0?(int?)null:m,Velocity=whole?speed:null,Hostile=side==PilotSide.Enemy}};
+                var painted=AttackProfile.Current.Known.Named(colour??"");
+                bool enemy=AttackProfile.Current.Attacks(painted);
+                return new PilotRow{Colour=painted,Enemy=enemy,Name=Name(who),Closer=closer,SpeedAtLeast=whole?null:speed,
+                    Contact=new OverviewContact{Distance=m<0?(int?)null:m,Velocity=whole?speed:null,Hostile=enemy}};
             }
             internal Contact Look(int stepMs,params PilotRow[] rows){
                 At+=stepMs;
@@ -103,7 +105,7 @@ namespace EveOS
             internal Contact Empty(int times=1){for(int i=0;i<times;i++)Look(1000);return this;}
             internal string Expect(params string[] said){return Said.SequenceEqual(said)?null:"said ["+String.Join(" | ",Said)+"]";}
         }
-        const string Comes="Вражеский пилот в варпе, приближается: 653 км.",Lands="Вражеский пилот вышел из варпа: 12 км, скорость 98 м/с.";
+        const string Comes="Вражеский пилот (красный) в варпе, приближается: 653 км.",Lands="Вражеский пилот (красный) вышел из варпа: 12 км, скорость 98 м/с.";
         static string Pilots(){
             Func<int,int?,bool?,PilotRow> r=(m,v,c)=>Contact.Row(m,v,c);
             Func<Contact> comes=()=>new Contact().Empty(3).Look(1000,r(900000,1000000,true)).Look(120,r(653000,1000000,true));
@@ -115,9 +117,9 @@ namespace EveOS
             wrong=comes().Look(120,r(40000,null,null)).Look(120).Look(120,r(12000,98,null)).Expect(Comes,Lands);
             if(wrong!=null)return "gap: "+wrong;
             // The picture at 100 m/s was missed: faster again, or no slower a repaint later.
-            wrong=comes().Look(120,r(13000,400,true)).Look(120,r(13000,430,true)).Look(120,r(13000,900,true)).Expect(Comes,"Вражеский пилот вышел из варпа: 13 км, скорость 430 м/с.")??
+            wrong=comes().Look(120,r(13000,400,true)).Look(120,r(13000,430,true)).Look(120,r(13000,900,true)).Expect(Comes,"Вражеский пилот (красный) вышел из варпа: 13 км, скорость 430 м/с.")??
                 comes().Look(120,r(13000,400,true)).Look(120,r(13000,400,true)).Look(120,r(13000,400,true)).Expect(Comes)??
-                comes().Look(120,r(13000,400,true)).Look(350,r(14000,400,true)).Look(350,r(14000,400,true)).Expect(Comes,"Вражеский пилот вышел из варпа: 14 км, скорость 400 м/с.")??
+                comes().Look(120,r(13000,400,true)).Look(350,r(14000,400,true)).Look(350,r(14000,400,true)).Expect(Comes,"Вражеский пилот (красный) вышел из варпа: 14 км, скорость 400 м/с.")??
                 // A list that is not repainted.
                 comes().Look(120,r(13000,6699,true)).Empty(4).Look(120,r(13000,6699,true)).Look(1000,r(13000,6699,true)).Look(1000,r(13000,6699,true)).Expect(Comes);
             if(wrong!=null)return "missed: "+wrong;
@@ -127,37 +129,82 @@ namespace EveOS
             if(wrong!=null)return "leaves: "+wrong;
             // One picture alone, a fast drive, and a warp to nowhere in particular.
             wrong=new Contact().Empty(3).Look(1000,r(653000,1000000,true)).Empty(9).Expect()??
-                new Contact().Empty(3).Look(1000,r(21000,9000,true)).Look(120,r(19000,11000,true)).Look(120,r(17000,90,true)).Expect("В Overview враг: 1 строка, ближайший 19 км.");
+                new Contact().Empty(3).Look(1000,r(21000,9000,true)).Look(120,r(19000,11000,true)).Look(120,r(17000,90,true)).Expect("В Overview враг (красный): 1 строка, ближайший 19 км.");
             if(wrong!=null)return "no warp: "+wrong;
             // Comes a second time.
             wrong=comes().Look(120,r(12000,98,null)).Look(120,r(22000,51000,false)).Empty(9).Look(1000,r(653000,1000000,true)).Look(120,r(653000,1000000,true)).Look(120,r(12000,98,null)).Expect(Comes,Lands,Comes,Lands);
             return wrong==null?null:"again: "+wrong;
         }
         static string Sides(){
-            Func<int,int,int?,bool?,PilotSide,PilotRow> r=(who,m,v,c,side)=>Contact.Row(m,v,c,who,side);
+            Func<int,int,int?,bool?,string,PilotRow> r=(who,m,v,c,colour)=>Contact.Row(m,v,c,who,colour);
             // Ours and strangers of a known colour come and go without a word.
-            foreach(var side in new[]{PilotSide.Ally,PilotSide.Neutral}){
+            foreach(string side in new[]{"blue","grey"}){
                 string no=new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,side)).Look(120,r(1,600000,1000000,true,side)).Look(120,r(1,12000,98,null,side)).Look(1000,r(1,12000,98,null,side)).Expect();
                 if(no!=null)return side+": "+no;
             }
-            var u=PilotSide.Unknown;var e=PilotSide.Enemy;
+            string u=null,e="red";
             string wrong=new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,u)).Look(120,r(1,653000,1000000,true,u)).Look(120,r(1,12000,98,null,u))
                 .Expect("Пилот, сторона не распознана, в варпе, приближается: 653 км.","Пилот, сторона не распознана, вышел из варпа: 12 км, скорость 98 м/с.")??
                 // Not in warp. An enemy beside him is news.
                 new Contact().Empty(3).Look(1000,r(1,30000,200,null,u)).Look(350,r(1,30000,200,null,u)).Look(1000,r(1,30000,200,null,u),r(2,40000,200,null,e)).Look(350,r(1,30000,200,null,u),r(2,40000,200,null,e))
-                .Expect("В Overview пилот, сторона не распознана: 1 строка, ближайший 30 км.","В Overview враг: 1 строка, ближайший 40 км.");
+                .Expect("В Overview пилот, сторона не распознана: 1 строка, ближайший 30 км.","В Overview враг (красный): 1 строка, ближайший 40 км.");
             if(wrong!=null)return wrong;
             // Two enemies and an ally between them. The rows change places.
-            return new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,e),r(2,700000,1000000,true,e)).Look(120,r(1,653000,1000000,true,e),r(3,660000,1000000,true,PilotSide.Ally),r(2,700000,1000000,true,e))
-                .Look(120,r(3,9000,50,null,PilotSide.Ally),r(2,12000,98,null,e),r(1,13000,1400,true,e)).Look(120,r(3,9000,50,null,PilotSide.Ally),r(1,12000,98,null,e),r(2,12000,150,null,e))
-                .Expect("Вражеские пилоты в варпе, приближаются: 2, ближайший 653 км.",Lands,Lands)??
-                (WakeWords.Say(new WakeRule.Event{Kind=WakeRule.Kind.Landed,Rows=2,Unread=1,NearestM=9870,SpeedMps=1200},0)=="[EveOS] Вражеские пилоты вышли из варпа: 2, ближайший из прочитанных 9,9 км, его скорость 1 200 м/с."?null:"words of two");
+            return new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,e),r(2,700000,1000000,true,e)).Look(120,r(1,653000,1000000,true,e),r(3,660000,1000000,true,"blue"),r(2,700000,1000000,true,e))
+                .Look(120,r(3,9000,50,null,"blue"),r(2,12000,98,null,e),r(1,13000,1400,true,e)).Look(120,r(3,9000,50,null,"blue"),r(1,12000,98,null,e),r(2,12000,150,null,e))
+                .Expect("Вражеские пилоты (красный) в варпе, приближаются: 2, ближайший 653 км.",Lands,Lands)??
+                (WakeWords.Say(new WakeRule.Event{Kind=WakeRule.Kind.Landed,Rows=2,Unread=1,NearestM=9870,SpeedMps=1200,Colours="красный, оранжевый"},0)=="[EveOS] Вражеские пилоты (красный, оранжевый) вышли из варпа: 2, ближайший из прочитанных 9,9 км, его скорость 1 200 м/с."?null:"words of two");
         }
+        static string Repo(string file){return File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..",file));}
         static string Colours(){
-            Func<int,int,int,PilotSide> side=(red,green,blue)=>HugePanelReader.Side(Color.FromArgb(red,green,blue));
-            return side(102,6,5)==PilotSide.Enemy && side(109,20,22)==PilotSide.Enemy && side(31,69,132)==PilotSide.Ally && side(95,97,96)==PilotSide.Neutral &&
-                // Background, a chosen row, orange, green, violet, a red one fading out.
-                new[]{side(10,11,13),side(26,40,46),side(110,55,5),side(20,100,30),side(90,30,120),side(32,11,10)}.All(x=>x==PilotSide.Unknown)?null:"colours";
+            var known=AttackProfile.FromFile();
+            Func<int,int,int,string> name=(red,green,blue)=>{bool chosen;var c=known.Find(Color.FromArgb(red,green,blue),out chosen);return c==null?null:c.Name+(chosen?" chosen":"");};
+            // As the client painted them on 28 December.
+            string seen=String.Join(",",name(102,6,5),name(109,18,19),name(109,22,22),name(129,50,3),name(132,50,5),name(135,60,16),name(141,67,26),name(31,69,132),name(95,97,96));
+            if(seen!="red,red chosen,red chosen,orange,orange,orange chosen,orange chosen,blue,grey")return seen;
+            // Background, a chosen row, brown, green, violet, a red one fading out.
+            return new[]{name(10,11,13),name(26,40,46),name(110,55,5),name(20,100,30),name(90,30,120),name(32,11,10)}.All(x=>x==null)?null:"a colour nobody described";
+        }
+        const string Violet="{\"name\":\"violet\",\"told\":\"фиолетовый\",\"plain\":{\"min\":[80,20,110],\"max\":[100,40,130]},\"selected\":null}",OneColour="{\"version\":1,\"colours\":["+Violet+"]}";
+        // Colours and profiles are data: what is added there works, what is wrong is refused.
+        static string Profiles(){
+            var known=AttackProfile.FromFile();
+            Func<string,string> no=yaml=>{try{AttackProfile.Read(yaml,known);return null;}catch(InvalidDataException e){return e.Message;}};
+            Func<string,string> bad=json=>{try{RowColours.Parse(json);return null;}catch(InvalidDataException e){return e.Message;}};
+            var shipped=AttackProfile.Read(Repo("pilot-control\\pilot.yaml"),known);
+            if(shipped.Name!="fw" || shipped.Told!="красный, оранжевый")return "shipped "+shipped.Name+" "+shipped.Told;
+            foreach(string line in Repo("pilot-control\\pilot.yaml").Split('\n').SkipWhile(x=>!x.StartsWith("attackProfiles:")).Skip(1).TakeWhile(x=>x.StartsWith("  ")))
+                if(line.Contains("blue"))return "blue is attacked by "+line;
+            if(AttackProfile.Read("version: 1",known).Colours.Length!=0)return "a file without profiles attacks";
+            string two="attackProfile: a\nattackProfiles:\n  a: [red]\n  b: ";
+            foreach(var x in new Dictionary<string,string>{
+                {"attackProfile: x\nattackProfiles:\n  a: [red]","профиля «x» нет. Есть: a."},{"attackProfiles:\n  a: [red]","не указан attackProfile"},{"attackProfile: a","профиля «a» нет"},
+                {two+"[]","список цветов пуст"},{two+"red","в квадратных скобках"},{two+"[pink]","цвета «pink» нет"},{two+"[red, red]","повторяется"},{two+"[red]\n  b: [red]","записан дважды"}}){
+                string said=no(x.Key);
+                if(said==null || !said.Contains(x.Value))return x.Key+" → "+said;
+            }
+            if(bad(OneColour)!=null)return bad(OneColour);
+            foreach(var x in new Dictionary<string,string>{
+                {OneColour.Replace(Violet,Violet+","+Violet),"записан дважды"},{OneColour.Replace("\"selected\":null","\"selected\":{\"min\":[100,40,130],\"max\":[120,60,150]}"),"пересекаются"},
+                {OneColour.Replace("[80,20,110]","[180,20,110]"),"min не больше max"},{OneColour.Replace("[80,20,110]","[80,20]"),"по три числа"},{OneColour.Replace("130]","300]"),"по три числа"},
+                {OneColour.Replace("violet","1"),"name латиницей"},{"{}","не читается"},{"x","не читается"}}){
+                string said=bad(x.Key);
+                if(said==null || !said.Contains(x.Value))return x.Key+" → "+said;
+            }
+            // A new colour, only by the two files. Then it is gone again.
+            bool chosen;
+            var own=AttackProfile.Read("attackProfile: mine\nattackProfiles:\n  mine: [violet]\n",RowColours.Parse(OneColour));
+            if(!own.Attacks(own.Known.Find(Color.FromArgb(90,30,120),out chosen)) || own.Known.Find(Color.FromArgb(102,6,5),out chosen)!=null)return "the new colour";
+            // The same grey pilot: a stranger in one profile, an enemy in the other.
+            Func<string,Contact> comes=colour=>new Contact().Empty(3).Look(1000,Contact.Row(653000,1000000,true,1,colour)).Look(120,Contact.Row(653000,1000000,true,1,colour)).Look(120,Contact.Row(12000,98,null,1,colour));
+            try{
+                string wrong=comes("grey").Expect();
+                if(wrong!=null)return "fw: "+wrong;
+                AttackProfile.Use(AttackProfile.Read(Repo("pilot-control\\pilot.yaml").Replace("attackProfile: fw","attackProfile: nullsec"),known));
+                wrong=comes("grey").Expect("Вражеский пилот (серый) в варпе, приближается: 653 км.","Вражеский пилот (серый) вышел из варпа: 12 км, скорость 98 м/с.")??comes("blue").Expect()??
+                    comes("orange").Expect("Вражеский пилот (оранжевый) в варпе, приближается: 653 км.","Вражеский пилот (оранжевый) вышел из варпа: 12 км, скорость 98 м/с.");
+                return wrong==null?null:"nullsec: "+wrong;
+            }finally{AttackProfile.Use(null);}
         }
         static string Hidden(){
             // Short gaps, an unread list and a tab that never shows enemies.
@@ -474,19 +521,19 @@ namespace EveOS
         sealed class Crop {
             internal readonly int AtMs,X,Y;
             internal readonly string File;
-            internal readonly PilotSide? Side;
+            internal readonly string Colour;
             internal readonly int? Metres,Mps;
             // -1: a cut number, too fast for any drive.
-            internal Crop(int s,string file,int x,int y,PilotSide? side=null,int? m=null,int? mps=null){AtMs=s*1000;File=file;X=x;Y=y;Side=side;Metres=m;Mps=mps;}
+            internal Crop(int s,string file,int x,int y,string colour=null,int? m=null,int? mps=null){AtMs=s*1000;File=file;X=x;Y=y;Colour=colour;Metres=m;Mps=mps;}
         }
         static readonly Crop[] contact={
-            new Crop(0,"121138-669",1382,12),new Crop(4,"121142-673",1382,205,PilotSide.Enemy,653000,-1),new Crop(7,"121145-676",1382,12,PilotSide.Enemy,13000,6699),
-            new Crop(9,"121147-678",1382,12,PilotSide.Enemy,12000,98),new Crop(12,"121151-681",1382,12,PilotSide.Enemy,14000,224),new Crop(13,"121151-684",1382,12,PilotSide.Enemy,14000,299),
+            new Crop(0,"121138-669",1382,12),new Crop(4,"121142-673",1382,205,"red",653000,-1),new Crop(7,"121145-676",1382,12,"red",13000,6699),
+            new Crop(9,"121147-678",1382,12,"red",12000,98),new Crop(12,"121151-681",1382,12,"red",14000,224),new Crop(13,"121151-684",1382,12,"red",14000,299),
             // The distance of the last one is cut as well and has lost its unit.
-            new Crop(16,"121154-686",1170,0,PilotSide.Enemy,22000,-1),new Crop(18,"121156-688",1382,12,PilotSide.Enemy,null,-1),new Crop(23,"121201-691",1382,12)};
+            new Crop(16,"121154-686",1170,0,"red",22000,-1),new Crop(18,"121156-688",1382,12,"red",null,-1),new Crop(23,"121201-691",1382,12)};
         static readonly Crop[] others={
-            new Crop(0,"115835-329",1382,12,PilotSide.Ally,15000,359),new Crop(0,"120442-555",1382,12,PilotSide.Enemy,3354,75),
-            new Crop(0,"120858-567",1382,12,PilotSide.Enemy,21000,0)};
+            new Crop(0,"115835-329",1382,12,"blue",15000,359),new Crop(0,"120442-555",1382,12,"red",3354,75),
+            new Crop(0,"120858-567",1382,12,"red",21000,0)};
         // A crop without the heading lies over the picture before it.
         static Bitmap Paste(string folder,params Crop[] crops){
             var panel=new Bitmap(WakeWatch.PanelArea.Width,WakeWatch.PanelArea.Height,PixelFormat.Format32bppRgb);
@@ -503,11 +550,11 @@ namespace EveOS
                 Rectangle? table;
                 PilotRow[] rows;
                 if(HugePanelReader.WakeRows(p,out table,out rows)!=null || rows==null || !table.HasValue)return c.File+" not read";
-                if(rows.Length!=(c.Side.HasValue?1:0))return c.File+" rows "+rows.Length;
-                if(!c.Side.HasValue)continue;
+                if(rows.Length!=(c.Colour!=null?1:0))return c.File+" rows "+rows.Length;
+                if(c.Colour==null)continue;
                 var r=rows[0];
                 bool speed=c.Mps==-1?!r.Contact.Velocity.HasValue && r.SpeedAtLeast>=20000:r.Contact.Velocity==c.Mps;
-                if(r.Side!=c.Side || r.Contact.Distance!=c.Metres || !speed)return c.File+" "+r.Side+" "+r.Contact.Distance+" m "+r.Contact.Velocity+" m/s, not below "+r.SpeedAtLeast;
+                if(r.Colour==null || r.Colour.Name!=c.Colour || r.Contact.Distance!=c.Metres || !speed)return c.File+" "+(r.Colour==null?"no colour":r.Colour.Name)+" "+r.Contact.Distance+" m "+r.Contact.Velocity+" m/s, not below "+r.SpeedAtLeast;
             }
             // Other places: Militia before Type, everything after Name 12 px further.
             using(var p=Panel(folder,contact[3]))using(var q=new Bitmap(p)){
@@ -517,13 +564,13 @@ namespace EveOS
                 }
                 Rectangle? table;PilotRow[] rows;
                 HugePanelReader.WakeRows(q,out table,out rows);
-                if(rows==null || rows.Length!=1 || rows[0].Side!=PilotSide.Enemy || rows[0].Contact.Distance!=12000 || rows[0].Contact.Velocity!=98 || rows[0].Contact.Radial!=529)return "moved columns";
+                if(rows==null || rows.Length!=1 || !rows[0].Enemy || rows[0].Contact.Distance!=12000 || rows[0].Contact.Velocity!=98 || rows[0].Contact.Radial!=529)return "moved columns";
             }
             // Two neutral ones, and tabs of the same evening that are no tables of pilots.
             using(var p=Paste(folder,new Crop(0,"115651-264",1377,141))){
                 Rectangle? table;PilotRow[] rows;
                 HugePanelReader.WakeRows(p,out table,out rows);
-                if(rows==null || rows.Length!=2 || rows.Any(r=>r.Side!=PilotSide.Neutral))return "neutral";
+                if(rows==null || rows.Length!=2 || rows.Any(r=>r.Colour==null || r.Colour.Name!="grey" || r.Enemy))return "neutral";
             }
             foreach(var c in new[]{new Crop(0,"120043-383",1382,12),new Crop(0,"121025-613",1382,12),new Crop(0,"121536-744",1380,12),new Crop(0,"115551-239",1376,140)})using(var p=Paste(folder,c)){
                 HugeOverview.Header h;
@@ -594,7 +641,7 @@ namespace EveOS
             using(var cards=new Bitmap(580,140))using(var hud=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
                 foreach(var c in contact.Concat(others))using(var p=Panel(folder,c)){
                     var seen=ChaseSight.Read(cards,p,hud,0).Seen;
-                    int enemies=c.Side==PilotSide.Enemy?1:0;
+                    int enemies=c.Colour=="red"?1:0;
                     if(seen.Rows==null || seen.Rows.Length!=enemies)return c.File+" enemies "+(seen.Rows==null?"unread":seen.Rows.Length.ToString());
                     if(enemies==0)continue;
                     var row=seen.Rows[0];
@@ -695,6 +742,7 @@ namespace EveOS
             Run("a pilot comes, lands and leaves",Pilots);
             Run("enemy, ally, neutral, not told",Sides);
             Run("colours of a row",Colours);
+            Run("colours and attack profiles are data",Profiles);
             Run("hidden rows, another tab",Hidden);
             Run("end of a warp",WarpOut);
             Run("what the tab can tell",WarpWords);

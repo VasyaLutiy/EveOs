@@ -5,11 +5,11 @@ using System.Linq;
 using Header=EveOS.HugeOverview.Header;
 
 namespace EveOS {
-    // Whose side a pilot is on, by what the client paints the row with. The
-    // colours are the client's own. Any other colour, or none, is Unknown.
-    internal enum PilotSide {Unknown,Enemy,Ally,Neutral}
     internal sealed class PilotRow {
-        internal PilotSide Side;
+        // What the client paints the row with. Null: no entry of the data file fits.
+        internal RowColour Colour;
+        // His colour is one of the active attack profile.
+        internal bool Enemy;
         // Hostile only for Enemy. Velocity and Radial only when whole.
         internal OverviewContact Contact;
         // A number longer than its column loses its end. What is left of it still
@@ -19,6 +19,8 @@ namespace EveOS {
         internal bool? Closer;
         // The picture of the name. It is never read, only compared.
         internal double[] Name;
+        // Each colour once, as the pilot is told.
+        internal static string Colours(IEnumerable<PilotRow> rows){return AttackProfile.Tell(rows.Where(r=>r.Colour!=null).Select(r=>r.Colour).Distinct());}
     }
     // The table of pilots, #135: the one with the heading Militia. Rows takes the
     // columns of the known tabs as one piece and refuses it. Here every heading
@@ -80,31 +82,34 @@ namespace EveOS {
             Span speed=column(speedWord),radial=column(radialWord),transversal=column(transversalWord);
             if(militia<0 || speed==null || radial==null || name<0 || name+1>=words.Count)return null;
             layout=refs[0].At(first,best);
+            var attack=AttackProfile.Current;
             var rows=new List<PilotRow>();
             for(int index=0,y=first;y+9<b.h;index++,y=first+(int)(index*RowPitch)){
                 var fill=RowFill(b,y);
                 // Nothing where the distance stands, or a row that is fading out.
                 if(!Enumerable.Range(40,50).Any(x=>Enumerable.Range(y-4,9).Any(j=>b.G(x,j)-fill.G>=70)))continue;
-                var side=Side(fill);
+                bool chosen;
+                var colour=attack.Known.Find(fill,out chosen);
+                bool enemy=attack.Attacks(colour);
                 int? distance=Even(b,GridLeft,95,y,fill.G)?GridDistance(b,first,y)??DrawnDistance(b,first,index)??PlainDistance(b,y,fill.G):null;
                 // Text of a window over the table is no pilot.
-                if(side==PilotSide.Unknown && !distance.HasValue)continue;
+                if(colour==null && !distance.HasValue)continue;
                 var v=ReadSpeed(b,speed,y,fill.G);
                 var r=ReadSpeed(b,radial,y,fill.G);
                 var t=transversal==null?new CellSpeed():ReadSpeed(b,transversal,y,fill.G);
-                rows.Add(new PilotRow{Side=side,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),
-                    Contact=new OverviewContact{Row=y,Hostile=side==PilotSide.Enemy,PlayerOutline=true,Distance=distance,Velocity=v.Value,Radial=r.Value,Transversal=t.Value,
-                        // The highlight of the chosen row makes the red one lighter.
-                        Selected=side==PilotSide.Enemy?fill.G>=13:side==PilotSide.Unknown && fill.B-fill.R>12 && fill.G-fill.R>8,
+                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),
+                    Contact=new OverviewContact{Row=y,Hostile=enemy,PlayerOutline=true,Distance=distance,Velocity=v.Value,Radial=r.Value,Transversal=t.Value,
+                        // The highlight of the chosen row makes a painted one lighter.
+                        Selected=chosen || colour==null && fill.B-fill.R>12 && fill.G-fill.R>8,
                         Bracket=IncomingAggression.Unknown,TypeMark=new byte[0],Immobile=v.Any || r.Any?false:(bool?)null}});
             }
             return rows.ToArray();
         }
-        // For whoever asks for enemies only. A pilot whose side is not told may be
-        // one, so without a red row the list is unread and not empty.
+        // For whoever asks for enemies only. A pilot whose colour is not recognised
+        // may be one, so without an attack colour the list is unread and not empty.
         static OverviewContact[] PilotContacts(Bitmap panel,out Header layout){
             var rows=PilotRows(panel,out layout);
-            return rows==null || rows.All(r=>r.Side!=PilotSide.Enemy) && rows.Any(r=>r.Side==PilotSide.Unknown)?null:rows.Select(r=>r.Contact).ToArray();
+            return rows==null || rows.All(r=>!r.Enemy) && rows.Any(r=>r.Colour==null)?null:rows.Select(r=>r.Contact).ToArray();
         }
         // The lines above and below the text, all along the row.
         static Color RowFill(Raster b,int row){
@@ -115,14 +120,6 @@ namespace EveOS {
                 return line[line.Count/2];
             };
             return Color.FromArgb(middle(16),middle(8),middle(0));
-        }
-        // Seen so far: red 102,6,5 and 109,20,22 when chosen, blue 31,69,132, grey
-        // 95,97,96. Orange, which the client uses for others, is none of them.
-        internal static PilotSide Side(Color c){
-            int most=Math.Max(c.R,Math.Max(c.G,c.B)),least=Math.Min(c.R,Math.Min(c.G,c.B));
-            if(c.R>=60 && c.R>=4*Math.Max(c.G,c.B))return PilotSide.Enemy;
-            if(c.B>=90 && c.B-c.G>=40 && c.G-c.R>=20)return PilotSide.Ally;
-            return least>=70 && most-least<=12?PilotSide.Neutral:PilotSide.Unknown;
         }
         // No menu and no tooltip over a cell.
         static bool Even(Raster b,int from,int to,int row,int fill){

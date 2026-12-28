@@ -12,6 +12,13 @@ targetSelection:
   lookAheadMs: 2000
   switchAdvantageM: 2000
 
+# Кого рефлекс атакует на вкладке Targets, по цвету строки. Свой профиль: строка с именем
+# и списком цветов из telemetry/overview-colours.json. Нераспознанный цвет не атакует никогда.
+attackProfile: fw
+attackProfiles:
+  fw: [red, orange]
+  nullsec: [red, orange, grey]
+
 # Имя корабля -> файл привязок в telemetry/. Новый корабль добавляется строкой и файлом.
 ships:
   Astero-317: keyboard.json
