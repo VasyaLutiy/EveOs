@@ -37,7 +37,7 @@ namespace EveOS
         const int Pace=380,MwdMs=10000;
         static readonly Rectangle Caption=new Rectangle(170,45,310,70),Speed=new Rectangle(76,332,58,28),
             Distance=new Rectangle(30,215,64,19),Speeds=new Rectangle(325,215,215,19),CardText=new Rectangle(45,108,95,20),Card=new Rectangle(45,0,95,130);
-        static readonly Point Portrait=new Point(1469,38);
+        internal static readonly Point Portrait=new Point(1469,38);
 
         // One of a group. The active one lives in RangeM and ClosingMps.
         internal sealed class Foe {

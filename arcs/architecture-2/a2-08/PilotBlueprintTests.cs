@@ -278,8 +278,10 @@ namespace EveOS
                 Console.WriteLine("  "+b.Client.Sent+", "+String.Join(", ",Lines(b,"maneuver").Select(Status))+"\r\n  "+Json.Encode(end));
                 if((string)end["reason"]!="time_over")return "ended "+end["reason"];
                 if(b.Client.At(b.Order).Length!=1)return "ordered again "+b.Client.Sent;
+                // Off the launcher, off the card after the click, and no third time.
                 var moves=Lines(b,"cursor");
-                if(moves.Length!=1 || !Equals(moves[0]["left"],true) || b.Client.Panel.Cursor!=space)return "mouse "+Json.Encode(moves)+" at "+b.Client.Panel.Cursor;
+                var from=moves.Select(x=>new Point(Convert.ToInt32(x["fromX"]),Convert.ToInt32(x["fromY"])));
+                if(!from.SequenceEqual(new[]{ShowClient.Launcher,ShowClient.Portrait}) || moves.Any(x=>!Equals(x["left"],true)) || b.Client.Panel.Cursor!=space)return "mouse "+Json.Encode(moves)+" at "+b.Client.Panel.Cursor;
                 // Not one picture was judged with the mouse on the launcher.
                 if(Lines(b,"frame").Any(x=>Equals(x["view"].AsMap()["orderAssumed"],true)))return "a picture without a caption";
                 return b.Quiet();
