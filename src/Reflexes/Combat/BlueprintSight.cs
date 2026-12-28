@@ -36,9 +36,11 @@ namespace EveOS
             internal readonly HashSet<string> AtMost=new HashSet<string>();
             // A new assignment and who made it, or the end of the last one.
             internal string Assigned,Lost;
+            // order_active is 0 only because of NoOrderYet, nothing was read.
+            internal bool OrderAssumed;
             internal object Report(){
                 return new {target=Readings.Subject,issue=Issue,noHands=Readings.NoHands,stop=Readings.Stop,signals=Readings.Values,atMost=AtMost.ToArray(),
-                    distanceFrom=DistanceFrom,order=Order,orderOn=OrderOn,orderRangeM=OrderRangeM,assigned=Assigned,lost=Lost};
+                    distanceFrom=DistanceFrom,order=Order,orderOn=OrderOn,orderRangeM=OrderRangeM,orderAssumed=OrderAssumed,assigned=Assigned,lost=Lost};
             }
         }
 
@@ -109,6 +111,11 @@ namespace EveOS
         // The caller gave the order on the card of this target, and nobody else
         // gives orders meanwhile.
         internal void Given(){given=target;givenSeen=leftOrder=false;offs=0;unsureAt=null;}
+
+        // The hands have not given a single order in this run. Then a caption that
+        // cannot be read is not the blueprint's order. Whoever has hands sets it and
+        // takes it back with the first order. From then on unread is unknown.
+        internal bool NoOrderYet {get;set;}
 
         // Beside a pilot another range of the client is told and flown, not refused.
         internal bool AnySetting {get;set;}
@@ -367,6 +374,8 @@ namespace EveOS
                 else if(at-(unsureAt=unsureAt??at)>=LossMs)active=0;
             }
             else if(!ours && target.HasValue && v.Order!=null)active=0;
+            // While the client waits for a target somebody else gives an order.
+            if(NoOrderYet && target.HasValue && v.Order==null && o.Caption!=HugePanelReader.CaptionState.Prompt){active=0;v.OrderAssumed=true;}
             otherBefore=other;
             if(active==1 && !(orderedAt.HasValue && inForce))orderedAt=at;
             if(active.HasValue)inForce=active==1;
