@@ -3,7 +3,7 @@
 # -Contact: folder with the crops of the flight of 28 December, not published.
 # -Capsule: two HUD pictures of a capsule (NNNN-3.png of the observer), one with the
 # usual arcs, one with others. Not published. Without them tests 57-66 fail.
-# -Only: numbers of tests, "1,7". All of them take about fifteen minutes.
+# -Only: numbers of tests, "1,7". All of them take about twenty minutes.
 # -Replay: a recording of the observer. Only the decisions over it, nothing is pressed.
 param([string]$Record,[string]$Contact,[string]$Replay,[int]$Enemies=2,[int]$WithinM=20000,
     [string]$Blueprint='astero-show-1-group',[string]$Ship='astero',[string]$Only='',[string[]]$Capsule=@(),[switch]$NoBuild)
@@ -15,7 +15,7 @@ try {
     if(!$NoBuild){
         $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
         $pilot=@($targets | Where-Object {$_.Entry -eq 'cmd_runners\build\build-pilot.cmd'})[0].Args | Where-Object {$_ -notmatch '^/(main|out):'}
-        & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,BLUEPRINT_TESTS /main:EveOS.AmbushTests /out:bin\AmbushTests.exe @pilot "$PSScriptRoot\ShowClient.cs" "$PSScriptRoot\PilotBlueprintTests.cs" "$PSScriptRoot\AmbushTests.cs"
+        & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,BLUEPRINT_TESTS /main:EveOS.AmbushTests /out:bin\AmbushTests.exe @pilot "$PSScriptRoot\ShowClient.cs" "$PSScriptRoot\PilotBlueprintTests.cs" "$PSScriptRoot\AmbushTests.cs" "$PSScriptRoot\FirstShotTests.cs"
         if($LASTEXITCODE){throw 'Test build failed'}
     }
     if($Replay){
