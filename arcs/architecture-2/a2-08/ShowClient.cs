@@ -107,13 +107,42 @@ namespace EveOS
                 using(var ink=new SolidBrush(Color.FromArgb(c(0),c(1),c(2))))g.FillRectangle(ink,at.X-13+3*(i%9),at.Y-13+3*(i/9),3,3);
             }
         }
+        // Keep at Range is put together, no recording shows it at this range: the
+        // heading and the hint "Keep at Range" under the held key are cut from the
+        // recorded heading "Keeping at Range" (N120), at the places where the reader
+        // was calibrated for the client. The line below is the recorded one of the
+        // orbit, "5,000 m". With Beacon it says 6,500 m: ",500 m" from there, the 6
+        // from a recorded speed. "Click target" is written here, nothing reads it.
+        const string motion="arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/";
+        bool keeping;
+        // HUD of the fight of 28 December, not published: the caption "Orbiting,
+        // Beacon - 2,500 m" and the same with the tooltip of the launcher over it.
+        internal static string Beacon,Explained;
+        void Cut(Graphics g,string file,Rectangle from,int x,int y){
+            g.DrawImage(Strip(file),new Rectangle(620+x,602+y,from.Width,from.Height),from,GraphicsUnit.Pixel);
+        }
+        void Keep(Graphics g){
+            g.FillRectangle(Brushes.Black,620+Caption.X,602+Caption.Y,Caption.Width,41);
+            Cut(g,motion+"N120-hud.png",new Rectangle(124,34,204,32),124,54);
+            if(Beacon==null)return;
+            g.FillRectangle(Brushes.Black,620+355,602+86,70,20);
+            g.DrawImage(Part(1156,3),new Rectangle(620+360,602+89,9,14),99,341,9,14,GraphicsUnit.Pixel);
+            Cut(g,Beacon,new Rectangle(336,88,50,17),369,88);
+        }
+        void Hint(Graphics g){
+            g.FillRectangle(Brushes.Black,620+100,602+25,330,110);
+            Cut(g,motion+"N120-hud.png",new Rectangle(127,38,50,28),159,58);
+            Cut(g,motion+"N120-hud.png",new Rectangle(228,38,98,28),230,58);
+            using(var font=new Font("Segoe UI",13,GraphicsUnit.Pixel))g.DrawString("Click target",font,Brushes.Silver,620+190,602+90);
+        }
         // The tooltip of a module: over the caption while the mouse rests on the
-        // rack, or for good. Painted where it stood in the fight of 28 December.
+        // rack, or for good. Recorded, else painted where it stood in that fight.
         internal volatile bool Tooltip,TooltipStays;
         internal static readonly Point Launcher=new Point(981,837);
         static readonly Rectangle rack=Rectangle.FromLTRB(955,810,1260,990);
         void Explain(Graphics g){
             var box=new Rectangle(853,612,254,190);
+            if(Explained!=null){Cut(g,Explained,new Rectangle(233,10,box.Width+1,box.Height+1),233,10);return;}
             using(var fill=new SolidBrush(Color.FromArgb(235,8,9,10)))g.FillRectangle(fill,box);
             using(var edge=new Pen(Color.FromArgb(40,42,44)))g.DrawRectangle(edge,box);
             using(var font=new Font("Segoe UI",15,GraphicsUnit.Pixel))
@@ -173,7 +202,7 @@ namespace EveOS
                 var c=Panel.Cursor;
                 bool card=Math.Abs(c.X-Portrait.X+88*Slot)<12 && Math.Abs(c.Y-Portrait.Y)<12;
                 what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":"nothing");
-                if(what=="W+card" && Locked && Obeys){Ordered=true;captionEnds=null;Selected=Target;}
+                if((what=="W+card" || what=="E+card") && Locked && Obeys){Ordered=true;keeping=what=="E+card";captionEnds=null;Selected=Target;}
             }
             if(what!=null)lock(Log)Log.Add(new KeyValuePair<long,string>(Now,what));
             if(Pressed!=null)Pressed(what??kind+" "+code);
@@ -199,7 +228,7 @@ namespace EveOS
             OwnMps+=Math.Max(-900*s,Math.Min((mwd.HasValue?900:200)*s,wish-OwnMps));
             if(Escapes && escapes==0 && Needs.All(c=>c=='2'?now-scrambler>4000:now-web>4000)){away=now;escapes++;}
             if(away.HasValue && mwd.HasValue && mwd>away)away=null;
-            ClosingMps=away.HasValue?(RangeM<12500?-1000:43):RangeM<=5200?0:!Ordered?217:mwd.HasValue?1746:619;
+            ClosingMps=away.HasValue?(RangeM<12500?-1000:43):RangeM<=(keeping?6400:5200)?0:!Ordered?217:mwd.HasValue?1746:619;
             RangeM-=ClosingMps*s;
             if(RangeM>9000)scrambler=null;
             if(RangeM>10000)web=null;
@@ -265,11 +294,9 @@ namespace EveOS
                 }
                 if(Ordered && Orbit30)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Orbit-hud.png"))
                     g.DrawImage(other,new Rectangle(620+Caption.X,602+Caption.Y,Caption.Width,Caption.Height),Caption.X,Caption.Y,Caption.Width,Caption.Height,GraphicsUnit.Pixel);
-                else if(!Ordered && elsewhere)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Approach-hud.png")){
-                    var all=new Rectangle(70,25,310,105);
-                    g.DrawImage(other,new Rectangle(620+all.X,602+all.Y,all.Width,all.Height),all,GraphicsUnit.Pixel);
-                }
-                else Put(g,Ordered?1140:555,3,Caption);
+                else if(!Ordered && elsewhere)Cut(g,Beacon??motion+"Approach-hud.png",new Rectangle(70,25,350,105),70,25);
+                else{Put(g,Ordered?1140:555,3,Caption);if(Ordered && keeping)Keep(g);}
+                if(Panel.Held(69))Hint(g);
                 Put(g,Near(ownAt,OwnMps),3,Speed);
                 if(TooltipStays || Tooltip && rack.Contains(Panel.Cursor))Explain(g);
                 Put(g,Phase(mwd,1151,1178),3,Icon(1));
