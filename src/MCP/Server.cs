@@ -156,6 +156,9 @@ namespace EveOS
         void Call(object id,Map p,long received)
         {
             string name=p.Str("name");
+#if DIRECT_PILOT
+            WakeBind(p);
+#endif
             Map args=p.ContainsKey("arguments") ? p.Get("arguments").AsMap() : new Map();
             bool allowed=Tools.Allows(mode,name,session.PressEnabled,session.CombatEnabled,session.FocusEnabled);
 #if DIRECT_PILOT
@@ -331,6 +334,7 @@ namespace EveOS
             {
 #if DIRECT_PILOT
                 directJobs.Diagnostics=log;
+                WakeOpen();
 #elif HUGE_SHADOW
                 shadowJobs.Diagnostics=log;
 #endif
@@ -343,7 +347,12 @@ namespace EveOS
                         if(line.Length!=0) Dispatch(line);
                     }
                 }
-                finally { Stop(); }
+                finally {
+#if DIRECT_PILOT
+                    WakeClose();
+#endif
+                    Stop();
+                }
             }
         }
         static int Main(string[] args)
@@ -361,6 +370,13 @@ namespace EveOS
             var server=new Server("capture",0);
 #elif MOUSE_ONLY
 #if DIRECT_PILOT
+            // Not a server: the window of the pilot around one. It never touches the game.
+            if(args.Length>1 && (args[0]==CodexHost.Flag || args[0]==CodexHost.CheckFlag)){
+                var rest=new string[args.Length-1];
+                Array.Copy(args,1,rest,0,rest.Length);
+                try{return args[0]==CodexHost.Flag?CodexHost.Run(rest):CodexHost.Check(rest);}
+                catch(Exception e){WakeLog.Write("window_failed",new Map{{"reason",e.GetType().Name}});Console.Error.WriteLine("Codex window: "+e.GetType().Name);return 1;}
+            }
             if(args.Length>=1 && args.Length<=2 && args[0]=="--check-profile"){
                 try{
                     var keys=PilotChannel.ProfileKeys(PilotProfile.Load(args.Length==2?args[1]:null));

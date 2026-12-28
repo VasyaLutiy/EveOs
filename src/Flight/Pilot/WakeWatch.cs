@@ -1,0 +1,229 @@
+#if DIRECT_PILOT
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+
+namespace EveOS
+{
+    // Tabs of Overview that have shown an enemy, by the picture of their name.
+    // An empty list means something only in one of these. Nobody has to tell
+    // which tabs they are.
+    sealed class WakeTabs
+    {
+        const int Most=16;
+        readonly string file;
+        readonly List<string> known=new List<string>();
+        internal WakeTabs(string path){
+            file=path;
+            try{if(File.Exists(file))known.AddRange(((object[])Json.Parse(File.ReadAllText(file))).OfType<string>().Take(Most));}
+            catch(Exception){known.Clear();}
+        }
+        internal bool Shows(string tab){return known.Any(x=>HugePanelReader.SameTab(x,tab));}
+        internal void Learn(string tab){
+            if(tab==null || Shows(tab))return;
+            known.Insert(0,tab);
+            if(known.Count>Most)known.RemoveAt(Most);
+            try{Directory.CreateDirectory(Path.GetDirectoryName(file));File.WriteAllText(file,Json.Encode(known));}
+            catch(Exception e){WakeLog.Write("tabs_not_saved",new Map{{"reason",e.GetType().Name}});}
+        }
+    }
+
+    // Looks at the screen beside the pilot and tells her thread what changed. Its
+    // own window handle, its own thread, no gate of the calls and no input.
+    sealed class WakeWatch : IDisposable
+    {
+        internal static readonly Rectangle PanelArea=ChaseSight.PanelArea;
+        // Panel and HUD of one picture. Null: there is no picture now.
+        internal sealed class Shot : IDisposable {
+            internal Bitmap Panel,Ship;
+            public void Dispose(){if(Panel!=null)Panel.Dispose();if(Ship!=null)Ship.Dispose();}
+        }
+        sealed class Letter {internal WakeRule.Event Event;internal string Id,Thread;internal long At;internal DateTime Utc;}
+        // The end of a warp is worth a closer look than a quiet flight.
+        const int QuietMs=1000,CloseMs=350;
+        readonly WakeLink link;
+        readonly Func<Shot> eyes;
+        readonly Func<bool> busy;
+        readonly WakeTabs tabs;
+        readonly WakeRule rule=new WakeRule();
+        readonly BlockingCollection<Letter> letters=new BlockingCollection<Letter>();
+        readonly CancellationTokenSource stop=new CancellationTokenSource();
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        Thread looking,writing;
+        volatile string thread;
+        // The window shows another session. This one wakes up with its next call.
+        volatile bool left;
+        string blind;
+        int looks;
+        double lookMs;
+
+        // eyes: throws when there is no picture. busy: the reflex has the ship.
+        internal WakeWatch(WakeLink l,Func<Shot> look,Func<bool> reflex,string tabFile){link=l;eyes=look;busy=reflex;tabs=new WakeTabs(tabFile);}
+
+        // The thread that called a tool of this very process, from the request of
+        // Codex itself. A helper agent of the pilot is not the pilot.
+        internal void Bind(Map meta){
+            if(meta==null)return;
+            string id=meta.Get("threadId") as string;
+            var turn=meta.Get("x-codex-turn-metadata") as Map;
+            Guid g;
+            if(id!=null && id==thread)left=false;
+            if(id==null || id==thread || !Guid.TryParse(id,out g))return;
+            if(turn==null || !Equals(turn.Get("thread_source"),"user") || !Equals(turn.Get("thread_id"),id)){
+                WakeLog.Write("thread_ignored",new Map{{"reason",turn==null?"no_metadata":"not_the_pilot"}});
+                return;
+            }
+            bool first=thread==null;
+            thread=id;
+            WakeLog.Write("bound",new Map{{"thread",id}});
+            if(!first)return;
+            looking=new Thread(LookLoop){IsBackground=true,Name="Wake eyes",Priority=ThreadPriority.BelowNormal};
+            writing=new Thread(WriteLoop){IsBackground=true,Name="Wake letters"};
+            looking.Start();writing.Start();
+        }
+        void Blind(string why){
+            if(why==blind)return;
+            blind=why;
+            WakeLog.Write(why==null?"eyes_open":"eyes_shut",new Map{{"reason",why}});
+        }
+        void LookLoop(){
+            try{
+                if(!HugePanelReader.Ready){Blind("no_references");return;}
+                bool away=false;
+                while(!stop.IsCancellationRequested){
+                    long began=clock.ElapsedMilliseconds;
+                    bool close=false;
+                    if(left || busy()){
+                        // The reflex handles its enemies itself. Not one picture is taken from it.
+                        if(!away)WakeLog.Write(left?"asleep":"reflex_has_the_ship");
+                        away=true;
+                    }else{
+                        if(away){away=false;rule.Forget();WakeLog.Write("awake");}
+                        try{close=Look(began);}
+                        catch(OperationCanceledException){Blind("stop_key");}
+                        catch(InvalidOperationException e){Blind(e is FocusUnavailable?"eve_not_in_front":PilotRpc.Safe(e.Message));}
+                        // One bad picture must not end the watch.
+                        catch(Exception e){Blind(e.GetType().Name);}
+                    }
+                    if(rule.Close && close)continue;
+                    long rest=(close?CloseMs:QuietMs)-(clock.ElapsedMilliseconds-began);
+                    if(stop.Token.WaitHandle.WaitOne((int)Math.Max(20,rest)))break;
+                }
+            }catch(Exception e){WakeLog.Write("watch_failed",new Map{{"reason",e.GetType().Name+" "+PilotRpc.Safe(e.Message)}});}
+        }
+        // True when the next picture should come soon.
+        bool Look(long began){
+            long at;
+            DateTime utc;
+            WakeRule.Look o;
+            using(var shot=eyes()){
+                at=clock.ElapsedMilliseconds;utc=DateTime.UtcNow;
+                o=Read(shot,at,tabs);
+            }
+            Blind(null);
+            // Nobody asked the reader for a frame that the reflex has meanwhile.
+            if(busy())return false;
+            looks++;lookMs+=clock.ElapsedMilliseconds-began;
+            if(looks%600==0)WakeLog.Write("alive",new Map{{"looks",looks},{"meanMs",Math.Round(lookMs/looks)}});
+            var e=rule.Observe(o);
+            if(rule.Present && o.Enemies!=null && o.Enemies.Seen>0 && !rule.Close)tabs.Learn(o.Tab);
+            foreach(string note in rule.Notes)WakeLog.Write(note,Facts(o));
+            if(e!=null){
+                var facts=Facts(o);
+                var letter=new Letter{Event=e,Id="eveos-"+Guid.NewGuid().ToString("N"),Thread=thread,At=at,Utc=utc};
+                facts["event"]=letter.Id;facts["kind"]=e.Kind.ToString();facts["capturedUtc"]=ChaseWriter.Stamp(utc);facts["exitS"]=e.ExitS;facts["list"]=e.Kind==WakeRule.Kind.WarpEnd?e.List.ToString():null;
+                WakeLog.Write("detected",facts);
+                letters.Add(letter);
+            }
+            return rule.Close || rule.Warping || o.Speed.Unit==WarpSpeed.Scale.Kilometres || o.Speed.Unit==WarpSpeed.Scale.Au;
+        }
+        internal static WakeRule.Look Read(Shot s,long at,WakeTabs tabs){
+            Rectangle? table;
+            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table));
+            string tab=HugePanelReader.OpenTab(s.Panel,table);
+            return new WakeRule.Look{At=at,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+        }
+        static Map Facts(WakeRule.Look o){
+            return new Map{{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
+                {"tabKnown",o.Tab==null?null:(object)o.TabShows},{"unit",o.Speed.Unit.ToString()},{"mps",o.Speed.Mps}};
+        }
+        void WriteLoop(){
+            try{
+                foreach(var x in letters.GetConsumingEnumerable(stop.Token)){
+                    long late=clock.ElapsedMilliseconds-x.At;
+                    if(late>link.PatienceMs){WakeLog.Write("expired",new Map{{"event",x.Id},{"lateMs",late}});continue;}
+                    string text=WakeWords.Say(x.Event,late);
+                    WakeLog.Write("sending",new Map{{"event",x.Id},{"text",text},{"lateMs",late}});
+                    var o=link.Deliver(x.Thread,text,x.Id,stop.Token);
+                    if(o.Reason==WakeLink.Left)left=true;
+                    WakeLog.Write(o.Delivered?"accepted":"refused",new Map{{"event",x.Id},{"how",o.How},{"attempts",o.Attempts},{"reason",o.Reason},
+                        {"afterMs",clock.ElapsedMilliseconds-x.At}});
+                }
+            }catch(OperationCanceledException){}
+            catch(Exception e){WakeLog.Write("letters_failed",new Map{{"reason",e.GetType().Name+" "+PilotRpc.Safe(e.Message)}});}
+        }
+        public void Dispose(){
+            stop.Cancel();
+            if(looking!=null)looking.Join(1500);
+            if(writing!=null)writing.Join(1500);
+        }
+    }
+
+    sealed partial class Server
+    {
+        WakeWatch wake;
+#if WAKE_TESTS
+        internal static Func<WakeWatch.Shot> WakeEyes;
+#endif
+        void WakeOpen(){
+            var link=WakeLink.FromEnvironment();
+            if(link==null)return;
+            Func<WakeWatch.Shot> eyes=null;
+#if WAKE_TESTS
+            eyes=WakeEyes;
+#endif
+            if(eyes==null && session.MouseSimulation)return;
+            // A handle of its own. It only takes pictures, and only while EVE is in front.
+            EveWindow view=null;
+            int pid=0;
+            wake=new WakeWatch(link,eyes??(()=>{
+                var window=session.ScanDevice as EveWindow;
+                int now=window==null?0:window.SelectedPid;
+                if(now<=0)throw new InvalidOperationException("window_unknown");
+                if(view==null || pid!=now){view=new EveWindow(now);pid=now;}
+                view.Enter();
+                try{
+                    view.BeginFrame();
+                    if(view.Width!=1920 || view.Height!=1008 || view.Dpi!=120)throw new InvalidOperationException("geometry");
+                    return view.CaptureWake();
+                }catch(InvalidOperationException){
+                    // Another character has another title. Begin with a clean handle.
+                    var old=view;view=null;old.Leave();
+                    throw;
+                }finally{if(view!=null)view.Leave();}
+            }),()=>directJobs.Busy || directFlying || ReflexFlies(),Path.Combine(Path.GetDirectoryName(LogFiles.DirectoryPath),"wake-tabs.json"));
+            WakeLog.Write("ready");
+        }
+        internal bool ReflexFlies(){
+#if REFLEX_PILOT
+            return Fighting;
+#else
+            return false;
+#endif
+        }
+        void WakeBind(Map request){
+            var w=wake;
+            if(w==null)return;
+            try{w.Bind(request.Get("_meta") as Map);}
+            catch(Exception e){WakeLog.Write("bind_failed",new Map{{"reason",e.GetType().Name}});}
+        }
+        void WakeClose(){var w=wake;wake=null;if(w!=null)w.Dispose();}
+    }
+}
+#endif

@@ -29,6 +29,33 @@ namespace EveOS
             }
         }
     }
+    // Signals to the pilot and the window of the pilot, #133. One line per step, also
+    // without --debug. Never the token of the local server or its address.
+    static class WakeLog
+    {
+        static readonly object gate=new object();
+        // The tests keep their lines apart.
+        internal static string Folder {get;set;}
+        internal static void Write(string step,Map fields=null)
+        {
+            try {
+                var utc=DateTime.UtcNow;
+                var row=new Map{{"utc",utc.ToString("o",CultureInfo.InvariantCulture)},{"step",step},{"pid",Pid}};
+                if(fields!=null)foreach(var f in fields)if(f.Value!=null)row[f.Key]=f.Value;
+                string root=Folder??LogFiles.DirectoryPath,line=Json.Encode(row)+"\n";
+                lock(gate){
+                    Directory.CreateDirectory(root);
+                    string path=Path.Combine(root,"wake-"+utc.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+".jsonl");
+                    // The host of the window writes here as well.
+                    for(int attempt=0;;attempt++)try{File.AppendAllText(path,line,new UTF8Encoding(false));return;}
+                        catch(IOException){if(attempt>=4)throw;Thread.Sleep(5);}
+                }
+            } catch {
+                try { Console.Error.WriteLine("EveOS: wake log unavailable."); } catch { }
+            }
+        }
+        static readonly int Pid=Process.GetCurrentProcess().Id;
+    }
 #endif
     // Called only by the diagnostics writer. Multiple local MCP servers share this file.
     static class ErrorLog

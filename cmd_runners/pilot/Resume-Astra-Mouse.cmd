@@ -50,8 +50,9 @@ set "BLUEPRINT_ARG="
 set "BLUEPRINT_TOOL="
 set "SHADOW_EXE=%PROJECT%\bin\EveOS.HugeShadow.v12.exe"
 set "MOTION_CHECK="
-if not "%~4"=="" goto usage
-for %%A in ("%~1" "%~2" "%~3") do (
+set "PLAIN_WINDOW="
+if not "%~5"=="" goto usage
+for %%A in ("%~1" "%~2" "%~3" "%~4") do (
     if /i "%%~A"=="--debug" (
         set "DEBUG_ARG=,'--debug'"
     ) else if /i "%%~A"=="--shadow-03" (
@@ -71,6 +72,8 @@ for %%A in ("%~1" "%~2" "%~3") do (
         if defined MISSION_NAME goto usage
         set "BLUEPRINT_ARG=,'--blueprint'"
         set "BLUEPRINT_TOOL=combat_blueprint"
+    ) else if /i "%%~A"=="--direct" (
+        set "PLAIN_WINDOW=1"
     ) else if /i "%%~A"=="check" (
         set "CHECK_ONLY=1"
     ) else if not "%%~A"=="" (
@@ -159,16 +162,26 @@ if defined BLUEPRINT_ARG echo FIGHT WITH THE REFLEX - combat_blueprint is open f
 if defined COMBAT_ARG echo EMERGENCY STOP: Ctrl+Shift+F12. Esc only cancels current input.
 if defined COMBAT_ARG echo focus_game available on request. No automatic focus at startup.
 if defined DEBUG_ARG echo Local diagnostics enabled in "%LOCALAPPDATA%\EveOS\Logs"
+rem The window of the pilot runs through a local Codex server, so that EveOS can
+rem write into her thread, #133. --direct is the launch as it was before.
+set "WAKE_WINDOW="
+if defined PILOT_SANDBOX if not defined PLAIN_WINDOW set "WAKE_WINDOW=1"
+if defined WAKE_WINDOW echo [EveOS] messages on - the screen watcher wakes the pilot. Launch with --direct to go without.
 set CODEX_ARGS=%CODEX_MODE% --cd "%ROOT%" %PILOT_SANDBOX% %MCP_CONFIG% %SESSION_ARG%
 if defined CHECK_ONLY goto check
+if defined WAKE_WINDOW goto window
 "%CLI%" %CODEX_ARGS%
+if errorlevel 1 goto failed
+exit /b 0
+:window
+"%EVEOS%" --codex-window "%CLI%" %CODEX_ARGS%
 if errorlevel 1 goto failed
 exit /b 0
 :proxy_disabled
 echo Paid WaveSpeed proxy disabled. Use Resume-Astra-Mouse.cmd --debug for direct Codex. 1>&2
 exit /b 3
 :usage
-echo Usage: Resume-Astra-Mouse.cmd [--fresh] [--debug] [check or --reflex-Combat15/Combat120/PvE120 optionally +MWD] 1>&2
+echo Usage: Resume-Astra-Mouse.cmd [--fresh] [--debug] [--direct] [check or --reflex-Combat15/Combat120/PvE120 optionally +MWD] 1>&2
 exit /b 2
 :approveTool
 set PILOT_APPROVALS=%PILOT_APPROVALS% -c "mcp_servers.%~1.tools.%~2.approval_mode='approve'"
@@ -196,6 +209,8 @@ if defined DEBUG_ARG if defined PILOT_APPROVALS echo MCP approvals:%PILOT_APPROV
 if defined TRAINING "%CLI%" %MCP_CONFIG% mcp get eveos_skills
 if errorlevel 1 exit /b 1
 "%CLI%" %CODEX_ARGS% --help >nul
+if errorlevel 1 exit /b 1
+if defined WAKE_WINDOW "%EVEOS%" --codex-window-check "%CLI%" %CODEX_ARGS%
 if errorlevel 1 exit /b 1
 "%CLI%" %MCP_CONFIG% mcp get eveos_navigator
 if errorlevel 1 exit /b 1
