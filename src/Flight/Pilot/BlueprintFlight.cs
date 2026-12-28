@@ -350,7 +350,7 @@ namespace EveOS
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
                     // The row is known to be this card's.
                     if(active!=null && !active.Distance.HasValue)active.Distance=(int?)view[Blueprint.Distance];
-                    cards.Observe(seen.Cards,shot.At,c=>ambush!=null && ambush.Owns(c));
+                    cards.Observe(seen.Cards,shot.At,Known);
                     shot.AgeMs=clock.ElapsedMilliseconds-shot.At;
                     if(seen.Rows!=null)crowd=seen.Rows.Length>plan.MaxEnemies?crowd+1:0;
                     // Below the reader's floor the blueprint cannot count any more.
@@ -546,11 +546,15 @@ namespace EveOS
                 if(no!=null){order.Reacquire(no);Vain(no);return false;}
                 var at=Spot(s.Cursor);
                 bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
+                // The gesture takes a while. Counted from the picture before this one,
+                // the next would come too late to know the card again.
+                cards.Observe(now,s.At,Known);
                 if(order.Gestures==0 && order.Detail!=null)Vain(order.Detail);
                 files.Line(new {type="order_click",n=Keep(s),utc=ChaseWriter.Stamp(s.Utc),sent,status=order.Status,detail=order.Detail,ms=clock.ElapsedMilliseconds-s.At});
                 return sent;
             }
         }
+        bool Known(TargetCard c){return ambush!=null && ambush.Owns(c);}
         void Vain(string why){why=ShowWords.End(why);if(!orderNo.Contains(why))orderNo.Add(why);}
         // Drives the one card gesture: look, look again and click, wait for the caption.
         void Steer(Shot shot,View view){

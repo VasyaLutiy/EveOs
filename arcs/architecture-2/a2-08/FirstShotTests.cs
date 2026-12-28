@@ -103,7 +103,7 @@ namespace EveOS
         // Reading takes as long as in the first fight. The click may not be older than
         // before, and the order is not lost because the pictures are.
         static string Aged(){
-            BlueprintFlight.ReadingMs=300;
+            BlueprintFlight.ReadingMs=360;
             try{using(var b=Bench()){
                 b.Client.CaptureMs=120;
                 string bad=Start(b);
@@ -121,7 +121,8 @@ namespace EveOS
                 if(ages[ages.Length/2]<550)return Stop(b,"the pictures are too fresh for this test");
                 if(took>3000)return Stop(b,"late");
                 if(b.Client.At("W+card").Length!=1 || orders.Any(o=>Convert.ToInt32(o["gestures"])>0 && Convert.ToInt32(o["captureToGestureMs"])>CardManeuver.FreshMs))return Stop(b,"not one fresh click");
-                return Stop(b,(string)orders[0]["status"]=="confirmed"?null:"not confirmed");
+                // The caption is seen, by the gesture itself or by the flight before it.
+                return Stop(b,(string)orders[0]["status"]=="confirmed" || (string)orders[0]["detail"]=="order_seen"?null:"not confirmed");
             }}finally{BlueprintFlight.ReadingMs=0;}
         }
         // The speed of the first fight on the row, a card that repaints once a second.
