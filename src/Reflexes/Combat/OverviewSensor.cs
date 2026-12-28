@@ -296,6 +296,8 @@ namespace EveOS {
                 }
                 return best;
             }
+            // The place of a table that was found by other means.
+            internal Header At(int row,double score){var h=(Header)MemberwiseClone();h.Row=row;h.Left=0;h.Score=score;return h;}
             const double Heading=.90;
             // Find the table by its separate headings. Under the cursor the
             // client draws a padlock instead of the sort arrow, lights a hovered
