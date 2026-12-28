@@ -479,7 +479,7 @@ namespace EveOS
         }
 #if BLUEPRINT_TESTS
         // A machine that reads slower, and the moment before the click of an order.
-        internal static int ReadingMs;
+        internal static int ReadingMs {get;set;}
         internal static Action Clicking {get;set;}
 #endif
         // The picture that is judged is the very one the gesture refers to.
