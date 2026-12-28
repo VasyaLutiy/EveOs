@@ -103,6 +103,8 @@ namespace EveOS
         bool leftOrder;
         readonly Dictionary<Module,int> leftOn=new Dictionary<Module,int>();
         int offs;
+        // Modules last seen at rest.
+        readonly HashSet<Module> resting=new HashSet<Module>();
         // The target our own gesture gave the order for. Names repeat, so the
         // caption alone cannot tell which of them it means.
         int? given;
@@ -121,10 +123,12 @@ namespace EveOS
             plan=b;ship=passport;until=untilMs;tolerant=forgive;Passport="unchecked";
             who=new ChaseRule(new ChaseRule.Intent{LimitM=b.MinM,CruiseMps=passport.CruiseMps??ChaseSight.CruiseMps,CruiseKnown=passport.CruiseMps.HasValue,Until=long.MaxValue});
         }
-        internal static int? Slot(ShipPassport p,Module m){
-            if(m==Module.Propulsion)return p.ModuleSlot;
-            var held=p.Held(BlueprintCheck.Kind(m));
-            return held==null?null:held.Slot;
+        // Its place on the HUD, null when the passport does not tell it.
+        internal static string Slot(ShipPassport p,Module m){
+            if(m==Module.Weapon)return p.Trigger==null?null:"upper-"+p.Trigger.Slot;
+            var held=m==Module.Propulsion?null:p.Held(BlueprintCheck.Kind(m));
+            int? place=m==Module.Propulsion?p.ModuleSlot:held==null?null:held.Slot;
+            return place.HasValue?"middle-"+place:null;
         }
 
         internal View Observe(Look o){
@@ -166,6 +170,7 @@ namespace EveOS
             Level(v,Blueprint.Capacitor,o.CapacitorPct,o.CapacitorIssue=="capacitor_scale_unverified");
             foreach(var m in o.On){
                 bool? on=m.Value;
+                if(on==false)resting.Add(m.Key);else if(on==true)resting.Remove(m.Key);
                 if(leftOn.ContainsKey(m.Key)){
                     leftOn[m.Key]=on==false?leftOn[m.Key]+1:on==true?0:leftOn[m.Key];
                     if(leftOn[m.Key]>=2)leftOn.Remove(m.Key);
@@ -212,6 +217,8 @@ namespace EveOS
             target=++Assignments;enemy=null;lastM=null;orderedAt=null;v.Assigned=by;otherBefore=false;
             given=null;unsureAt=null;kin=null;placed=false;endedAt=null;Settled();
             // After a lull too the screen may still tell of the last one.
+            // In an ambush something may still work on an NPC the pilot had fought.
+            if(plan.Ambush!=null)foreach(Module m in Enum.GetValues(typeof(Module)))if(m!=Module.Propulsion && !resting.Contains(m))leftOn[m]=0;
             if(!plan.Many || by=="start" && Assignments==1)return;
             leftOrder=true;offs=0;
             // The drive works on the ship itself, the others on a target.

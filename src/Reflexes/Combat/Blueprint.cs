@@ -17,7 +17,7 @@ namespace EveOS
     {
         internal const int Version=1;
         internal enum Act { OrderManeuver, ModuleOn, ModuleOff, Alert }
-        internal enum Module { Propulsion, Scrambler, Web }
+        internal enum Module { Propulsion, Scrambler, Web, Weapon }
         internal enum Order { Orbit, KeepAtRange }
 
         // What the eyes offer. The limits here are those of the reading, the
@@ -50,17 +50,18 @@ namespace EveOS
             PropulsionOn=new Signal("mwd_or_ab_active",0,1){Binary=true,Of=Module.Propulsion},
             ScramblerOn=new Signal("scrambler_active",0,1){Binary=true,Of=Module.Scrambler},
             WebOn=new Signal("web_active",0,1){Binary=true,Of=Module.Web},
+            WeaponOn=new Signal("weapon_active",0,1){Binary=true,Of=Module.Weapon},
             Nearer=new Signal("nearer_enemy",0,1){Binary=true},
             Enemies=new Signal("enemies_in_overview",0,100){AtLeast=true};
         internal static readonly Signal[] Signals={Distance,Closing,Velocity,OwnSpeed,Shield,ShieldLeft,Capacitor,SinceOrder,Ordered,
-            PropulsionOn,ScramblerOn,WebOn,Nearer,Enemies};
+            PropulsionOn,ScramblerOn,WebOn,WeaponOn,Nearer,Enemies};
         internal static Signal Active(Module m){return Signals.First(s=>s.Of==m);}
         internal static Signal Named(string name){return Signals.FirstOrDefault(s=>s.Name==name);}
 
         static readonly Dictionary<string,Act> acts=new Dictionary<string,Act>{
             {"order_maneuver",Act.OrderManeuver},{"module_on",Act.ModuleOn},{"module_off",Act.ModuleOff},{"alert",Act.Alert}};
         static readonly Dictionary<string,Module> modules=new Dictionary<string,Module>{
-            {"mwd_or_ab",Module.Propulsion},{"scrambler",Module.Scrambler},{"web",Module.Web}};
+            {"mwd_or_ab",Module.Propulsion},{"scrambler",Module.Scrambler},{"web",Module.Web},{"weapon",Module.Weapon}};
         static readonly Dictionary<string,Order> orders=new Dictionary<string,Order>{{"orbit",Order.Orbit},{"keep_at_range",Order.KeepAtRange}};
         internal static string Code<T>(T value){
             object v=value;

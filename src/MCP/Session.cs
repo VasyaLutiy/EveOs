@@ -569,6 +569,10 @@ namespace EveOS
                         if(trace!=null)trace.Fields["moduleBeforeInput"]=reading;
                         bool needed=module.NeedsPress(reading,ModuleState);
                         pointer.CheckAt(targetX,targetY,token);
+                        if(needed && UnderKey!=null){
+                            using(var last=device.Capture())UnderKey(last);
+                            pointer.CheckAt(targetX,targetY,token);
+                        }
                         if(clock.ElapsedMilliseconds-lastAt>MaxAge)throw new InvalidOperationException("expired_frame");
                         if(!needed){
                             string settled=module.Ending?"pending":"already_satisfied";

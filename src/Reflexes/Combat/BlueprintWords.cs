@@ -17,7 +17,7 @@ namespace EveOS
         static readonly Dictionary<string,string> names=new Dictionary<string,string>{
             {"target_distance_m","дистанция до цели"},{"target_closing_mps","сближение с целью"},{"target_velocity_mps","скорость цели"},{"own_speed_mps","своя скорость"},
             {"shield_pct","щит"},{"shield_time_left_s","запас щита по времени"},{"capacitor_pct","конденсатор"},{"seconds_since_order","после приказа прошло"},
-            {"order_active","приказ чертежа на цели"},{"mwd_or_ab_active","ускоритель"},{"scrambler_active","скрамблер"},{"web_active","сетка"},
+            {"order_active","приказ чертежа на цели"},{"mwd_or_ab_active","ускоритель"},{"scrambler_active","скрамблер"},{"web_active","сетка"},{"weapon_active","оружие"},
             {"nearer_enemy","другой враг ближе цели"},{"enemies_in_overview","врагов в Overview"}};
         // Why something was not done, or who chose the target.
         static readonly Dictionary<string,string> words=new Dictionary<string,string>{
@@ -65,7 +65,7 @@ namespace EveOS
             return Name(s)+" "+(c.Op==RuleTable.Op.Less?"меньше ":c.Op==RuleTable.Op.LessOrEqual?"не больше ":c.Op==RuleTable.Op.Greater?"больше ":"не меньше ")+Number(s,c.Value);
         }
         static string Unit(Module m,ShipPassport ship){
-            return m==Module.Scrambler?"СКРАМБЛЕР":m==Module.Web?"СЕТКУ":ship.Module==ShipPassport.Propulsion.Afterburner?"ФОРСАЖ":ship.Module==ShipPassport.Propulsion.Mwd?"MWD":"УСКОРИТЕЛЬ";
+            return m==Module.Scrambler?"СКРАМБЛЕР":m==Module.Web?"СЕТКУ":m==Module.Weapon?"ОРУЖИЕ":ship.Module==ShipPassport.Propulsion.Afterburner?"ФОРСАЖ":ship.Module==ShipPassport.Propulsion.Mwd?"MWD":"УСКОРИТЕЛЬ";
         }
         internal static string Maneuver(Blueprint.Order o,int m){return (o==Blueprint.Order.Orbit?"орбита ":"Keep at Range ")+Number(Blueprint.Distance,m);}
         internal static string Action(Rule r,Blueprint b,ShipPassport ship){
@@ -112,7 +112,7 @@ namespace EveOS
             {"setting_outside_corridor","уставка манёвра вне коридора чертежа"},{"setting_missing","в подготовке нет уставки клиента, на которую рассчитан манёвр"},
             {"setting_differs","уставка в подготовке и в манёвре разная"},{"passport_lacks","в паспорте этого нет, проверить нельзя"},
             {"beyond_weapon","дальний край коридора дальше предела оружия"},{"beyond_lock","дальний край коридора дальше захвата цели"},
-            {"no_such_module","на корабле нет такого модуля"},{"bad_time","время вне разумных пределов, секунды"},{"not_binary","это показание бывает только 0 или 1, сравнивать через =="},
+            {"no_such_module","на корабле нет такого модуля"},{"fire_needs_ambush","открывать огонь рефлексу можно только в засаде, а раздела ambush в чертеже нет"},{"bad_time","время вне разумных пределов, секунды"},{"not_binary","это показание бывает только 0 или 1, сравнивать через =="},
             {"exact_number","точного равенства с числом на экране не бывает, нужна граница"},{"out_of_bounds","такого числа у этого показания не бывает"},
             {"below_readable","так низко программа это показание не различает"},{"count_not_complete","видны не все враги, поэтому «меньше» доказать нельзя, можно только «не меньше»"},
             {"never_true","условия противоречат друг другу, правило не сработает никогда"},{"target_beyond_lock","цель так далеко не удержать в захвате: правило / захват"},

@@ -96,15 +96,16 @@ namespace EveOS
         internal static string Keys(Blueprint b,ShipPassport ship,KeyBindings keys){
             foreach(var m in b.Rules.Where(r=>r.Module.HasValue).Select(r=>r.Module.Value).Distinct()){
                 string name=Key(m,ship),which="модуль «"+Blueprint.Code(m)+"»: ";
-                if(name==null || !keys.Keyboard.Modules.Contains(name))return which+(name==null?"в паспорте не указан ускоритель":"в привязках telemetry нет клавиши для "+name);
-                int? mine=BlueprintSight.Slot(ship,m);
-                if(!mine.HasValue)return which+"в паспорте не указано место";
+                if(name==null || !keys.Keyboard.Modules.Contains(name))return which+(name==null?m==Module.Weapon?"в паспорте у главного оружия нет module и slot":"в паспорте не указан ускоритель":"в привязках telemetry нет клавиши для "+name);
+                string mine=BlueprintSight.Slot(ship,m);
+                if(mine==null)return which+"в паспорте не указано место";
                 var slots=keys.Keyboard.SlotsOf(name);
-                if(!slots.Contains("middle-"+mine))return which+"в паспорте место "+mine+", в привязках telemetry "+String.Join(", ",slots);
+                if(!slots.Contains(mine))return which+"в паспорте место "+mine+", в привязках telemetry "+String.Join(", ",slots);
             }
             return null;
         }
         static string Key(Module m,ShipPassport ship){
+            if(m==Module.Weapon)return ship.Trigger==null?null:ship.Trigger.Module;
             return m==Module.Web?"web":m==Module.Scrambler?"scrambler":ship.Module==ShipPassport.Propulsion.Mwd?"mwd":
                 ship.Module==ShipPassport.Propulsion.Afterburner?"afterburner":null;
         }
@@ -112,9 +113,9 @@ namespace EveOS
         // when nothing contradicts, a slot that cannot be read contradicts nothing.
         string Foreign(Bitmap hud){
             foreach(Module m in Enum.GetValues(typeof(Module))){
-                int? slot=BlueprintSight.Slot(ship,m);
-                string mine=Key(m,ship),seen=!slot.HasValue || mine==null?null:HugeHud.MiddleModule(hud,HugePanelReader.ShipArea,slot.Value,icons);
-                if(seen!=null && seen!=mine)return "в middle-"+slot+" стоит "+seen+", а в паспорте"+(ship.Name==null?"":" «"+ship.Name+"»")+" там "+mine;
+                string slot=BlueprintSight.Slot(ship,m),mine=Key(m,ship),
+                    seen=slot==null || mine==null?null:HugeHud.ModuleIn(hud,HugePanelReader.ShipArea,slot,icons);
+                if(seen!=null && seen!=mine)return "в "+slot+" стоит "+seen+", а в паспорте"+(ship.Name==null?"":" «"+ship.Name+"»")+" там "+mine;
             }
             return null;
         }
@@ -495,10 +496,13 @@ namespace EveOS
             // The mouse stays where it is. Moving it ends the press as well.
             Begun(()=>{
                 channel.CombatSource(0,()=>0);
+                // The key works on whoever is active when it goes down, and proving
+                // the module takes a second. In an ambush only one card may be that.
+                if(ambush!=null && rule.Act==Act.ModuleOn && rule.Module!=Module.Propulsion)channel.UnderKey(Aimed);
                 try{reply=Reply(channel.Call("press_key",new Map{{"sessionId",channel.SessionId},{"sourceFrameId",shot.Frame},
                     {"operationId","show-key-"+ ++requests},{"module",Key(rule.Module.Value,ship)},
                     {"desired",rule.Act==Act.ModuleOn?"active":"inactive"},{"uiReady",true}}));}
-                finally{channel.CombatSource(0,null);}
+                finally{channel.CombatSource(0,null);channel.UnderKey(null);}
             },ref sent);
             if(sent)Gestures++;
             long took=clock.ElapsedMilliseconds-lastAt;

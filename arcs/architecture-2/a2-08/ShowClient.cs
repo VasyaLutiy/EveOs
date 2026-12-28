@@ -137,6 +137,7 @@ namespace EveOS
             int i=Slots.IndexOf(f);
             if(i<0)return;
             Slots.RemoveAt(i);
+            if(f==FiresAt)FiresAt=null;
             if(f!=Target)return;
             scrambler=web=null;Ordered=false;coasts=true;Selected=null;
             Activate(Slots.FirstOrDefault()??new Foe{RangeM=RangeM});
@@ -197,12 +198,35 @@ namespace EveOS
         static readonly ModuleIcon[] burner=HudProfile.Load().Icons.Where(i=>i.Module=="afterburner").ToArray();
         void Drive(Graphics g){
             var at=HugeHud.SlotCenter("middle-1").Value;
-            double glow=mwd.HasValue?.5+.5*Math.Sin((Now-mwd.Value)/300.0):0;
-            var look=burner[0];
+            Tile(g,burner[0],at,mwd.HasValue?.5+.5*Math.Sin((Now-mwd.Value)/300.0):0);
+        }
+        static void Tile(Graphics g,ModuleIcon look,Point at,double glow){
             for(int i=0;i<81;i++){
                 Func<int,int> c=k=>(int)(look.Idle[3*i+k]+glow*(look.Glow[3*i+k]-look.Idle[3*i+k]));
                 using(var ink=new SolidBrush(Color.FromArgb(c(0),c(1),c(2))))g.FillRectangle(ink,at.X-13+3*(i%9),at.Y-13+3*(i/9),3,3);
             }
+        }
+        // A launcher in upper-1, painted from the profile of the HUD: the picture, the
+        // plate with the charges, the plate of the group, the ring. It has its own
+        // target, as in the client: another active card does not turn it.
+        internal volatile bool Launcher;
+        static readonly ModuleIcon[] rocket=HudProfile.Load().Icons.Where(i=>i.Module=="rocket_launcher").ToArray();
+        internal Foe FiresAt;
+        long firedAt;
+        internal void Fire(){FiresAt=FiresAt==null?Target:null;firedAt=Now;}
+        void Rack(Graphics g){
+            var at=HugeHud.SlotCenter("upper-1").Value;
+            bool on=FiresAt!=null;
+            g.FillRectangle(Brushes.Black,at.X-28,at.Y-26,53,53);
+            double glow=on?.65+.35*Math.Sin((Now-firedAt)/300.0):0;
+            using(var disc=new SolidBrush(on?Color.FromArgb(90+(int)(40*glow),90+(int)(90*glow),90+(int)(105*glow)):Color.FromArgb(51,51,51)))g.FillEllipse(disc,at.X-20,at.Y-20,40,40);
+            Tile(g,rocket[0],at,glow);
+            g.FillRectangle(Brushes.Black,at.X-10,at.Y+7,20,12);
+            using(var font=new Font("Arial",14,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString((40-(on?(Now-firedAt)/3000:0)).ToString(),font,Brushes.White,at.X-10,at.Y+5);
+            using(var grey=new SolidBrush(Color.FromArgb(135,135,135)))g.FillRectangle(grey,at.X-27,at.Y+6,14,14);
+            if(!on)return;
+            using(var white=new Pen(Color.FromArgb(200,205,205),3))g.DrawArc(white,at.X-23,at.Y-23,46,46,-80,60+(Now-firedAt)%3000/12);
+            using(var blue=new SolidBrush(Color.FromArgb(95,195,230)))g.FillRectangle(blue,at.X-3,at.Y-24,7,4);
         }
         internal string Dead="";
         // One spoilt picture: "crowd", "blank" or "cards".
@@ -236,6 +260,10 @@ namespace EveOS
                     if(code==113 && RangeM<9000)scrambler=scrambler??Now;
                     if(code==115 && RangeM<10000)web=web??Now;
                 }
+            }
+            if(kind=="key.down" && code==112 && !Panel.Held(18) && !Panel.Held(16) && Launcher){
+                what=FiresAt!=null?"F1 off":Target==null?"F1 nobody":Pilots.Contains(Target)?"F1 pilot "+Target.Who:"F1 npc";
+                Fire();
             }
             // The drone keys of the pilot.
             if(kind=="key.down" && (code==70 || code==82) && Panel.Held(16))what="Shift+"+(char)code;
@@ -367,6 +395,7 @@ namespace EveOS
                 Put(g,Near(ownAt,OwnMps),3,Speed);
                 Put(g,Phase(mwd,1151,1178),3,Icon(1));
                 if(Afterburner)Drive(g);
+                if(Launcher)Rack(g);
                 Put(g,Phase(scrambler,641,652),3,Icon(2));
                 Put(g,Phase(web,630,652),3,Icon(4));
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);

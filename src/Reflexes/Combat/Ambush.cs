@@ -105,7 +105,7 @@ namespace EveOS {
                 else if(!b.Inside && m<=plan.WithinM){b.Inside=true;b.Entered++;}
                 if(!Wanted(p))continue;
                 if(p.Flight==PilotTracks.Flight.Inbound){free.Remove(p.Ref);if(warping.Add(p.Ref))Tell("in_warp",p,at);}
-                else if(p.Free){if(free.Add(p.Ref))Tell("out_of_warp",p,at,warping.Contains(p.Ref)?null:"already_here");}
+                else if(p.Free){if((warping.Contains(p.Ref) || m<=plan.WithinM) && free.Add(p.Ref))Tell("out_of_warp",p,at,warping.Contains(p.Ref)?null:"already_here");}
                 else if(p.Flight==PilotTracks.Flight.Leaving){if(free.Remove(p.Ref) | warping.Remove(p.Ref))Tell("leaves",p,at);}
             }
         }
@@ -256,10 +256,19 @@ namespace EveOS {
             bool mine=Waits==null && card!=null;
             return new[]{new TargetCard{Slot=0,Portrait=card==null?default(System.Drawing.Point):card.Portrait,Active=mine?true:(bool?)null,Distance=mine?card.Distance:null}};
         }
-        internal object Report(){
+        // Is his card still the active one, on a picture between two of See.
+        internal bool Holds(TargetCard[] now){
+            if(Now!=Phase.Held || Waits!=null || card==null || now==null || now.Length!=cards)return false;
+            var c=now[slot];
+            return c.Active==true && !c.Covered && now.Count(x=>x.Active==true)==1 &&
+                (!c.Distance.HasValue || !cardM.HasValue || Math.Abs(c.Distance.Value-cardM.Value)<=CardTracker.StepM);
+        }
+        // firing: the weapon works while nobody is locked by the ambush, so on somebody else.
+        internal object Report(bool firing=false){
             var p=Prey;
             return new {state=Now==Phase.Watch?"watching":Now==Phase.Locking?"locking":"held",waitingFor=Waits==null?null:AmbushWords.Wait(Waits),code=Waits,
-                pilot=p==null?null:(object)new {colour=p.Row.Colour==null?null:p.Row.Colour.Name,distanceM=p.Row.Contact.Distance??p.LastM},enemies=seen};
+                pilot=p==null?null:(object)new {colour=p.Row.Colour==null?null:p.Row.Colour.Name,distanceM=p.Row.Contact.Distance??p.LastM},enemies=seen,
+                weapon=firing && p==null?"уже работает по другой цели. Рефлекс его не тронет, выключи сама, иначе по пилоту он не откроет огонь":null};
         }
     }
 

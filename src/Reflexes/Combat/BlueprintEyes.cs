@@ -13,8 +13,8 @@ namespace EveOS
             Borrow(r.Seen,r.Panel.Evidence==null?null:r.Panel.Evidence.SelectedM);
             var o=new BlueprintSight.Look{Seen=r.Seen,ShieldIssue="hud_unread",CapacitorIssue="hud_unread"};
             foreach(Blueprint.Module m in System.Enum.GetValues(typeof(Blueprint.Module))){
-                int? slot=BlueprintSight.Slot(passport,m);
-                if(slot.HasValue)o.On[m]=Working(r,ship,slot.Value);
+                string slot=BlueprintSight.Slot(passport,m);
+                if(slot!=null)o.On[m]=Working(r,ship,slot);
             }
             var hud=HugeHud.TryRead(ship,area,LiveDpi);
             if(hud==null)return o;
@@ -39,10 +39,10 @@ namespace EveOS
         }
         // The marks around an icon are the same for every module. ChaseSight
         // knows the first place by its icon as well, and both must agree.
-        static bool? Working(ChaseSight.Reading r,Bitmap ship,int slot){
-            var mark=HugeHud.Middle(ship,HugePanelReader.ShipArea,slot);
+        static bool? Working(ChaseSight.Reading r,Bitmap ship,string slot){
+            var mark=HugeHud.Mark(ship,HugePanelReader.ShipArea,slot);
             bool? byMark=mark==HugeHud.Marker.Idle?false:mark==HugeHud.Marker.Cycle || mark==HugeHud.Marker.Countdown?true:(bool?)null;
-            bool? byIcon=slot==1?r.Seen.MwdOn:null;
+            bool? byIcon=slot=="middle-1"?r.Seen.MwdOn:null;
             return byMark.HasValue && byIcon.HasValue && byMark!=byIcon?null:byMark??byIcon;
         }
     }

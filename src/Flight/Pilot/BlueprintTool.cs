@@ -175,7 +175,7 @@ namespace EveOS
 
         internal static object FightTool(){
             return new {name="combat_blueprint",
-                description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web. "+
+                description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web, and in an ambush the weapon when a rule says so. "+
                     "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
                     "status: state, target, order, modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
                     "It never commands drones. A blueprint without an ambush never locks anybody: without a locked target it waits and presses nothing, and takes the next active card. "+

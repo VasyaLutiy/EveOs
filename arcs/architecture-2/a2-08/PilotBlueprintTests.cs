@@ -31,7 +31,7 @@ namespace EveOS
             Directory.CreateDirectory(Path.Combine(Root,"blueprints"));
             Directory.CreateDirectory(Path.Combine(Root,"ships"));
             File.WriteAllText(Path.Combine(Root,"blueprints","group.json"),plan);
-            File.Copy(ship,Path.Combine(Root,"ships","current.json"));
+            File.WriteAllText(Path.Combine(Root,"ships","current.json"),ship.StartsWith("{")?ship:File.ReadAllText(ship));
             File.WriteAllText(Path.Combine(Root,"blueprints","broken.json"),"{}");
             int turn=0;
             Server=new Server("mouse",new Session("mouse",Client.Panel,true,RolePolicy.Keys(),true)){FightOpen=open,FightRoot=Root};

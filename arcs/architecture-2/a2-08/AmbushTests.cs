@@ -31,6 +31,29 @@ namespace EveOS
             b.Client.CaptureMs=60;
             return b;
         }
+        // The same with a rule that opens fire, and only it when alone.
+        static string Fire(bool alone=false,bool trap=true){
+            var m=Json.Parse(Trap()).AsMap();
+            var fire=Json.Parse("{\"id\":\"open_fire\",\"when\":[{\"signal\":\"target_distance_m\",\"op\":\"<=\",\"value\":20000},{\"signal\":\"weapon_active\",\"op\":\"==\",\"value\":0}],"+
+                "\"hold_s\":0,\"action\":\"module_on\",\"module\":\"weapon\",\"text\":null,\"cooldown_s\":2,\"why\":\"test\"}");
+            var rules=m.Items("rules",32);
+            m["rules"]=(alone?rules.Take(1):rules).Concat(new[]{fire}).ToArray();
+            if(!trap)m.Remove("ambush");
+            return Json.Encode(m);
+        }
+        static string Armed(Action<Map> change=null){
+            var m=Json.Parse(File.ReadAllText(ship)).AsMap();
+            var w=m.Items("weapons",9)[0].AsMap();
+            w["module"]="rocket_launcher";w["slot"]=1;
+            if(change!=null)change(w);
+            return Json.Encode(m);
+        }
+        static PilotBench Gun(bool alone=false){
+            var b=new PilotBench(record,Fire(alone),Armed(),true,crops,null);
+            b.Client.CaptureMs=60;b.Client.Launcher=true;
+            return b;
+        }
+        static string[] Shots(PilotBench b){lock(b.Client.Log)return b.Client.Log.Select(x=>x.Value).Where(x=>x.StartsWith("F1")).ToArray();}
         static string Start(PilotBench b,int seconds=60){
             var r=b.Fight("start","requestId","one","blueprint","group","durationSec",seconds);
             if((string)r.Get("state")!="accepted")return Json.Encode(r);
@@ -286,6 +309,88 @@ namespace EveOS
                 return Stop(b,!Steps(b).Contains("lost") && Clicks(b)==1 && (string)State(b)["state"]=="held" && State(b)["code"]==null?null:"lost him");
             }
         }
+        // The whole chain with the weapon: one press for him, none for the NPC, none
+        // that would stop it, and the next pilot gets his own.
+        static string Fires(){
+            using(var b=Gun()){
+                b.Client.Npc(9000);
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Comes(ShowClient.Red,500);
+                if(!b.Until(()=>Shots(b).Length>0 && b.Client.At("Alt+F2").Length>0 && b.Client.At("Alt+F4").Length>0,30000))return Stop(b,"no fire or no tackle");
+                long landed=f.Comes+2000;
+                foreach(string k in new[]{"Ctrl+pilot 0","+other 1","W+card","Alt+F2","Alt+F4","F1 pilot 0"})Console.WriteLine("  "+k+" "+(b.Client.At(k).FirstOrDefault()-landed)+" ms");
+                Thread.Sleep(6000);
+                if(String.Join(" ",Shots(b))!="F1 pilot 0")return Stop(b,"shots "+String.Join(", ",Shots(b)));
+                if((string)b.Status()["modules"].AsMap().Get("weapon")!="on")return Stop(b,"the state "+Json.Encode(b.Status()["modules"]));
+                b.Client.Leave(f);
+                if(!Has(b,"lost",9000))return Stop(b,"loss not told");
+                Thread.Sleep(2500);
+                if(Shots(b).Length!=1)return Stop(b,"fired at the NPC");
+                b.Client.Comes(ShowClient.Orange);
+                if(!b.Until(()=>Shots(b).Length>1,30000))return Stop(b,"not at the second one");
+                Thread.Sleep(3000);
+                bad=Stop(b);
+                string report=File.ReadAllText(Path.Combine(Directory.GetDirectories(Path.Combine(b.Root,"chase")).Single(),"report.txt"));
+                Console.WriteLine(String.Join("\r\n",report.Split('\n').Where(l=>l.Contains("Засада") || l.Contains("ОРУЖИЕ")).Select(l=>"  "+l.Trim())));
+                return bad??(String.Join(" ",Shots(b))!="F1 pilot 0 F1 pilot 1"?"shots "+String.Join(", ",Shots(b)):!report.Contains("ОРУЖИЕ")?"the shot is not in the report":null);
+            }
+        }
+        // While the launchers are being proven off, the client makes the NPC active.
+        static string Turns(){
+            using(var b=Gun(true)){
+                var npc=b.Client.Npc(5000);
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                int times=0;
+                b.Client.Pressed=what=>{
+                    if(what!="+other 1" || Interlocked.Increment(ref times)>1)return;
+                    ThreadPool.QueueUserWorkItem(x=>{
+                        // His card is seen active by now, and the series before the key runs.
+                        Thread.Sleep(950);
+                        b.Client.Choose(npc);
+                    });
+                };
+                b.Client.Stands(ShowClient.Red,8896);
+                if(!b.Until(()=>Shots(b).Length>0,20000))return Stop(b,"no fire");
+                bool refused=Log(b).Any(x=>(string)x["type"]=="press" && Json.Encode(x).Contains("other_card_active"));
+                Console.WriteLine("  "+b.Client.Sent);
+                return Stop(b,String.Join(" ",Shots(b))!="F1 pilot 0"?"whom "+String.Join(", ",Shots(b)):refused?null:"the last look did not stop it");
+            }
+        }
+        // The pilot was still shooting at an NPC. The reflex neither stops that nor
+        // takes it for fire at him, and begins once the launchers are at rest.
+        static string Busy(){
+            using(var b=Gun(true)){
+                b.Client.Npc(5000);
+                b.Client.Fire();
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                if(!b.Until(()=>Convert.ToString(State(b).Get("weapon")).Contains("по другой цели"),4000))return Stop(b,"not told "+Json.Encode(State(b)));
+                b.Client.Stands(ShowClient.Red,8896);
+                if(!Has(b,"active",12000))return Stop(b,"never taken");
+                Thread.Sleep(4000);
+                if(Shots(b).Length!=0)return Stop(b,"pressed "+String.Join(", ",Shots(b)));
+                if((string)b.Status()["modules"].AsMap().Get("weapon")!="unread")return Stop(b,"told to fire at him");
+                b.Client.Fire();
+                if(!b.Until(()=>Shots(b).Length>0,8000))return Stop(b,"no fire at rest");
+                Thread.Sleep(3000);
+                return Stop(b,String.Join(" ",Shots(b))=="F1 pilot 0"?null:"shots "+String.Join(", ",Shots(b)));
+            }
+        }
+        // The key does nothing. The honest answer, and a new try only for idle ones.
+        static string Dud(){
+            using(var b=Gun(true)){
+                b.Client.Pressed=what=>{if(what.StartsWith("F1"))b.Client.FiresAt=null;};
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Stands(ShowClient.Red,8896);
+                if(!b.Until(()=>Log(b).Any(x=>(string)x["type"]=="press"),20000))return Stop(b,"no press");
+                var press=Log(b).First(x=>(string)x["type"]=="press")["reply"].AsMap();
+                Console.WriteLine("  "+press["status"]+" "+press["current"]);
+                return Stop(b,(string)press["status"]=="unconfirmed" && Shots(b).All(x=>x=="F1 pilot 0")?null:"said "+press["status"]);
+            }
+        }
         static string Time(){
             using(var b=Bench()){
                 string bad=Start(b,15);
@@ -312,6 +417,19 @@ namespace EveOS
                 Console.WriteLine("  "+said);
                 if(!said.Contains(x.Value) || said.StartsWith("flies"))return x.Value;
             }
+            Func<string,string,string> armed=(text,passport)=>{
+                using(var b=new PilotBench(record,text,passport,true,crops,null)){
+                    var g=b.Fight("list").Items("blueprints",9).Select(x=>x.AsMap()).First(x=>(string)x["name"]=="group");
+                    return Equals(g["ok"],true)?"ok":String.Join(" ",g.Items("why",9));
+                }
+            };
+            foreach(var x in new[]{new[]{"ok",Fire(),Armed()},new[]{"[fire_needs_ambush]",Fire(false,false),Armed()},new[]{"weapon: module, slot",Fire(),File.ReadAllText(ship)},
+                new[]{"в привязках telemetry upper-1",Fire(),Armed(w=>w["slot"]=2)},new[]{"нет клавиши для blaster",Fire(),Armed(w=>w["module"]="blaster")},
+                new[]{"[beyond_module]",Fire(),Armed(w=>{w["limitM"]=19000;w["fullM"]=19000;})},new[]{"passport_contradiction",Fire(),Armed(w=>w["slot"]=null)}}){
+                string said=armed(x[1],x[2]);
+                Console.WriteLine("  "+said);
+                if(!said.Contains(x[0]))return x[0];
+            }
             using(var b=Bench(Trap(m=>m["colours"]=new[]{"orange"}))){
                 b.Client.Stands(ShowClient.Red,8000);
                 string bad=Start(b);
@@ -324,8 +442,39 @@ namespace EveOS
                 return Stop(b,Has(b,"active",8000) && b.Client.At("Ctrl+pilot 1").Length==1?null:"orange is not taken");
             }
         }
+        // The decisions over a recording of the observer (cmd_runners\observe), no hands
+        // and no simulator: every step, and every click it would have made. What the
+        // cards do is what the people in the game did.
+        static int Replay(string folder,int most,int within){
+            var ambush=new Ambush(Blueprint.Parse(Trap(null,within,most)),AttackProfile.Current);
+            int frames=0,unread=0,pilots=0,clicks=0;
+            int? before=null;
+            foreach(var e in ChaseSight.Recording(folder)){
+                var spot=System.Text.RegularExpressions.Regex.Match(e.Line,"x\\\\\":(-?\\d+),\\\\\"y\\\\\":(-?\\d+)");
+                bool over=spot.Success && Session.OverviewTable.Contains(int.Parse(spot.Groups[1].Value),int.Parse(spot.Groups[2].Value));
+                using(var panel=new Bitmap(e.Files+"-2.png"))using(var strip=new Bitmap(e.Files+"-1.png")){
+                    HugeOverview.Header h;
+                    var rows=HugePanelReader.PilotRows(panel,out h);
+                    var cards=HugePanelReader.ReadCardArea(strip);
+                    frames++;
+                    if(rows==null)unread++;else if(rows.Length>0)pilots++;
+                    ambush.Observe(rows,e.At);ambush.See(cards,e.At);
+                    var prey=ambush.Aim(over?"cursor_over_table":null,e.At);
+                    if(prey!=null && ambush.Room(cards,before)){
+                        clicks++;
+                        Console.WriteLine("#"+e.N+" CLICK on the row at y "+prey.Row.Contact.Row+", "+prey.Row.Contact.Distance+" m, "+prey.Row.Contact.Velocity+" m/s");
+                        ambush.Clicked(prey,cards.Length,e.At);
+                    }
+                    before=cards==null?(int?)null:cards.Length;
+                }
+                while(ambush.Steps.Count>0)Console.WriteLine("#"+e.N+" "+AmbushWords.Say(ambush.Steps.Dequeue()));
+            }
+            Console.WriteLine("frames "+frames+", table not read "+unread+", with pilots "+pilots+", clicks "+clicks);
+            return 0;
+        }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
+            if(args[0]=="--replay"){plan=args[2];return Replay(args[1],int.Parse(args[3]),int.Parse(args[4]));}
             record=args[0];crops=args[1];plan=args[2];ship=args[3];
             string only=args.Length>4?args[4]:"";
             Action<string,Func<string>> run=(name,test)=>{
@@ -356,6 +505,10 @@ namespace EveOS
                 string s=step;bool m=mouse;
                 run(n+++" "+(m?"the mouse":"stop")+" at "+(s==""?"nobody there":s),()=>Cut(s,m));
             }
+            run("26 opens fire on him",Fires);
+            run("27 another card before the shot",Turns);
+            run("28 the launchers work already",Busy);
+            run("29 the key does nothing",Dud);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

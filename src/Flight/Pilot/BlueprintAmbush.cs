@@ -24,13 +24,14 @@ namespace EveOS
         Ambush ambush;
         long lookedAt=-1;
         int? cardsBefore;
+        bool firing;
         // Why the last full picture forbids any input, null when it does not.
         string calm;
         bool Watching {get{return ambush!=null && ambush.Now==Ambush.Phase.Watch;}}
 
         void Lay(){
             ambush=plan.Ambush==null?null:new Ambush(plan,AttackProfile.Current);
-            lookedAt=-1;cardsBefore=null;calm="still";
+            lookedAt=-1;cardsBefore=null;calm="still";firing=false;
         }
         static PilotRow[] Table(Bitmap panel){
             HugeOverview.Header layout;
@@ -128,8 +129,15 @@ namespace EveOS
             ambush.See(seen.Cards,shot.At);
             cardsBefore=seen.Cards==null?(int?)null:seen.Cards.Length;
             look.Released=ambush.Released;
+            bool? on;
+            firing=look.On.TryGetValue(Blueprint.Module.Weapon,out on) && on==true;
             return new ChaseRule.Observation{At=seen.At,Rows=seen.Rows,Cards=ambush.Shown(),Mode=seen.Mode,Caption=seen.Caption,Stopping=seen.Stopping,
                 RangeM=seen.RangeM,OwnMps=seen.OwnMps,MwdOn=seen.MwdOn};
+        }
+        // Right before the key of a module that works on the target.
+        void Aimed(Bitmap full){
+            using(var part=full.Clone(HugePanelReader.CardArea,full.PixelFormat))
+                if(!ambush.Holds(HugePanelReader.ReadCardArea(part)))throw new InvalidOperationException("other_card_active");
         }
         // Another card is active, so the client would fire at somebody else.
         void Pick(Shot shot){
@@ -157,7 +165,7 @@ namespace EveOS
                 files.Line(new {type="ambush",utc=ChaseWriter.Stamp(DateTime.UtcNow.AddMilliseconds(s.At-clock.ElapsedMilliseconds)),step=s.What,pilot=s.Pilot,colour=s.Colour,distanceM=s.DistanceM,detail=s.Detail});
                 if(Wake!=null && (s.What=="active" || s.What=="lost" || s.What=="no_card"))Wake(text);
             }
-            Lurking=ambush.Report();
+            Lurking=ambush.Report(firing);
         }
     }
 }
