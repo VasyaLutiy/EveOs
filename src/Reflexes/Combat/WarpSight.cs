@@ -80,28 +80,32 @@ namespace EveOS {
             for(int i=0;i<ink.Length;i++)ink[i]=(byte)b.G(x0+i%(x1-x0),row-18+i/(x1-x0));
             return (x1-x0)+":"+Convert.ToBase64String(ink);
         }
+        static double TabAlike(byte[] p,int wp,byte[] q,int wq){return Alike(p.Select(x=>(double)x).ToArray(),wp,q.Select(x=>(double)x).ToArray(),wq,14,1);}
         internal static bool SameTab(string a,string c){
             if(a==null || c==null)return false;
             if(a==c)return true;
             int i=a.IndexOf(':'),j=c.IndexOf(':');
-            if(i<1 || j<1 || a.Substring(0,i)!=c.Substring(0,j))return false;
+            // The line is as wide as the name, give or take the fraction of a pixel
+            // the window stands at. At any of them the same one is .91 alike and more,
+            // another one .64 at most.
+            int wa,wc;
+            if(i<1 || j<1 || !int.TryParse(a.Substring(0,i),out wa) || !int.TryParse(c.Substring(0,j),out wc) || Math.Abs(wa-wc)>3 || wa<12 || wc<12)return false;
             byte[] p,q;
             try{p=Convert.FromBase64String(a.Substring(i+1));q=Convert.FromBase64String(c.Substring(j+1));}
             catch(FormatException){return false;}
-            if(p.Length!=q.Length || p.Length==0)return false;
-            double mp=p.Average(x=>(double)x),mq=q.Average(x=>(double)x),pp=0,qq=0,pq=0;
-            for(int k=0;k<p.Length;k++){double u=p[k]-mp,v=q[k]-mq;pp+=u*u;qq+=v*v;pq+=u*v;}
-            return pp*qq>1 && pq/Math.Sqrt(pp*qq)>=.90;
+            return p.Length==wa*14 && q.Length==wc*14 && TabAlike(p,wa,q,wc)>=.80;
         }
         // Rows of the open tab, null when no known table is there. pilots: the
         // rows of the table with the heading Militia, where a side is a colour.
-        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots){
-            table=null;pilots=null;
+        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots){string lost;return WakeRows(panel,out table,out pilots,out lost);}
+        // lost: the heading that was not found, null when a table was read.
+        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots,out string lost){
+            table=null;pilots=null;lost=null;
             if(!Ready)return null;
             int? km,dx;
             HugeOverview.Header layout;
             var rows=Rows(panel,out km,out dx,MotionReaderVersion,out layout);
-            if(rows==null)pilots=PilotRows(panel,out layout);
+            if(rows==null)pilots=PilotRows(panel,out layout,out lost);
             if(rows!=null || pilots!=null)table=new Rectangle(layout.Left,layout.Row,1,1);
             return rows;
         }
