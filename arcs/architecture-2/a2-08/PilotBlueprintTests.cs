@@ -113,6 +113,7 @@ namespace EveOS
                 long before=b.Sent;
                 var orbit=b.Call("shortcut",new Map{{"command","orbit"},{"x",1469},{"y",38}});
                 if((string)orbit["reason"]!="reflex_flying")return "the pilot steers too "+Json.Encode(orbit);
+                if(!b.Server.ReflexFlies())return "the screen watcher does not know (#133)";
 
                 long at=b.Client.Now;
                 b.Client.Kill(b.Client.Target);
@@ -139,6 +140,7 @@ namespace EveOS
                 if(!b.Until(()=>b.Status().Get("waitingFor")==null,5000))return "reading did not return "+Json.Encode(b.Status());
 
                 if(!b.Stopped(200000))return "never ended "+Json.Encode(b.Status());
+                if(!b.Until(()=>!b.Server.ReflexFlies(),5000))return "the screen watcher stays silent after it (#133)";
                 long lasted=b.Client.Now-began;
                 var end=b.Status();
                 Console.WriteLine("  "+b.Client.Sent+"\r\n  "+lasted+" ms, "+Json.Encode(end));
