@@ -896,23 +896,25 @@ namespace EveOS {
                         if(g.h>5 || g.w>3 || g.y<350)return null;
                         continue;
                     }
-                    if(g.h<9 || g.h>12 || g.w>8)return null;
-                    var ranked=speed.GroupBy(k=>k.Key).Select(group=>new {digit=group.Key,
-                        score=group.Max(k=>k.Value.Similarity(g))}).OrderByDescending(x=>x.score).ToArray();
-                    if(ranked.Length<2)return null;
-                    char digit=ranked[0].digit;
-                    // An 8 is always this close to a 0, while a 0 never comes
-                    // closer than .007 to an 8 (eleven recordings).
-                    double margin=digit=='8' && ranked[1].digit=='0'?.004:.01;
-                    if(ranked[0].score<.95 || ranked[0].score-ranked[1].score<margin){
-                        // There is no 7 in the HUD calibration set. Require a
-                        // separate strong glyph match before accepting it.
-                        if(ranked[0].score>=.92 || Digit(g,false)!='7')return null;
-                        digit='7';
-                    }
+                    char digit=SpeedDigit(g);
+                    if(digit=='?')return null;
                     value=value*10+digit-'0';
                 }
                 return tenths?(value+5)/10:value;
+            }
+            internal char SpeedDigit(Glyph g){
+                if(g.h<9 || g.h>12 || g.w>8)return '?';
+                var ranked=speed.GroupBy(k=>k.Key).Select(group=>new {digit=group.Key,
+                    score=group.Max(k=>k.Value.Similarity(g))}).OrderByDescending(x=>x.score).ToArray();
+                if(ranked.Length<2)return '?';
+                char digit=ranked[0].digit;
+                // An 8 is always this close to a 0, while a 0 never comes
+                // closer than .007 to an 8 (eleven recordings).
+                double margin=digit=='8' && ranked[1].digit=='0'?.004:.01;
+                if(ranked[0].score>=.95 && ranked[0].score-ranked[1].score>=margin)return digit;
+                // There is no 7 in the HUD calibration set. Require a
+                // separate strong glyph match before accepting it.
+                return ranked[0].score>=.92 || Digit(g,false)!='7'?'?':'7';
             }
         }
         static readonly Lazy<BindingLabels> binding=new Lazy<BindingLabels>(()=>{
