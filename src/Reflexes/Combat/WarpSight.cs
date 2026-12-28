@@ -98,7 +98,8 @@ namespace EveOS {
         // Rows of the open tab, null when no known table is there. pilots: the
         // rows of the table with the heading Militia, where a side is a colour.
         internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots){string lost;return WakeRows(panel,out table,out pilots,out lost);}
-        // lost: the heading that was not found, null when a table was read.
+        // lost: the heading that was not found, null when a table was read. A table
+        // with it: whole and in sight, but without the heading Militia.
         internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots,out string lost){
             table=null;pilots=null;lost=null;
             if(!Ready)return null;
@@ -106,7 +107,7 @@ namespace EveOS {
             HugeOverview.Header layout;
             var rows=Rows(panel,out km,out dx,MotionReaderVersion,out layout);
             if(rows==null)pilots=PilotRows(panel,out layout,out lost);
-            if(rows!=null || pilots!=null)table=new Rectangle(layout.Left,layout.Row,1,1);
+            if(layout!=null && (rows!=null || pilots!=null || lost!=null))table=new Rectangle(layout.Left,layout.Row,1,1);
             return rows;
         }
     }

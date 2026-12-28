@@ -135,7 +135,8 @@ namespace EveOS {
             }
             return words;
         }
-        // Null when this is no table of pilots, or a heading is hidden.
+        // Null when this is no table of pilots, or a heading is hidden. A layout with
+        // it: the table is whole, every heading is in sight and none is Militia.
         internal static PilotRow[] PilotRows(Bitmap panel,out Header layout){string lost;return PilotRows(panel,out layout,out lost);}
         // lost: which heading was not found, and how near the best place came.
         internal static PilotRow[] PilotRows(Bitmap panel,out Header layout,out string lost){
@@ -172,7 +173,10 @@ namespace EveOS {
             int militia=find("militia",false),name=find("name",true);
             Span speed=column("velocity"),radial=column("radial");
             lost=missing;
-            if(missing!=null)return null;
+            if(missing!=null){
+                if(militia<0 && name>=0 && Uncovered(b,first))layout=refs[0].At(first,best);
+                return null;
+            }
             Span transversal=column("transversal");
             lost=null;
             layout=refs[0].At(first,best);
@@ -204,6 +208,18 @@ namespace EveOS {
                         Bracket=IncomingAggression.Unknown,TypeMark=new byte[0],Immobile=v.Any || r.Any?false:(bool?)null}});
             }
             return rows.ToArray();
+        }
+        // A menu, a tooltip or a window over the headings has an edge, and the edge
+        // crosses the even ground just above the words or just below them. On the
+        // recordings of 27 and 28 December the ground alone changes by 3 at most, the
+        // faintest tooltip by 28. The right end below belongs to the scroll bar.
+        const int EdgeStep=6;
+        static bool Uncovered(Raster b,int row){return Ground(b,row-29,b.w-10) && Ground(b,row-13,b.w-29);}
+        static bool Ground(Raster b,int top,int right){
+            // The darkest of three lines: the client strews single dots over it.
+            Func<int,int> at=x=>Enumerable.Range(top,3).Min(y=>{int c=b.p[y*b.w+x];return (c>>16&255)+(c>>8&255)+(c&255);});
+            for(int x=6;x+3<=right;x++)if(Math.Abs(at(x+3)-at(x))>EdgeStep)return false;
+            return true;
         }
         static string Lost(string word,double same){return word+" "+same.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);}
 #if WAKE_TESTS

@@ -3,13 +3,15 @@
 # -Record: local recordings of cmd_runners\observe, not published. "folder=2" also
 # checks the number of messages.
 # -Contact: folder with the crops of the flight of 28 December, not published.
+# -Tabs: recordings with the tab for the gates and with Targets, not published.
 # -Build: only leave bin\WakeTests.exe for tests\wake_window.py.
-param([string[]]$Record=@(),[string]$Contact='',[switch]$Build)
+param([string[]]$Record=@(),[string]$Contact='',[string[]]$Tabs=@(),[switch]$Build)
 $ErrorActionPreference='Stop'
 $target=@(& "$PSScriptRoot\Inventory.ps1" -PassThru | Where-Object Entry -eq 'cmd_runners\build\build-pilot.cmd')
 if($target.Count -ne 1){throw 'Pilot build missing'}
 $Record=@($Record | ForEach-Object {$_ -split ','} | Where-Object {$_})
 if($Contact){$Record=@("contact:$((Resolve-Path -LiteralPath $Contact).ProviderPath)")+$Record}
+$Record=@($Tabs | ForEach-Object {$_ -split ','} | Where-Object {$_} | ForEach-Object {"tabs:$((Resolve-Path -LiteralPath $_).ProviderPath)"})+$Record
 Push-Location "$PSScriptRoot\..\.."
 $old=$env:TEMP,$env:TMP
 try {

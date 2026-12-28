@@ -44,6 +44,10 @@ namespace EveOS
             internal double? Mps=150;
             internal WarpSpeed.Scale Unit=WarpSpeed.Scale.Metres;
             internal bool HudGone;
+            // The table is whole and has no pilots. Only together with -1.
+            internal bool Blank;
+            // The table of pilots. Any other tab knows only the icons of NPCs.
+            internal bool Players=true;
             // enemies: -1 when the list cannot be read.
             internal Story Look(int enemies,int times=1,int stepMs=1000,int nearestM=106000,int unread=0){
                 for(int i=0;i<times;i++){
@@ -53,7 +57,7 @@ namespace EveOS
                 return this;
             }
             void Step(int enemies,int nearestM,int unread){
-                var e=Rule.Observe(new WakeRule.Look{At=At,Tab=enemies<0?null:Tab,TabShows=Shows,
+                var e=Rule.Observe(new WakeRule.Look{At=At,Blank=Blank && enemies<0,Pilots=Players && enemies>=0?new PilotRow[0]:null,Tab=enemies<0?null:Tab,TabShows=Shows,
                     Enemies=enemies<0?null:new ChaseRule.Presence{Seen=enemies,NearestM=enemies>0 && unread<enemies?nearestM:(int?)null,DistanceUnread=unread},
                     Speed=HudGone?new WarpSpeed():new WarpSpeed{Unit=Unit,Mps=Mps}});
                 Notes.AddRange(Rule.Notes);
@@ -61,7 +65,7 @@ namespace EveOS
             }
             // Falls like a real one: by the same share a second. rate is the ship.
             internal Story Warp(double rate,Func<double,int> enemies,double until=20,int stepMs=350){
-                Unit=WarpSpeed.Scale.Au;Mps=null;Look(0,4,stepMs);
+                Unit=WarpSpeed.Scale.Au;Mps=null;Look(enemies(5e9),4,stepMs);
                 for(double v=5e9;v>until;v*=Math.Exp(-rate*stepMs/1000.0)){
                     Unit=v>=1e10?WarpSpeed.Scale.Au:v>=10000?WarpSpeed.Scale.Kilometres:WarpSpeed.Scale.Metres;Mps=v;
                     Look(enemies(v),1,stepMs);
@@ -242,8 +246,44 @@ namespace EveOS
         static string WarpWords(){
             var unknown=new Story{Shows=false}.Look(0,4).Warp(1,v=>0).Look(0,9);
             var unread=new Story().Look(0,4).Warp(1,v=>-1).Look(-1,9);
+            // A tab where players are not told never says that there is no enemy.
+            foreach(bool shows in new[]{true,false}){
+                string wrong=Expect(new Story{Players=false,Shows=shows}.Look(0,4).Warp(1,v=>0).Look(0,9),shows?NpcOnly:NpcOnly.Replace("не видно.","не видно, но она ещё ни разу их не показывала."));
+                if(wrong!=null)return "players: "+wrong;
+            }
             return Expect(unknown,"[EveOS] Корабль вышел из варпа. В открытой вкладке Overview врагов не видно, но она ещё ни разу их не показывала.")??
                 Expect(unread,"[EveOS] Корабль вышел из варпа. Открытая вкладка Overview не читается, есть ли враги, неизвестно.");
+        }
+        const string Left="[EveOS] Корабль вышел из варпа.",Covered=Left+" Открытая вкладка Overview не читается, есть ли враги, неизвестно.",
+            Told=Left+" На открытой вкладке Overview нет колонки Militia, врагов по ней EveOS не распознаёт. Пока открыта такая вкладка, буду сообщать только о выходе из варпа.";
+        const string NpcOnly=Left+" На открытой вкладке Overview враждебных NPC не видно. Игроков по ней EveOS не распознаёт, есть ли враги среди них, неизвестно.";
+        // Four warps along the gates: explained once, then only the end of the warp.
+        static string NoPilots(){
+            Func<Story,Story> jump=x=>{x.Unit=WarpSpeed.Scale.Metres;x.Mps=0;return x.Look(-1,9).Warp(1,v=>-1).Look(-1,9);};
+            var s=new Story{Blank=true};
+            string wrong=Expect(jump(jump(jump(jump(s)))),Told,Left,Left,Left);
+            if(wrong!=null)return wrong;
+            // Something over the headings is another matter, and no reason to explain again.
+            s.Blank=false;jump(s);s.Blank=true;jump(s);
+            wrong=Expect(s,Told,Left,Left,Left,Covered,Left);
+            if(wrong!=null)return "covered: "+wrong;
+            // A tab with pilots was open in between.
+            s.Look(0,9);
+            wrong=Expect(jump(s),Told,Left,Left,Left,Covered,Left,Told);
+            if(wrong!=null)return "after another tab: "+wrong;
+            // An enemy was on the list, then the tab for the gates was opened and the ship
+            // left. The end of the warp still wakes, and whoever waits there is news.
+            var e=new Story{Blank=true}.Look(0,4).Look(1,5);
+            wrong=Expect(jump(e).Look(2,3),Enemy1,Told,"[EveOS] В Overview враг: 2 строки, ближайший 106 км.");
+            if(wrong!=null)return "left behind: "+wrong;
+            // The moment after a click: the new table under the name of the old tab. Only
+            // a table that stays there tells what the tab is.
+            var tabs=new WakeTabs(Path.Combine(Temp,"no-tabs.json"));
+            foreach(int at in new[]{0,9000}){tabs.Read("gates",at);tabs.Read(null,at+1000);}
+            tabs.Read("pilots",20000);tabs.Read("pilots",21000);
+            if(tabs.WasRead("gates") || tabs.WasRead("pilots"))return "a moment counts as read";
+            tabs.Read("pilots",22000);
+            return tabs.WasRead("pilots") && !tabs.WasRead("gates")?null:"a tab that stays is not remembered";
         }
         static string WarpMisses(){
             // The numbers cannot be read: no time in the message.
@@ -699,6 +739,78 @@ namespace EveOS
             }
             return null;
         }
+        // Tabs with and without pilots on a recording. On those with pilots the heading
+        // Militia is covered in many ways: never a tab without pilots.
+        static string Tabs(string record){
+            int blank=0,pilots=0,covers=0;
+            string last=null;
+            var frames=Directory.GetFiles(record,"*-2.png").OrderBy(f=>f).ToArray();
+            using(var ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
+                // Every picture as the first one after the start: nothing is remembered.
+                Func<Bitmap,WakeRule.Look> read=p=>WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                for(int i=0;i<frames.Length;i+=Math.Max(1,frames.Length/300))using(var p=Open(frames[i])){
+                    if(p.Width!=WakeWatch.PanelArea.Width)continue;
+                    var o=read(p);
+                    if(o.Blank && (o.Pilots!=null || o.Enemies!=null || !o.Lost.StartsWith("militia",StringComparison.Ordinal)))return frames[i]+" blank and read";
+                    if(o.Blank)blank++;
+                    if(o.Pilots==null)continue;
+                    pilots++;last=frames[i];
+                    if(pilots%15!=1)continue;
+                    HugeOverview.Header h;
+                    HugePanelReader.PilotRows(p,out h);
+                    // From above, from below, just the line, half of the word, up to the right end.
+                    foreach(var r in new[]{new Rectangle(228,-70,80,60),new Rectangle(228,-28,90,90),new Rectangle(226,-32,70,24),new Rectangle(250,-50,60,42),new Rectangle(228,-60,316,200),new Rectangle(140,-19,180,80),new Rectangle(190,-90,200,72)})
+                    foreach(var c in new[]{new[]{Color.FromArgb(6,5,7),Color.FromArgb(36,40,42)},new[]{Color.Black,Color.Black},new[]{Color.FromArgb(24,26,28),Color.FromArgb(24,26,28)}})using(var q=new Bitmap(p)){
+                        using(var g=Graphics.FromImage(q))using(var fill=new SolidBrush(c[0]))using(var edge=new Pen(c[1])){
+                            var at=new Rectangle(r.X,h.Row+r.Y,r.Width,r.Height);
+                            g.FillRectangle(fill,at);g.DrawRectangle(edge,at);
+                        }
+                        covers++;
+                        o=read(q);
+                        if(o.Blank)return frames[i]+" covered by "+r+" "+c[0]+" is no tab without pilots";
+                    }
+                }
+                // The same tab again, once it was read for a while.
+                var tabs=new WakeTabs(Path.Combine(Temp,"no-tabs.json"));
+                if(last!=null)using(var p=Open(last)){
+                    foreach(int at in new[]{0,1000,2000})WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},at,tabs);
+                    HugeOverview.Header h;
+                    HugePanelReader.PilotRows(p,out h);
+                    // The ground of the table itself, nothing to be seen of a cover.
+                    using(var g=Graphics.FromImage(p))using(var fill=new SolidBrush(p.GetPixel(300,h.Row-28)))g.FillRectangle(fill,230,h.Row-27,50,14);
+                    if(!read(p).Blank)return "the last picture proves nothing";
+                    if(WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},3000,tabs).Blank)return "a tab that was read before is unread, not blank";
+                }
+            }
+            Console.WriteLine("  no pilots on the tab "+blank+", pilots "+pilots+", covers over Militia "+covers);
+            return blank+pilots>0?null:"no tables";
+        }
+        // Rows painted red on a tab other than Targets: enemy players nobody counts.
+        // A ship that lands there must not be told that there is no enemy.
+        static string Uncounted(string record){
+            var frames=Directory.GetFiles(record,"*-2.png").OrderBy(f=>f).ToArray();
+            int shown=0;
+            using(var ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height))foreach(string f in frames)using(var p=Open(f)){
+                if(p.Width!=WakeWatch.PanelArea.Width || !Enumerable.Range(0,20).Any(i=>{var c=p.GetPixel(300,217+(int)(i*19.2));return c.R>=60 && c.R>=4*Math.Max(c.G,c.B);}))continue;
+                var tabs=new WakeTabs(Path.Combine(Temp,"no-tabs.json"));
+                var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,tabs);
+                if(o.Pilots!=null || o.Enemies==null)continue;
+                shown++;
+                foreach(bool proven in new[]{true,false}){
+                    var rule=new WakeRule();
+                    var said=new List<string>();
+                    for(int i=0;i<12;i++){
+                        o.At=i*1000;o.TabShows=proven;
+                        o.Speed=i<3?new WarpSpeed{Unit=WarpSpeed.Scale.Au}:new WarpSpeed{Unit=WarpSpeed.Scale.Metres,Mps=50};
+                        var e=rule.Observe(o);
+                        if(e!=null)said.Add(WakeWords.Say(e,0));
+                    }
+                    if(o.Enemies.Seen==0 && (said.Count!=1 || !said[0].Contains("Игроков по ней EveOS не распознаёт") || said[0].Contains("врагов нет")))return Path.GetFileName(f)+" said "+String.Join(" | ",said);
+                }
+            }
+            Console.WriteLine("  pictures with an enemy player on another tab "+shown);
+            return null;
+        }
         // A table nobody can read leaves a line in the log, not one a second.
         static string Unread(){
             string log=WakeLog.Folder,own=Path.Combine(Temp,"unread");
@@ -880,6 +992,7 @@ namespace EveOS
             Run("hidden rows, another tab",Hidden);
             Run("end of a warp",WarpOut);
             Run("what the tab can tell",WarpWords);
+            Run("a tab without pilots",NoPilots);
             Run("no reading, own drive, unseen end",WarpMisses);
             Run("docked, after the reflex",Gone);
             Run("words",Words);
@@ -899,12 +1012,19 @@ namespace EveOS
                     Run("the same pictures for the reflex",()=>Reflex(crops));
                     continue;
                 }
+                if(one.StartsWith("tabs:",StringComparison.Ordinal)){
+                    string shown=one.Substring(5);
+                    if(!HugePanelReader.Ready){Console.WriteLine("SKIP the tabs, no local references");continue;}
+                    Run("tabs with and without pilots, "+Path.GetFileName(shown),()=>Tabs(shown));
+                    Run("enemy players on another tab, "+Path.GetFileName(shown),()=>Uncounted(shown));
+                    continue;
+                }
                 // folder=messages. The first one also feeds the real loop.
                 int at=one.LastIndexOf('=');
                 string folder=at<0?one:one.Substring(0,at);
                 int expected=at<0?-1:int.Parse(one.Substring(at+1));
                 if(!HugePanelReader.Ready){Console.WriteLine("SKIP recordings, no local references");break;}
-                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal)))Run("the watch on real pictures",()=>Watching(folder));
+                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal) && !x.StartsWith("tabs:",StringComparison.Ordinal)))Run("the watch on real pictures",()=>Watching(folder));
                 Run("replay "+Path.GetFileName(folder),()=>Replay(folder,expected));
             }
             try{Directory.Delete(Temp,true);}catch(IOException){}
