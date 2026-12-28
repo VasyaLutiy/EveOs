@@ -30,7 +30,8 @@ namespace EveOS
         internal PilotBench(string record,string plan,string ship,bool open,string crops,double[] ranges){
             Client=new ShowClient(record,null);
             if(crops!=null)Client.Targets(crops);else Client.Group(ranges);
-            Order=Blueprint.Parse(plan).Maneuver==Blueprint.Order.Orbit?"W+card":"E+card";
+            // Some tests hand over a blueprint that must be refused.
+            try{Order=Blueprint.Parse(plan).Maneuver==Blueprint.Order.Orbit?"W+card":"E+card";}catch(Blueprint.FormatError){}
             Directory.CreateDirectory(Path.Combine(Root,"blueprints"));
             Directory.CreateDirectory(Path.Combine(Root,"ships"));
             File.WriteAllText(Path.Combine(Root,"blueprints","group.json"),plan);
