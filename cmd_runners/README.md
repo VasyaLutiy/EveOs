@@ -55,8 +55,8 @@ Starter сверяет файл при выборе, перед проверко
 
 | Сценарий | Назначение |
 | --- | --- |
-| [Resume-Astra-Mouse.cmd](pilot/Resume-Astra-Mouse.cmd) | Исходная беседа Малой. Поддерживает отладку и разовые испытания Combat15, Combat120, PvE120 с опциональным MWD. |
-| [Start-Astra-Mouse.cmd](pilot/Start-Astra-Mouse.cmd) | Новая сессия в EveElite. Включает диагностику и передаёт параметры общему лаунчеру Resume. Режимы по выбору — обычный, «Бой с рефлексом» (`--blueprint`, открывает [combat_blueprint](../docs/BLUEPRINT.md#связка-с-малой) на всю сессию), Shadow 03 или Motion 11D-2. |
+| [Resume-Astra-Mouse.cmd](pilot/Resume-Astra-Mouse.cmd) | Исходная беседа Малой. Поддерживает отладку и разовые испытания Combat15, Combat120, PvE120 с опциональным MWD. `--direct` — прежний запуск без сообщений EveOS. |
+| [Start-Astra-Mouse.cmd](pilot/Start-Astra-Mouse.cmd) | Новая сессия в EveElite. Включает диагностику и передаёт параметры общему лаунчеру Resume. Режимы по выбору — обычный, «Бой с рефлексом» (`--blueprint`, открывает [combat_blueprint](../docs/BLUEPRINT.md#связка-с-малой) на всю сессию), Shadow 03 или Motion 11D-2. EveOS будит Малую [сообщениями](../arcs/architecture-2/DIRECT-PILOT.md#сообщения-eveos), `--direct` открывает сессию прежним способом без них. |
 
 ### Службы и тренажёр · 3
 
