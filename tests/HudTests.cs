@@ -921,7 +921,8 @@ namespace EveOS
             new[]{"web","middle-4","Alt+F4"},new[]{"repair","lower-1","Ctrl+F1"}};
         // The second ship. The rest of its bank has no picture in the profile.
         static readonly string[][] Kestrel={
-            new[]{"afterburner","middle-1","Alt+F1"},new[]{"scrambler","middle-2","Alt+F2"},new[]{"web","middle-4","Alt+F4"}};
+            new[]{"afterburner","middle-1","Alt+F1"},new[]{"scrambler","middle-2","Alt+F2"},new[]{"web","middle-4","Alt+F4"},
+            new[]{"rocket_launcher","upper-1","F1"}};
         static string[][] Fitted=Astero;
         static string ModuleFit(Action<Map> change=null){
             var file=Json.Parse(PlainFit()).AsMap();
@@ -950,8 +951,15 @@ namespace EveOS
         }
         static void PaintBank(Graphics g,Func<string,string> phase,double bright,Func<string,string> slot=null){
             PaintHuge(g,"absent",Fitted==Kestrel?"absent":"idle");
-            foreach(var f in Fitted)
-                PaintLook(g,Look(f[0],phase(f[0])),HugeHud.SlotCenter(slot==null?f[1]:slot(f[0])).Value,phase(f[0]),bright);
+            foreach(var f in Fitted){
+                var at=HugeHud.SlotCenter(slot==null?f[1]:slot(f[0])).Value;
+                PaintLook(g,Look(f[0],phase(f[0])),at,phase(f[0]),bright);
+                if(f[0]!="rocket_launcher" || phase(f[0])=="absent")continue;
+                // The charges that are left and the number of launchers in the group.
+                using(var plate=new SolidBrush(Color.FromArgb(140,140,140)))g.FillRectangle(plate,at.X-27,at.Y+6,14,14);
+                using(var font=new Font("Arial",12,FontStyle.Bold,GraphicsUnit.Pixel))
+                    g.DrawString((11+(int)(bright*30)).ToString(),font,Brushes.White,at.X-9,at.Y+6);
+            }
         }
         static ShipHud Bank(Func<string,string> phase,double bright,Func<string,string> slot=null){
             using(var frame=new Bitmap(1920,1008)){
@@ -975,10 +983,10 @@ namespace EveOS
                     }
                 }
             }
-            // The two that share a slot, in every slot and phase of the glow.
+            // The two that share a slot and the weapon, in every slot and phase of the glow.
             foreach(double bright in new[]{0,.25,.5,.75,1})
             foreach(string phase in new[]{"idle","active"})
-            foreach(string m in new[]{"afterburner","mwd"})
+            foreach(string m in new[]{"afterburner","mwd","rocket_launcher"})
             foreach(string slot in Fitted.Select(f=>f[1]))
             using(var frame=new Bitmap(1920,1008)){
                 using(var g=Graphics.FromImage(frame)){
@@ -987,7 +995,7 @@ namespace EveOS
                 }
                 var h=ShipHud.Read(frame,p,960,907,120).Huge;
                 if(h.At(slot)!=m || h.Identified.Count!=1 || h.IconState(h.Module(m))!=(phase=="idle"?"inactive":"active") ||
-                    slot.StartsWith("middle-") && HugeHud.MiddleModule(frame,new Rectangle(0,0,1920,1008),slot[7]-'0',p.Icons)!=m)
+                    HugeHud.ModuleIn(frame,new Rectangle(0,0,1920,1008),slot,p.Icons)!=m)
                     throw new Exception(m+" "+phase+" "+bright+" in "+slot+" read as "+h.At(slot));
             }
             Assert(seen==250,"five modules, idle and working, five phases of the glow, every slot: 250 readings, none substituted");
@@ -1028,7 +1036,8 @@ namespace EveOS
             string name=fitted[0],slot=fitted[1];
             var keys=ModuleKeys();
             var codes=keys.Resolve(fitted[2]);
-            string sequence=String.Format("key.down{0},key.down{1},key.up{1},key.up{0}",codes[0],codes[1]);
+            int last=codes[codes.Length-1];
+            string sequence=String.Join(",",codes.Select(c=>"key.down"+c).Concat(codes.Reverse().Select(c=>"key.up"+c)));
             var demo=new Demo{Width=1920,Height=1008,TestDpi=120};
             string phase="idle",effect="toggle";
             string taken=null;
@@ -1047,7 +1056,7 @@ namespace EveOS
                 events.Add(kind+code);
                 if(kind!="key.down")return;
                 if(effect=="focus-between" && code==codes[0])demo.LoseFocus=true;
-                if(code!=codes[1])return;
+                if(code!=last)return;
                 if(effect=="toggle")phase=phase=="active"?"timer":"active";
                 if(effect=="mouse")demo.Hand(300,200);
                 if(effect=="mouse")phase="active";
@@ -1123,11 +1132,13 @@ namespace EveOS
             open();
             var away=request("active");demo.LoseFocus=true;
             Assert(Call("press_key",away,true).Str("reason")=="focus_or_geometry_changed" && events.Count==0,name+" another window gets no key");
-            open();
-            away=request("active");effect="focus-between";
-            r=Call("press_key",away,true);
-            Assert(r.Str("reason")=="focus_or_geometry_changed" && sent()=="key.down"+codes[0]+",key.up"+codes[0],
-                name+" window changed after "+fitted[2].Split('+')[0]+": the function key is not sent");
+            if(codes.Length>1){
+                open();
+                away=request("active");effect="focus-between";
+                r=Call("press_key",away,true);
+                Assert(r.Str("reason")=="focus_or_geometry_changed" && sent()=="key.down"+codes[0]+",key.up"+codes[0],
+                    name+" window changed after "+fitted[2].Split('+')[0]+": the function key is not sent");
+            }
             open();
             stop=request("active");effect="stop";
             r=Call("press_key",stop,true);
@@ -1216,8 +1227,8 @@ namespace EveOS
             Func<Map,string> told=f=>(f.Get("ship")??"-")+" "+(f.Get("shipReason")??"-");
             Func<Map,string[]> modules=f=>MiddleRows(f).Take(4).Select(r=>(r.Get("module")??"-")+(r.Get("oneOf")==null?"":"?")).ToArray();
             var both=load("auto",file);
-            Assert(both.Keyboard.Modules.SequenceEqual(new[]{"mwd","scrambler","injector","web","repair","cloak","afterburner"}) &&
-                String.Join(" ",both.Names)==String.Join(" ",load("Astero-317",file).Names),"both ships use the keys of the first one, none is new");
+            Assert(both.Keyboard.Modules.SequenceEqual(new[]{"mwd","scrambler","injector","web","repair","cloak","rocket_launcher","afterburner"}) &&
+                both.Names.Except(load("Astero-317",file).Names).SequenceEqual(new[]{"F1"}),"both ships share the keys, only the launchers bring a new one");
             var one=fit(both,Astero,m=>"idle");
             Assert(told(one)=="Astero-317 -" && one.Str("mwd")=="recheck" && modules(one).SequenceEqual(new[]{"mwd","scrambler","injector","web"}),
                 "the first ship is recognised");
@@ -1246,9 +1257,9 @@ namespace EveOS
             foreach(var ship in new[]{Astero,Kestrel}){
                 Fitted=ship;
                 try{
-                    string phase="absent";
+                    string phase="absent",others=ship==Kestrel?"absent":"idle";
                     int sent=0;
-                    var demo=new Demo{Width=1920,Height=1008,TestDpi=120,TestDraw=(g,n)=>PaintBank(g,m=>m==ship[0][0]?phase:"idle",0)};
+                    var demo=new Demo{Width=1920,Height=1008,TestDpi=120,TestDraw=(g,n)=>PaintBank(g,m=>m==ship[0][0]?phase:m=="rocket_launcher"?others:"idle",0)};
                     demo.AfterEffect=(kind,code)=>{if(kind=="key.down" && code==112){sent++;phase="active";}};
                     var session=new Session("mouse",demo,true,both,true);
                     service=new Server("mouse",session);
@@ -1256,6 +1267,7 @@ namespace EveOS
                     phase="idle";
                     // The rest of the second ship also fits the first one with some of
                     // its modules hidden. Then the key alone is not enough, a name is.
+                    // The launchers tell the second one, unless they are hidden as well.
                     bool open=ship==Kestrel;
                     var r=Call("press_key",new Map{{"sessionId",session.Id},{"sourceFrameId",frame["frameId"]},{"operationId","both-ships"},
                         {"key","Alt+F1"},{"desired","active"},{"uiReady",true}},open);

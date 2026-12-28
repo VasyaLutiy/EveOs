@@ -227,18 +227,20 @@ namespace EveOS {
             if(mark==Marker.Cycle || (slot==CloakSlot && mark==Marker.CloakGlow))return "active";
             return "unknown";
         }
-        // One module of the middle row, whatever its icon is.
-        internal static Marker Middle(Bitmap image,Rectangle clientArea,int number){
-            if(number<1 || number>Columns || image.Size!=clientArea.Size)return Marker.Unknown;
-            var p=Position(1,number-1);
+        // One module by its slot, whatever its icon is.
+        internal static Marker Mark(Bitmap image,Rectangle clientArea,string slot){
+            var center=SlotCenter(slot);
+            if(!center.HasValue || image.Size!=clientArea.Size)return Marker.Unknown;
+            var p=center.Value;
             var box=new Rectangle(p.X-Outer,p.Y-Outer,2*Outer+1,2*Outer+1);
             return clientArea.Contains(box)?Measure(CopyPixels(image,clientArea,box),box.Width,Outer*box.Width+Outer):Marker.Unknown;
         }
         // Its picture, for a caller that needs no gauges. Null when no single
         // module fits, and that is no evidence of an empty slot.
-        internal static string MiddleModule(Bitmap image,Rectangle clientArea,int number,ModuleIcon[] icons){
-            if(number<1 || number>Columns || image.Size!=clientArea.Size)return null;
-            var p=Position(1,number-1);
+        internal static string ModuleIn(Bitmap image,Rectangle clientArea,string slot,ModuleIcon[] icons){
+            var center=SlotCenter(slot);
+            if(!center.HasValue || image.Size!=clientArea.Size)return null;
+            var p=center.Value;
             var box=new Rectangle(p.X-Radius,p.Y-Radius,2*Radius+1,2*Radius+1);
             if(!clientArea.Contains(box))return null;
             var seen=Blocks(CopyPixels(image,clientArea,box),box.Width,Radius,Radius);
@@ -246,7 +248,7 @@ namespace EveOS {
             return fits.Length==1?fits[0]:null;
         }
         static Marker Measure(int[] pixels,int stride,int center){
-            int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0;
+            int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0,plate=0;
             for(int j=-Outer;j<=Outer;j++)for(int i=-Outer;i<=Outer;i++){
                 int rr=i*i+j*j;
                 if(rr>=25*25)continue;
@@ -265,7 +267,12 @@ namespace EveOS {
                     if(b-r>20 && b>90)lit++;
                 }
                 if(rr>=22*22){
-                    if(g>115 && Math.Abs(g-r)<35 && Math.Abs(b-g)<35)rim++;
+                    if(g>115 && Math.Abs(g-r)<35 && Math.Abs(b-g)<35){
+                        rim++;
+                        // Here stands the plate with the number of grouped weapons.
+                        // A cycle arc begins at the top and passes the right side first.
+                        if(i<=-13 && j>=5)plate++;
+                    }
                     if(g<55)edge++;
                 }
             }
@@ -276,7 +283,7 @@ namespace EveOS {
             // The steady phase of a cloak has a dark outer rim and no white
             // cycle arc. A small cyan mark alone is insufficient.
             if(top>=12 && dark<80 && edge>=320 && rim<=5)return Marker.CloakGlow;
-            if(top<=2 && dark>=260 && edge>=320 && rim<=5)return Marker.Idle;
+            if(top<=2 && dark>=260 && edge>=320 && rim-plate<=5)return Marker.Idle;
             return Marker.Unknown;
         }
         static int[] Blocks(int[] pixels,int stride,int x,int y){

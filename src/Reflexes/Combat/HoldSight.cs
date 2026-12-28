@@ -27,7 +27,7 @@ namespace EveOS
         // icon. The marks around the icon tell "off" for any module.
         static bool? Module(ChaseSight.Reading r,Bitmap ship,ShipPassport passport){
             if(!passport.ModuleSlot.HasValue)return null;
-            var mark=HugeHud.Middle(ship,HugePanelReader.ShipArea,passport.ModuleSlot.Value);
+            var mark=HugeHud.Mark(ship,HugePanelReader.ShipArea,"middle-"+passport.ModuleSlot.Value);
             bool? byMark=mark==HugeHud.Marker.Idle?false:mark==HugeHud.Marker.Cycle || mark==HugeHud.Marker.Countdown?true:(bool?)null;
             bool? byIcon=passport.ModuleSlot==1?r.Seen.MwdOn:null;
             return byMark.HasValue && byIcon.HasValue && byMark!=byIcon?null:byMark??byIcon;
