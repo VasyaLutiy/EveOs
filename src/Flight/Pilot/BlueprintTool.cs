@@ -174,7 +174,7 @@ namespace EveOS
         internal static object FightTool(){
             return new {name="combat_blueprint",
                 description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web. "+
-                    "list: blueprints for this ship with limits and rules. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
+                    "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
                     "status: state, target, order, modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
                     "The reflex neither locks targets nor commands drones. Without a locked target it waits and presses nothing, and takes the next active card. "+
                     "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",
@@ -218,16 +218,31 @@ namespace EveOS
             }catch(ArgumentException e){return FightNo(e.Message,null);}
         }
 
+        ShipPassport Passport(string name,out string wrong){
+            wrong=null;
+            try{return ShipPassport.Parse(File.ReadAllText(Path.Combine(FightRoot,"ships",name+".json")));}
+            catch(Exception e){wrong="Паспорт корабля .local\\ships\\"+name+".json не принят: "+e.Message;return null;}
+        }
         // Null when the blueprint may fly on this ship, else every reason.
         string[] FightCheck(string name,out Blueprint b,out ShipPassport ship){
             b=null;ship=null;
             if(!Regex.IsMatch(name,@"\A[A-Za-z0-9_\-]+\z"))return new[]{"Имя чертежа берут из list."};
-            try{ship=ShipPassport.Parse(File.ReadAllText(Path.Combine(FightRoot,"ships","current.json")));}
-            catch(Exception e){return new[]{"Паспорт корабля .local\\ships\\current.json не принят: "+e.Message};}
             try{b=Blueprint.Parse(File.ReadAllText(Path.Combine(FightRoot,"blueprints",name+".json")));}
             catch(Blueprint.FormatError e){return new[]{BlueprintWords.Refuse(e.Refusal)};}
             catch(Exception e){return new[]{"Чертёж не прочитан: "+e.Message};}
+            // The blueprint names its ship, and that chooses the passport: the current
+            // one when it is of this ship, else the file with the name of the ship. A
+            // name that is no plain file name has only the current one.
+            string wrong,own=null;
+            ship=Passport("current",out wrong);
+            if(ship==null || !String.Equals(ship.Name,b.Ship,StringComparison.OrdinalIgnoreCase)){
+                bool plain=Regex.IsMatch(b.Ship,@"\A[A-Za-z0-9_\-]{1,64}\z");
+                if(plain && File.Exists(Path.Combine(FightRoot,"ships",b.Ship+".json")))ship=Passport(b.Ship,out wrong);
+                else if(ship==null || ship.Name!=null)own=plain?"Нет паспорта .local\\ships\\"+b.Ship+".json.":"Имя корабля в чертеже не годится для имени файла паспорта.";
+            }
+            if(ship==null)return new[]{wrong,own}.Where(x=>x!=null).ToArray();
             var no=BlueprintCheck.Refusals(b,ship).Select(BlueprintWords.Refuse).ToList();
+            if(own!=null)no.Add(own);
             if(BlueprintFlight.Danger(b).Length==0)no.Add("Нет сообщения о щите, а по нему бой заканчивается.");
             string keys=BlueprintFlight.Keys(b,ship,session.Bindings);
             if(keys!=null)no.Add("Клавиши не сходятся, "+keys+".");
@@ -307,8 +322,8 @@ namespace EveOS
                                 flight.Report.End(end,flight.Now,owner.Mode==ControlMode.Locked);
                             }
                         }
-                        run.Finish(end,end=="shield_low"?flight.Alarm:null);
-                        files.Line(new {type="end",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason=end,alert=end=="shield_low"?flight.Alarm:null,gestures=flight.Gestures});
+                        run.Finish(end,end=="shield_low" || end=="other_ship"?flight.Alarm:null);
+                        files.Line(new {type="end",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason=end,alert=end=="shield_low" || end=="other_ship"?flight.Alarm:null,gestures=flight.Gestures});
                         File.WriteAllText(Path.Combine(folder,"report.txt"),flight.Report.Text(),new UTF8Encoding(true));
                     }
                 }catch(IOException e){end=e.Message=="input_host_busy"?e.Message:"program_error";Console.Error.WriteLine("blueprint "+e.Message);}

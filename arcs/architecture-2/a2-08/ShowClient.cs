@@ -94,6 +94,19 @@ namespace EveOS
         internal int LowerPx;
         // A window over the cards and Overview.
         internal volatile bool Covered;
+        // The picture of another drive over the recorded one, from the profile of
+        // the HUD. The ring around it and its timer stay as recorded.
+        internal volatile bool Afterburner;
+        static readonly ModuleIcon[] burner=HudProfile.Load().Icons.Where(i=>i.Module=="afterburner").ToArray();
+        void Drive(Graphics g){
+            var at=HugeHud.SlotCenter("middle-1").Value;
+            double glow=mwd.HasValue?.5+.5*Math.Sin((Now-mwd.Value)/300.0):0;
+            var look=burner[0];
+            for(int i=0;i<81;i++){
+                Func<int,int> c=k=>(int)(look.Idle[3*i+k]+glow*(look.Glow[3*i+k]-look.Idle[3*i+k]));
+                using(var ink=new SolidBrush(Color.FromArgb(c(0),c(1),c(2))))g.FillRectangle(ink,at.X-13+3*(i%9),at.Y-13+3*(i/9),3,3);
+            }
+        }
         internal string Dead="";
         // One spoilt picture: "crowd", "blank" or "cards".
         internal string Spoil;
@@ -240,6 +253,7 @@ namespace EveOS
                 else Put(g,Ordered?1140:555,3,Caption);
                 Put(g,Near(ownAt,OwnMps),3,Speed);
                 Put(g,Phase(mwd,1151,1178),3,Icon(1));
+                if(Afterburner)Drive(g);
                 Put(g,Phase(scrambler,641,652),3,Icon(2));
                 Put(g,Phase(web,630,652),3,Icon(4));
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);

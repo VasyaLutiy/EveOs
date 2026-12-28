@@ -178,6 +178,58 @@ namespace EveOS
                 return end.Get("note")==null?"no note":null;
             }
         }
+        // A second ship beside the current one: the same blueprint and passport under
+        // another name and with an afterburner. Nobody changes current.json. Its drive
+        // has one rule, as in the first blueprint for such a ship: on whenever it is off.
+        static void SecondShip(PilotBench b){
+            Func<string,Action<Map>,string> other=(file,change)=>{var m=Json.Parse(File.ReadAllText(file)).AsMap();change(m);return Json.Encode(m);};
+            File.WriteAllText(Path.Combine(b.Root,"ships","Second.json"),other(ship,m=>{m["name"]="Second";m["module"]="afterburner";}));
+            foreach(string name in new[]{"Second","Missing","..\\ships\\Second"})
+                File.WriteAllText(Path.Combine(b.Root,"blueprints",name=="Second"?"second.json":name=="Missing"?"nopassport.json":"path.json"),other(plan,m=>{
+                    m["ship"]=name;
+                    var rules=m.Items("rules",64).Select(x=>x.AsMap()).ToList();
+                    var drive=rules.First(x=>(string)x["module"]=="mwd_or_ab" && (string)x["action"]=="module_on");
+                    rules.RemoveAll(x=>x!=drive && (string)x["module"]=="mwd_or_ab");
+                    drive["when"]=new object[]{new Map{{"signal","mwd_or_ab_active"},{"op","=="},{"value",0}}};
+                    drive["hold_s"]=0.4;drive["cooldown_s"]=4;
+                    m["rules"]=rules.ToArray();
+                }));
+        }
+        static string Afterburner(){
+            using(var b=Bench(true,14000)){
+                SecondShip(b);
+                b.Client.Afterburner=true;
+                var list=b.Fight("list").Items("blueprints",9).Select(x=>x.AsMap()).ToDictionary(x=>x.Str("name"));
+                Func<string,string> why=name=>String.Join(" ",list[name].Items("why",9));
+                if(!Equals(list["group"]["ok"],true) || !Equals(list["second"]["ok"],true) || list["second"].Str("ship")!="Second")return "list "+Json.Encode(list);
+                if(!why("nopassport").Contains("Нет паспорта .local\\ships\\Missing.json") || !why("path").Contains("не годится для имени файла"))return why("nopassport")+" / "+why("path");
+                Console.WriteLine("  "+why("nopassport"));
+                b.Fight("start","requestId","one","blueprint","second","durationSec",45);
+                if(!b.Until(()=>b.Client.At("Alt+F1").Length>0,20000))return "drive never on "+b.Client.Sent+" "+Json.Encode(b.Status());
+                if(!b.Until(()=>Json.Encode(b.Status()).Contains("\"mwd_or_ab\":\"on\""),6000))return "status "+Json.Encode(b.Status());
+                Console.WriteLine("  "+Json.Encode(b.Status()));
+                if(!b.Holds(-1,30000))return "not held "+b.Client.Sent;
+                if(!b.Stopped(60000))return "never ended";
+                var on=b.Client.At("Alt+F1");
+                Console.WriteLine("  "+b.Client.Sent+", drive at "+String.Join(" ",on));
+                // Its cycle lasts ten seconds here. A press into a running one would stop it.
+                if(on.Zip(on.Skip(1),(x,y)=>y-x).Any(d=>d<10000))return "pressed while it ran";
+                return b.Quiet();
+            }
+        }
+        // The blueprint and the ship under it differ. The module pictures tell.
+        static string OtherShip(bool burner){
+            using(var b=Bench(true,14000)){
+                SecondShip(b);
+                b.Client.Afterburner=burner;
+                b.Fight("start","requestId","one","blueprint",burner?"group":"second","durationSec",45);
+                if(!b.Stopped(20000))return "still "+Json.Encode(b.Status());
+                var end=b.Status();
+                Console.WriteLine("  "+Json.Encode(end));
+                if((string)end["reason"]!="other_ship" || !Json.Encode(end).Contains("middle-1"))return "ended "+end["reason"];
+                return b.Sent==0 && b.Client.Sent==""?b.Quiet():"pressed "+b.Client.Sent;
+            }
+        }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
             record=args[0];plan=args[1];ship=args[2];
@@ -193,12 +245,17 @@ namespace EveOS
             run("4 another window",()=>Ends("focus_lost",b=>b.Client.Panel.InBackground=true,250,"focus_paused"));
             run("5 the gate is closed",()=>{
                 using(var b=Bench(false)){
-                    if(b.Fight("list").Items("blueprints",9).Length!=2)return "no list";
+                    var list=b.Fight("list").Items("blueprints",9);
+                    Console.WriteLine("  "+Json.Encode(list));
+                    if(list.Length!=2)return "no list";
                     var no=b.Fight("start","requestId","one","blueprint","group");
                     Thread.Sleep(3000);
                     return (string)no["reason"]=="input_closed" && b.Sent==0 && b.Client.Sent=="" && (string)b.Status()["reason"]=="no_run"?null:Json.Encode(no);
                 }
             });
+            run("6 a second ship with an afterburner",Afterburner);
+            run("7 a blueprint of the second ship on the first",()=>OtherShip(false));
+            run("8 a blueprint of the first ship on the second",()=>OtherShip(true));
             Console.WriteLine(failed==0?"PASS pilot blueprint":"FAILED "+failed);
             return failed==0?0:1;
         }

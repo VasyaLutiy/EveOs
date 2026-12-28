@@ -96,17 +96,29 @@ namespace EveOS
         internal static string Keys(Blueprint b,ShipPassport ship,KeyBindings keys){
             foreach(var m in b.Rules.Where(r=>r.Module.HasValue).Select(r=>r.Module.Value).Distinct()){
                 string name=Key(m,ship),which="модуль «"+Blueprint.Code(m)+"»: ";
-                if(name==null || !keys.Keyboard.Modules.Contains(name))return which+"в telemetry\\keyboard.json нет клавиши";
+                if(name==null || !keys.Keyboard.Modules.Contains(name))return which+(name==null?"в паспорте не указан ускоритель":"в привязках telemetry нет клавиши для "+name);
                 int? mine=BlueprintSight.Slot(ship,m);
                 if(!mine.HasValue)return which+"в паспорте не указано место";
-                string slot=keys.Keyboard.SlotOf(name);
-                if(slot!="middle-"+mine)return which+"в паспорте место "+mine+", в telemetry\\keyboard.json "+slot;
+                var slots=keys.Keyboard.SlotsOf(name);
+                if(!slots.Contains("middle-"+mine))return which+"в паспорте место "+mine+", в привязках telemetry "+String.Join(", ",slots);
             }
             return null;
         }
         static string Key(Module m,ShipPassport ship){
-            return m==Module.Web?"web":m==Module.Scrambler?"scrambler":ship.Module==ShipPassport.Propulsion.Mwd?"mwd":null;
+            return m==Module.Web?"web":m==Module.Scrambler?"scrambler":ship.Module==ShipPassport.Propulsion.Mwd?"mwd":
+                ship.Module==ShipPassport.Propulsion.Afterburner?"afterburner":null;
         }
+        // What stands in a slot instead of the module the passport has there. Null
+        // when nothing contradicts, a slot that cannot be read contradicts nothing.
+        string Foreign(Bitmap hud){
+            foreach(Module m in Enum.GetValues(typeof(Module))){
+                int? slot=BlueprintSight.Slot(ship,m);
+                string mine=Key(m,ship),seen=!slot.HasValue || mine==null?null:HugeHud.MiddleModule(hud,HugePanelReader.ShipArea,slot.Value,icons);
+                if(seen!=null && seen!=mine)return "в middle-"+slot+" стоит "+seen+", а в паспорте"+(ship.Name==null?"":" «"+ship.Name+"»")+" там "+mine;
+            }
+            return null;
+        }
+        readonly ModuleIcon[] icons=HudProfile.Load().Icons;
 
         internal BlueprintFlight(Blueprint b,ShipPassport passport,Device guard,InputAuthority authority,Func<PilotChannel> open,
             ChaseWriter writer,Action<string> tell,Action<bool> beep){
@@ -256,7 +268,7 @@ namespace EveOS
 
         // The frames of one grant, until something ends it.
         string Fly(int patienceMs,ref string told){
-            int ready=0,crowd=0,low=0,range=0,gone=0,failed=0;
+            int ready=0,crowd=0,low=0,range=0,gone=0,failed=0,foreign=0;
             long shieldAt=clock.ElapsedMilliseconds;
             while(true){
                 string end=Ended();
@@ -278,6 +290,12 @@ namespace EveOS
                         continue;
                     }
                     failed=0;
+                    // A blueprint of another ship. The modules do not change in flight, so
+                    // this is settled before the first gesture. Any press after that
+                    // looks for the picture of its own module anyway.
+                    string other=Gestures==0?Foreign(shot.Ship):null;
+                    foreign=other==null?0:foreign+1;
+                    if(foreign>=Twice){Alarm=other;Halt("other_ship");return "other_ship";}
                     var seen=shot.Read.Seen;
                     var view=sight.Observe(BlueprintEyes.Read(shot.Read,shot.Ship,ship));
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
@@ -293,7 +311,7 @@ namespace EveOS
                     // The client orbits where it is told to in its own settings.
                     range=view.Readings.Blocked!=null?range+1:0;
                     // Blind to the shield the hands pause, they do not give up.
-                    string wait=crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??view.Readings.NoHands;
+                    string wait=foreign>0?"other_ship":crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??view.Readings.NoHands;
                     gone=view.Readings.Stop!=null?gone+1:0;
                     if(low>=Twice && Alarm==null)Alarm=danger.Where(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))).Select(r=>r.Text).FirstOrDefault()??"щит так низко, что не читается";
                     Latest=new Moment{View=view,At=shot.At,Wait=wait,Passport=sight.Passport,ClientM=sight.SettingM};
@@ -602,7 +620,7 @@ namespace EveOS
             {"wrong_setting","в игре другая дистанция орбиты, не та, что в чертеже. Поставь её правой кнопкой по кнопке орбиты и запусти снова"},
             {"input_host_locked","ввод закрыт на замок после прошлой остановки"},
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},
-            {"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"}};
+            {"other_ship","чертёж не от этого корабля, модули стоят другие"},{"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"}};
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"not_active","окно EVE впереди"},{"mouse_outside","мышь внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
             {"operator_key","отпусти Esc"},{"still","мышь две секунды неподвижна"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","захваченная цель, её карточка активна"},
