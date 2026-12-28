@@ -66,10 +66,10 @@ namespace EveOS
         readonly ChaseWriter files;
         readonly Action<string> say;
         readonly Action<bool> sound;
-        readonly BlueprintSight sight;
+        BlueprintSight sight;
         readonly RuleTable table;
         readonly Rule[] danger;
-        readonly CardTracker cards=new CardTracker();
+        CardTracker cards=new CardTracker();
         readonly Stopwatch clock=Stopwatch.StartNew();
         readonly ManualResetEvent halted=new ManualResetEvent(false);
         readonly object gate=new object();
@@ -133,10 +133,15 @@ namespace EveOS
         internal BlueprintFlight(Blueprint b,ShipPassport passport,Device guard,InputAuthority authority,Func<PilotChannel> open,
             ChaseWriter writer,Action<string> tell,Action<bool> beep){
             plan=b;ship=passport;eyes=guard;owner=authority;grant=open;files=writer;say=tell;sound=beep;
-            sight=new BlueprintSight(b,passport,long.MaxValue,true);table=b.Table();danger=Danger(b);
-            sight.NoOrderYet=true;
+            table=b.Table();danger=Danger(b);
+            Blank();
             Report=new ShowReport(b,passport);
             Lay();
+        }
+        // Eyes that have seen nothing yet.
+        void Blank(){
+            sight=new BlueprintSight(plan,ship,long.MaxValue,true){NoOrderYet=true,AnySetting=Piloted};
+            cards=new CardTracker();
         }
 
         // Any thread. After this no gesture can begin, and one that has begun is
@@ -164,7 +169,7 @@ namespace EveOS
             var guard=new Thread(Watch){IsBackground=true,Name="show guard"};
             try{
                 while(true){
-                    end=Settle(Piloted?clock.ElapsedMilliseconds+patienceMs:patienceMs);
+                    end=Paused!=null?Rest():Settle(Piloted?clock.ElapsedMilliseconds+patienceMs:patienceMs);
                     if(end!=null)break;
                     try{channel=grant();}
                     catch(InvalidOperationException e){
@@ -179,15 +184,16 @@ namespace EveOS
                     // after that. Wait for it, else its mode is still the old one.
                     owner.Pause();
                     end=Quit??end;
-                    // An ambush may wait for minutes. The hand of the operator ends it
-                    // there as well, it must not lie in wait again behind their back.
+                    if(Pauses(end)){Break(end);continue;}
+                    // Any other end of an ambush that has begun is final, it must not lie
+                    // in wait again behind the back of the operator.
                     if(Quit!=null || Gestures>0 || ambush!=null && Report.Began || !Early(end) || owner.Mode!=ControlMode.Paused)break;
                     // Nothing was sent yet: the operator only moved the mouse, or
                     // the picture is not what it was. Begin anew, any time.
                     if(Report.Began)sound(false);
                     Report.Forget();
                     channel=null;rest=null;order=null;ordering=null;stays=0;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();Lay();
-                    lock(gate){halt=null;halted.Reset();}
+                    lock(gate){halt=null;bound=false;halted.Reset();}
                     say("Ещё ничего не нажато, начну заново. Причина: "+ShowWords.End(end)+".");
                 }
             }finally{
@@ -209,12 +215,14 @@ namespace EveOS
         }
 
         // Before anything is taken: EVE in front, no button, a mouse at rest.
-        string Settle(long patienceMs){
+        string Settle(long patienceMs,int stillMs=StillMs){
             Point? last=null;
             long still=0;
             string told=null;
             while(true){
                 if(Why!=null)return Why;
+                // The emergency chord may be too short for this loop. The owner has seen it.
+                if(Paused!=null && owner.Mode==ControlMode.Locked)return "control_lost";
                 if(clock.ElapsedMilliseconds>patienceMs)return "waited_too_long";
                 Point? at=null;
                 string wait=null;
@@ -232,9 +240,9 @@ namespace EveOS
                 catch(InvalidOperationException){wait="not_active";}
                 long now=clock.ElapsedMilliseconds;
                 if(!at.HasValue || !last.HasValue || Far(at.Value,last.Value)){last=at;still=now;}
-                if(wait!=null && wait!=told)say("Жду: "+ShowWords.Wait(wait)+".");
+                if(wait!=null && wait!=told && Paused==null)say("Жду: "+ShowWords.Wait(wait)+".");
                 told=wait;Awaited=wait??"still";
-                if(at.HasValue && now-still>=StillMs){rest=new Place{X=at.Value.X,Y=at.Value.Y};return null;}
+                if(at.HasValue && now-still>=stillMs){rest=new Place{X=at.Value.X,Y=at.Value.Y};return null;}
                 halted.WaitOne(50);
             }
         }
@@ -277,7 +285,12 @@ namespace EveOS
                 if(place==null || rest!=place)return null;
                 return Pressed(c)?"operator_button":Far(Spot(c),new Point(place.X,place.Y))?"operator_mouse":null;
             }catch(OperationCanceledException e){return Chord(e)?"panic":"operator_key";}
-            catch(InvalidOperationException){front=front??eyes.Front;return "focus_lost";}
+            catch(InvalidOperationException e){
+                front=front??eyes.Front;
+                // Another size or another client is more than another window in front.
+                if(!(e is FocusUnavailable))lock(gate)bound=true;
+                return "focus_lost";
+            }
         }
 
         // The frames of one grant, until something ends it.
@@ -344,6 +357,11 @@ namespace EveOS
                     gone=view.Readings.Stop!=null?gone+1:0;
                     if(low>=Twice && Alarm==null)Alarm=danger.Where(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))).Select(r=>r.Text).FirstOrDefault()??"щит так низко, что не читается";
                     Latest=new Moment{View=view,At=shot.At,Wait=wait,Passport=sight.Passport,ClientM=sight.SettingM};
+                    if(Paused!=null){
+                        Resume();
+                        // The sound took longer than a picture stays fresh.
+                        continue;
+                    }
                     // Of a group the client makes the next locked one active itself.
                     bool next=Piloted?view.Assigned!=null:plan.Group && (view.Assigned=="after_loss" || view.Assigned=="again");
                     if(Report.Began){
@@ -546,7 +564,7 @@ namespace EveOS
             var at=rest;
             if(at==null || stays>Twice || !needed.Any(r=>r.Contains(at.X,at.Y)))return false;
             int frame=Fresh();
-            if(frame==0)return true;
+            if(frame==0 || !Bind())return true;
             var to=CardManeuver.Space;
             Map reply=null;
             Mouse(()=>{
@@ -561,6 +579,7 @@ namespace EveOS
             stays=left?0:stays+1;
             files.Line(new {type="cursor",utc=ChaseWriter.Stamp(DateTime.UtcNow),fromX=at.X,fromY=at.Y,left,reason});
             if(Operator(reason))Halt("operator_mouse");
+            Unbind(false);
             return true;
         }
         // Causes that mean the operator's hand, whoever noticed it first.

@@ -1,7 +1,7 @@
 # Offline. The ambush (#141) on the simulator of the show. No model.
 # -Record: folder of cmd_runners\observe recording 2026-12-27 15:29, not published.
 # -Contact: folder with the crops of the flight of 28 December, not published.
-# -Only: numbers of tests, "1,7". All of them take about four minutes.
+# -Only: numbers of tests, "1,7". All of them take about twelve minutes.
 # -Replay: a recording of the observer. Only the decisions over it, nothing is pressed.
 param([string]$Record,[string]$Contact,[string]$Replay,[int]$Enemies=2,[int]$WithinM=20000,
     [string]$Blueprint='astero-show-1-group',[string]$Ship='astero',[string]$Only='',[switch]$NoBuild)

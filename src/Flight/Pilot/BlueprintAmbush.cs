@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Threading;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace EveOS
@@ -59,16 +60,94 @@ namespace EveOS
             var place=rest;
             return place==null || Session.OverviewTable.Contains(place.X,place.Y)?"cursor_over_table":null;
         }
+        // The operator's hand while nobody is there only pauses the ambush (#154).
+        // It may be long, and they use the mouse meanwhile. The right to press is
+        // given back for that time, so nothing can begin, and is asked for anew.
+        internal const int RestMs=5000;
+        // Why it rests, null when it does not. Until the first picture after it.
+        internal volatile string Paused;
+        // Then the hand ends the run for good. bound: a gesture may be under way.
+        // lasting: this run has clicked somebody or pressed a key for the pilot.
+        // Under the gate, so either the hand comes first and nothing begins, or
+        // the gesture does and the hand is final.
+        bool bound,lasting;
+        bool Bind(){if(ambush==null)return true;lock(gate){if(Why!=null)return false;bound=true;return true;}}
+        // The gesture is over. Cut short, it stays bound.
+        void Unbind(bool lasts){lock(gate){lasting|=lasts;if(Why==null && channel.Current)bound=false;}}
+        // A key for the pilot. What it did may last, then the hand is final.
+        internal void Own(Action gesture){
+            if(!Bind())throw new InvalidOperationException("order_revoked");
+            long before=owner.Effects;
+            try{gesture();}finally{Unbind(owner.Effects!=before);}
+        }
+        bool Pauses(string end){
+            if(ambush==null || !Piloted || !Report.Began || !AmbushWords.Hand(end) || Quit!=null || owner.Mode!=ControlMode.Paused)return false;
+            // The session has noticed it first, and it was more than the hand.
+            if(channel.LostControl && !channel.FocusPaused)return false;
+            lock(gate)return !bound && !lasting;
+        }
+        void Break(string why){
+            bool first=Paused==null;
+            object seen=Front==null?null:Front.Describe();
+            Paused=why;
+            Latest=null;channel=null;rest=null;front=null;
+            // Whoever was there is judged anew: tracks, reasons, cards, captions.
+            state=new RuleTable.State();stays=0;orderWhy=orderTry=null;
+            Blank();Lay();
+            lock(gate){halt=null;halted.Reset();}
+            Lurking=new {state="paused",code=why,reason=AmbushWords.Paused(why),needs=AmbushWords.Needs};
+            files.Line(new {type="pause",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason=why,foreground=seen});
+            // The hand came back before a single picture: the same pause goes on.
+            if(!first)return;
+            string text="Засада на паузе: "+AmbushWords.Paused(why)+".";
+            say(Stamp()+"  "+text);
+            Report.Step(clock.ElapsedMilliseconds,text);
+            if(Wake!=null)Wake(text+" "+AmbushWords.Resting);
+            sound(false);
+        }
+        // Null when it may go on. The limit of the run counts on meanwhile.
+        string Rest(){
+            while(true){
+                string end=Settle(Interlocked.Read(ref beganAt)+LimitMs,RestMs);
+                // The guard may tell of the same hand a moment later.
+                if(end!=null && AmbushWords.Hand(end) && Quit==null){lock(gate){halt=null;halted.Reset();}continue;}
+                if(end=="panic")Halt(end);
+                return end=="waited_too_long"?"time_over":end;
+            }
+        }
+        void Resume(){
+            // Only for the words of the status, nobody is clicked on this picture.
+            ambush.Aim(calm,lookedAt);
+            Lurking=ambush.Report(firing);
+            Paused=null;
+            string text="Пауза кончилась, засада смотрит заново.";
+            say(Stamp()+"  "+text);
+            Report.Step(clock.ElapsedMilliseconds,text);
+            files.Line(new {type="resume",utc=ChaseWriter.Stamp(DateTime.UtcNow)});
+            sound(true);
+        }
+#if BLUEPRINT_TESTS
+        internal static Action Striking {get;set;}
+#endif
+        // From here on the hand of the operator is final, also before the click.
+        void Strike(){
+            if(!Bind())return;
+            bool clicked=false;
+#if BLUEPRINT_TESTS
+            if(Striking!=null)Striking();
+#endif
+            try{clicked=Attack();}finally{Unbind(clicked);}
+        }
         // The quick look only tells that it is time. The row, the cards and the
         // click belong to one fresh frame of the session.
-        void Strike(){
+        bool Attack(){
             using(var s=new Shot()){
-                if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return;}
+                if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return false;}
                 ambush.Observe(Table(s.Panel),s.At);
                 var prey=ambush.Aim(Blind()??calm,s.At);
                 var now=HugePanelReader.ReadCardArea(s.Cards);
-                if(prey==null || !ambush.Room(now,cardsBefore))return;
-                if(clock.ElapsedMilliseconds-s.At>CardManeuver.FreshMs){ambush.Aim("late_frame",s.At);return;}
+                if(prey==null || !ambush.Room(now,cardsBefore))return false;
+                if(clock.ElapsedMilliseconds-s.At>CardManeuver.FreshMs){ambush.Aim("late_frame",s.At);return false;}
                 // The distance was read right there, so nothing covers this place.
                 var at=new Point(ChaseSight.PanelArea.X+62,prey.Row.Contact.Row);
                 string refused=null;
@@ -85,6 +164,7 @@ namespace EveOS
                 if(clicked)ambush.Clicked(prey,now.Length,lastAt);
                 else ambush.Missed(prey,refused,lastAt);
                 files.Line(new {type="strike",n=Keep(s),utc=ChaseWriter.Stamp(s.Utc),x=at.X,y=at.Y,cards=now.Length,clicked,refused,ms=clock.ElapsedMilliseconds-s.At});
+                return clicked;
             }
         }
         // Under the key, right before the button. The table may be sorted anew
