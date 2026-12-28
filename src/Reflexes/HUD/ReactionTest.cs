@@ -133,7 +133,7 @@ namespace EveOS
                 } else throw new ArgumentException("invalid_action");
                 try {return ReactionSample(received,token);}
                 catch(Exception ex){
-                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable);
+                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable,source:"reaction_test");
                     reaction=null;
                     throw;
                 }

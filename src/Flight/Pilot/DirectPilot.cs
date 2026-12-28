@@ -109,11 +109,12 @@ namespace EveOS
             }
             lock(deviceGate)return DirectCall(name,args,token,trace,received);
         }
-        object ControlLost(CallTrace trace=null)
+        object ControlLost(string tool,Map args,CallTrace trace=null)
         {
             string reason=session.FocusPaused?"focus_paused":"control_lost";
             if(trace!=null){trace.Status="rejected";trace.Reason=reason;trace.Stage="guard";}
-            return Session.Report(new {status="rejected",reason,cause=session.ControlLossReason,
+            var foreground=session.RefusedInFront(tool,args.Get("command") as string,reason);
+            return Session.Report(new {status="rejected",reason,cause=session.ControlLossReason,foreground,
                 inputEvents=0,inputCompleted=false,recovery=session.StateRecovery},true);
         }
         // Only the pilot can request focus. No timer or ordinary screenshot resumes input.
@@ -127,14 +128,14 @@ namespace EveOS
                 name!="get_keyboard" && name!="hacking_vision" &&
                 !((name=="dscan" || name=="ship_telemetry" || name=="drone") &&
                   (Equals(args.Get("action"),"status") || Equals(args.Get("action"),"stop"))))
-                return ControlLost(trace);
+                return ControlLost(name,args,trace);
             if(name=="reaction_test")return ReactionCall(args,token,trace,received);
             return TelemetryCall(name,args,token,trace);
         }
         object DirectCombat(Map args,CancellationToken token,CallTrace trace=null,CombatRun job=null)
         {
             if(!DirectAllowed)return Denied("combat_denied");
-            if(session.LostControl)return ControlLost(trace);
+            if(session.LostControl)return ControlLost("combat_reflex",args,trace);
             bool trial=directOrder!=null;
             string scope=directOrder??"direct";
             if(directUsed!=0)return Denied("order_used");
@@ -190,7 +191,7 @@ namespace EveOS
         void InheritControlLoss(FlightPermit permit)
         {
             string cause=permit.ControlLossReason;
-            if(cause!=null)session.NoteGuardFailure(cause,permit.FocusPaused,permit.PausedAfterInput);
+            if(cause!=null)session.NoteGuardFailure(cause,permit.FocusPaused,permit.PausedAfterInput,front:permit.Front);
         }
         internal static object DirectMission(FlightPermit permit,string order,Map args,CancellationToken token,CombatFeed monitors=null,CombatRun job=null)
         {

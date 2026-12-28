@@ -278,7 +278,7 @@ namespace EveOS
             int seconds=args.Num("durationSec",15,600,300);
             if(Fighting || directJobs.Busy || cancel!=null)return FightNo("combat_busy","Сначала дождись конца или останови текущее.");
             if(stopped || session.Halted || session.ReleaseFailed)return Denied("stopped");
-            if(session.LostControl)return ControlLost();
+            if(session.LostControl)return ControlLost("combat_blueprint",args);
             Blueprint b;ShipPassport ship;
             var no=FightCheck(name,out b,out ship);
             if(no!=null)return FightNo("blueprint_refused","Чертёж не подходит, причины в why.",no);
@@ -342,8 +342,8 @@ namespace EveOS
                     if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote);
                     bool sent=flight!=null && flight.Gestures>0;
                     if(end=="operator_mouse" || end=="operator_button" || end=="operator_key")session.NoteGuardFailure("operator_input",true,sent);
-                    else if(end=="focus_lost")session.NoteGuardFailure("focus_lost",true,sent);
-                    else if(end=="control_lost" && flight!=null && flight.LossReason!=null)session.NoteGuardFailure(flight.LossReason);
+                    else if(end=="focus_lost")session.NoteGuardFailure("focus_lost",true,sent,flight!=null && flight.LossReason==null?"combat_blueprint":null,flight==null?null:flight.Front);
+                    else if(end=="control_lost" && flight!=null && flight.LossReason!=null)session.NoteGuardFailure(flight.LossReason,front:flight.Front);
                     if(directHost!=null)try{directHost.Resume();}catch(Exception){session.StopScanFault(false);}
                 }
             }

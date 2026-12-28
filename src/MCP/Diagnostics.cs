@@ -13,7 +13,8 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 namespace EveOS
 {
 #if DIRECT_PILOT
-    // First guard failure only, after releases. Never persist arguments, images or operation IDs.
+    // The first guard failure, and refusals that name a program in front of EVE or a
+    // held modifier. After releases. Never persist arguments, images or operation IDs.
     static class GuardLog
     {
         internal static void Record(string sessionId,object failure)
@@ -63,7 +64,7 @@ namespace EveOS
         internal const string FileName="error.log";
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
         static readonly string[] Fields={"utc","runId","callId","combatRun","backend","tool","stage","status",
-            "reason","keyVariant","missingField","unexpectedField","detail","latestFrameId","latestSourceAgeMs","inputAttempts",
+            "reason","foreground","heldModifier","keyVariant","missingField","unexpectedField","detail","latestFrameId","latestSourceAgeMs","inputAttempts",
             "module","moduleSlot","moduleKey","desired","previous","moduleBeforeInput","moduleObserved","moduleResult",
             "moduleCheckMs","moduleCheckSamples","moduleCheckGaps","moduleCheckLastGap","moduleCheckResult",
             "moduleConfirmMs","moduleConfirmSamples","moduleConfirmGaps","moduleConfirmLastGap","moduleConfirmResult",

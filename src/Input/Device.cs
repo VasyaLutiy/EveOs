@@ -51,8 +51,54 @@ namespace EveOS
         internal FocusUnavailable(string reason) : base(reason) {}
     }
 
+    // The names stay in the exception, its message is the reason on the wire.
+    sealed class ModifierHeld : InvalidOperationException
+    {
+        internal readonly string Keys;
+        internal ModifierHeld(string keys) : base("modifier_held") {Keys=keys;}
+    }
+
+    // Which program stood in front of EVE, #150. The failed check only notes the
+    // process id. The name is looked up on another thread, so that stopping the
+    // input never waits for it. Never a title, a path or a command line.
+    sealed class Foreground
+    {
+        internal const string Unknown="unknown";
+        const int WaitMs=100;
+        readonly System.Threading.ManualResetEventSlim ready=new System.Threading.ManualResetEventSlim();
+        readonly string utc=DateTime.UtcNow.ToString("o",System.Globalization.CultureInfo.InvariantCulture);
+        volatile string name=Unknown;
+        internal Foreground(int pid) : this(()=>NameOf(pid)) {}
+        internal Foreground(Func<string> find)
+        {
+            try {
+                System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+                    try { var n=find();if(!String.IsNullOrWhiteSpace(n))name=n; }
+                    catch(Exception) {}
+                    finally { ready.Set(); }
+                });
+            } catch(Exception) { ready.Set(); }
+        }
+        // Only after the release. A lookup that hangs leaves the name unknown.
+        internal string Process {get{ready.Wait(WaitMs);return name;}}
+        internal object Describe(){return new {process=Process,utc};}
+
+        internal static string NameOf(int pid)
+        {
+            if(pid<=0)return Unknown;
+            // From the list of processes, so it also names those of another account.
+            try { using(var p=System.Diagnostics.Process.GetProcessById(pid))return p.ProcessName; }
+            catch(ArgumentException) {return Unknown;}
+            catch(InvalidOperationException) {return Unknown;}
+        }
+    }
+
     abstract class Device
     {
+        // Set by the last check of the foreground, null when EVE was in front.
+        internal volatile Foreground Front;
+        // The same question without a check. Null when EVE is in front.
+        internal virtual Foreground LookInFront(){return null;}
         // A managed device belongs to one channel for its entire lifetime.
         // The admission lock covers only the actual effect, never a wait or capture.
         Action<string,int,Action> dispatch;
@@ -254,6 +300,8 @@ namespace EveOS
         }
         public bool Match(string a,string b) { return a==codeA && b==codeB; }
         internal bool InBackground { get; set; }
+        internal Func<string> Rival=()=>"rival";
+        internal override Foreground LookInFront() { return InBackground?new Foreground(Rival):null; }
         public override object Describe()
         {
             return new { found=true, active=!InBackground, minimized=false, x=0,y=0,width=Width,height=Height,dpi=Dpi,
@@ -261,6 +309,7 @@ namespace EveOS
         }
         public override void BeginFrame() {
 #if DIRECT_GUARD_TESTS
+            Front=LookInFront();
             if(InBackground)throw new FocusUnavailable("wrong_foreground_client");
 #endif
         }
@@ -275,6 +324,7 @@ namespace EveOS
         }
         public override void Check() {
 #if DIRECT_GUARD_TESTS
+            Front=LookInFront();
             if(InBackground)throw new FocusUnavailable("focus_or_geometry_changed");
 #endif
 #if AUTHORITY_TESTS || DIRECT_GUARD_TESTS
@@ -551,6 +601,18 @@ namespace EveOS
             }
             return chosen;
         }
+        static Foreground Owner(IntPtr window)
+        {
+            int id=0;
+            if(window!=IntPtr.Zero)GetWindowThreadProcessId(window,out id);
+            return new Foreground(id);
+        }
+        internal override Foreground LookInFront()
+        {
+            IntPtr front=GetForegroundWindow();
+            bool eve=handle!=IntPtr.Zero?front==handle:ReadTitle(front).StartsWith("EVE - ",StringComparison.Ordinal);
+            return eve?null:Owner(front);
+        }
 #if MOUSE_ONLY
         public override void Activate(int waitMs,System.Threading.CancellationToken token,Action check)
         {
@@ -581,12 +643,15 @@ namespace EveOS
                 ForegroundAccepted=accepted;
                 if (Trace!=null) Trace.Fields["foregroundAccepted"]=accepted;
             }
-            while (GetForegroundWindow()!=chosen || IsIconic(chosen))
+            while ((front=GetForegroundWindow())!=chosen || IsIconic(chosen))
             {
                 token.ThrowIfCancellationRequested();
                 CheckOperatorStop();
                 int remaining=waitMs-(int)timer.ElapsedMilliseconds;
-                if (remaining<=0) throw new InvalidOperationException("eve_focus_timeout");
+                if (remaining<=0) {
+                    Front=front==chosen?null:Owner(front);
+                    throw new InvalidOperationException("eve_focus_timeout");
+                }
                 token.WaitHandle.WaitOne(Math.Min(30,remaining));
             }
             // Allow the operator to finish a manual Alt+Tab if Windows denied activation.
@@ -645,7 +710,10 @@ namespace EveOS
                 if (h!=IntPtr.Zero && !IsIconic(h) && (handle==IntPtr.Zero || handle==h)
                     && ReadTitle(h).StartsWith("EVE - ",StringComparison.Ordinal)) return;
                 int remaining=limitMs-(int)timer.ElapsedMilliseconds;
-                if (remaining<=0) throw new InvalidOperationException("eve_focus_timeout");
+                if (remaining<=0) {
+                    Front=h!=IntPtr.Zero && h==handle?null:Owner(h);
+                    throw new InvalidOperationException("eve_focus_timeout");
+                }
                 token.WaitHandle.WaitOne(Math.Min(100,remaining));
             }
         }
@@ -655,10 +723,12 @@ namespace EveOS
 #if WINDOW_OBSERVATION
             if(observation) h=handle;
 #endif
-            if(h==IntPtr.Zero) throw new FocusUnavailable("no_foreground_window");
+            if(h==IntPtr.Zero) { Front=Owner(h); throw new FocusUnavailable("no_foreground_window"); }
             int id;
             GetWindowThreadProcessId(h, out id);
             string name = ReadTitle(h);
+            // Another window, unless it proves below to be the client we start with.
+            Front=h==handle?null:new Foreground(id);
             if(h!=handle && !name.StartsWith("EVE - ",StringComparison.Ordinal))
                 throw new FocusUnavailable("wrong_foreground_client");
             if (id <= 0 || IsIconic(h) || !name.StartsWith("EVE - ", StringComparison.Ordinal) ||
@@ -673,6 +743,7 @@ namespace EveOS
             currentDpi=GetDpiForWindow(h);
             if(currentDpi==0) throw new InvalidOperationException("dpi_unavailable");
             handle=h; pid=id; title=name;
+            Front=null;
             if (Trace!=null) Trace.Geometry(o.X,o.Y,r.Right,r.Bottom,currentDpi);
             CheckGeometry(o,r.Right,r.Bottom,currentDpi);
         }
@@ -714,7 +785,10 @@ namespace EveOS
 #if WINDOW_OBSERVATION
             if (handle==IntPtr.Zero) mismatch="missing_client";
 #else
-            if (handle==IntPtr.Zero || GetForegroundWindow()!=handle) mismatch="focus_lost";
+            IntPtr front=GetForegroundWindow();
+            bool ahead=handle!=IntPtr.Zero && front==handle;
+            Front=ahead?null:Owner(front);
+            if (!ahead) mismatch="focus_lost";
 #endif
             else if (IsIconic(handle)) mismatch="minimized";
             else if (GetWindowThreadProcessId(handle,out id)==0 || id!=pid || ReadTitle(handle)!=title) mismatch="client_changed";

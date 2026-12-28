@@ -273,7 +273,7 @@ namespace EveOS
             } catch(Exception ex){
                 PauseTelemetry(ex.Message);
                 hudBound=false;
-                session.NoteGuardFailure(ex.Message,ex is FocusUnavailable);
+                session.NoteGuardFailure(ex.Message,ex is FocusUnavailable,source:"ship_telemetry");
             } finally {
                 Interlocked.Exchange(ref hudBusy,0);
                 Monitor.Exit(deviceGate);
@@ -374,7 +374,7 @@ namespace EveOS
                 catch(OperationCanceledException){StopTelemetry();throw;}
                 catch(Exception ex){
                     hudBound=false;PauseTelemetry(ex.Message);
-                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable);throw;
+                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable,source:"ship_telemetry");throw;
                 }
                 if(start){
                     hudFps=fps;

@@ -42,6 +42,9 @@ namespace EveOS
         // No key or button can go down any more, whatever still runs.
         internal bool Shut {get{return Why!=null && owner.Mode!=ControlMode.Pilot;}}
         internal string LossReason {get{var c=channel;return c==null?null:c.ControlLossReason;}}
+        // Who took the foreground, as the guard saw it or the owner of the input.
+        volatile Foreground front;
+        internal Foreground Front {get{var c=channel;return front??(c==null?null:c.Front);}}
         // Rising: it flies. Falling: the ship is the operator's again.
         internal static void Tones(bool on){
             try{foreach(int tone in on?new[]{660,880}:new[]{440,330,330})Console.Beep(tone,150);}catch(Exception){}
@@ -274,7 +277,7 @@ namespace EveOS
                 if(place==null || rest!=place)return null;
                 return Pressed(c)?"operator_button":Far(Spot(c),new Point(place.X,place.Y))?"operator_mouse":null;
             }catch(OperationCanceledException e){return Chord(e)?"panic":"operator_key";}
-            catch(InvalidOperationException){return "focus_lost";}
+            catch(InvalidOperationException){front=front??eyes.Front;return "focus_lost";}
         }
 
         // The frames of one grant, until something ends it.
@@ -582,7 +585,7 @@ namespace EveOS
                     var at=Spot(eyes.ReadCursor());
                     if(marks.Any(m=>!Far(m,at)))rest=new Place{X=at.X,Y=at.Y};
                     else Halt("operator_mouse");
-                }catch(InvalidOperationException){Halt("focus_lost");}
+                }catch(InvalidOperationException){front=front??eyes.Front;Halt("focus_lost");}
             }
         }
         // Why the range order was not given on this picture.
