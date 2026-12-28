@@ -80,8 +80,6 @@ namespace EveOS
                     });
                     try{clicked=Send(s,"shortcut",new Map{{"command","lock_target"},{"x",at.X},{"y",at.Y},{"modifierLeadMs",50}},at,ref refused);}
                     finally{channel.UnderKey(null);}
-                    // Left there, the mouse would hide the table from the next look.
-                    if(!clicked)Aside(ref refused);
                 },at);
                 if(sent)Gestures++;
                 if(clicked)ambush.Clicked(prey,now.Length,lastAt);
@@ -104,7 +102,7 @@ namespace EveOS
         // True when the button went down. What it did is told by later pictures.
         bool Send(Shot s,string tool,Map args,Point at,ref string refused){
             args["sessionId"]=channel.SessionId;args["sourceFrameId"]=s.Frame;args["waitAfterMs"]=0;
-            if(tool!="hover")args["operationId"]="ambush-"+Guid.NewGuid().ToString("N");
+            args["operationId"]="ambush-"+Guid.NewGuid().ToString("N");
             var area=Rectangle.Intersect(new Rectangle(at.X-20,at.Y-20,40,40),new Rectangle(0,0,1920,1008));
             args["regions"]=new object[]{new Map{{"name","Spot"},{"x",area.X},{"y",area.Y},{"width",area.Width},{"height",area.Height}}};
             Map reply;
@@ -115,10 +113,6 @@ namespace EveOS
             if(Operator(reason))Halt("operator_mouse");
             refused=refused??reason;
             return !Equals(reply.Get("buttonEvents"),0) && !Equals(reply.Get("inputEvents"),0);
-        }
-        void Aside(ref string refused){
-            if(Why!=null)return;
-            using(var s=new Shot())if(Capture(s,false))Send(s,"hover",new Map{{"x",CardManeuver.Space.X},{"y",CardManeuver.Space.Y},{"durationMs",0}},CardManeuver.Space,ref refused);
         }
         // A full picture: the shield and the crowd were judged, now the cards.
         // The rules see only the card of the one the ambush has locked.
@@ -148,8 +142,6 @@ namespace EveOS
             bool sent=Hands(()=>{
                 string refused=null;
                 clicked=Send(shot,"click",new Map{{"kind","left"},{"moveAway",false},{"x",at.X},{"y",at.Y}},at,ref refused);
-                // Under the mouse a card hides its neighbour behind a tooltip.
-                Aside(ref refused);
             },at);
             if(sent)Gestures++;
             if(clicked)ambush.Picked(lastAt);

@@ -20,6 +20,8 @@ namespace EveOS
     {
         internal readonly ShowClient Client;
         internal readonly Server Server;
+        // The order of its blueprint as the client sees it.
+        internal readonly string Order;
         internal readonly string Root=Path.Combine(Path.GetTempPath(),"pilot-blueprint-"+Guid.NewGuid().ToString("N"));
         readonly List<InputAuthority> owners=new List<InputAuthority>();
 
@@ -28,6 +30,7 @@ namespace EveOS
         internal PilotBench(string record,string plan,string ship,bool open,string crops,double[] ranges){
             Client=new ShowClient(record,null);
             if(crops!=null)Client.Targets(crops);else Client.Group(ranges);
+            Order=Blueprint.Parse(plan).Maneuver==Blueprint.Order.Orbit?"W+card":"E+card";
             Directory.CreateDirectory(Path.Combine(Root,"blueprints"));
             Directory.CreateDirectory(Path.Combine(Root,"ships"));
             File.WriteAllText(Path.Combine(Root,"blueprints","group.json"),plan);
@@ -73,14 +76,14 @@ namespace EveOS
             return null;
         }
         internal bool Holds(long at,int ms){
-            return Until(()=>new[]{"W+card","Alt+F2","Alt+F4"}.All(k=>Client.At(k).Any(t=>t>at)),ms);
+            return Until(()=>new[]{Order,"Alt+F2","Alt+F4"}.All(k=>Client.At(k).Any(t=>t>at)),ms);
         }
         public void Dispose(){if(Client!=null)Client.Dispose();}
     }
 
     static class PilotBlueprintTests
     {
-        static string record,plan,ship;
+        static string record,plan,ship,keepPlan,keepShip;
         static int failed;
         static void Run(string name,Func<string> test){
             var t=Stopwatch.StartNew();
@@ -232,10 +235,121 @@ namespace EveOS
                 return b.Sent==0 && b.Client.Sent==""?b.Quiet():"pressed "+b.Client.Sent;
             }
         }
+        // The ship and the blueprint of the fight of 28 December: Keep at Range
+        // with an afterburner. Orbit: the first ones.
+        static PilotBench One(bool keep){
+            var b=new PilotBench(record,keep?keepPlan:plan,keep?keepShip:ship,true,14000);
+            b.Client.Afterburner=keep;
+            b.Client.Elsewhere();
+            return b;
+        }
+        static string Status(Map m){return Convert.ToString(m["report"].AsMap()["status"])+" "+m["report"].AsMap()["detail"];}
+        static readonly Point space=CardManeuver.Space;
+        static string Range(Map status){return Convert.ToString(status.Get("orderNote"));}
+        static Map[] Lines(PilotBench b,string type){
+            b.Until(()=>!b.Server.ReflexFlies(),5000);
+            return File.ReadAllLines(Path.Combine(Directory.GetDirectories(Path.Combine(b.Root,"chase")).Single(),"decisions.jsonl")).Select(x=>Json.Parse(x).AsMap()).Where(x=>(string)x["type"]==type).ToArray();
+        }
+        // The pilot has clicked a launcher and handed the fight over (#144). Its
+        // tooltip hides the caption of the order as long as the mouse rests there.
+        static string Tooltip(bool keep){
+            using(var b=One(keep)){
+                b.Client.Tooltip=true;
+                b.Client.Panel.Hand(ShowClient.Launcher.X,ShowClient.Launcher.Y);
+                b.Fight("start","requestId","one","blueprint","group","durationSec",25);
+                if(!b.Until(()=>b.Client.At(b.Order).Length>0,15000))return "no order "+b.Client.Sent+" "+Json.Encode(b.Status());
+                if(b.Client.Log.Count>2)return "order after more than one module "+b.Client.Sent;
+                if(!b.Until(()=>(string)b.Status()["orderOnTarget"]=="yes" && Range(b.Status())=="",6000))return "not told "+Json.Encode(b.Status());
+                if(!b.Stopped(40000))return "never ended";
+                var end=b.Status();
+                Console.WriteLine("  "+b.Client.Sent+", "+String.Join(", ",Lines(b,"maneuver").Select(Status))+"\r\n  "+Json.Encode(end));
+                if((string)end["reason"]!="time_over")return "ended "+end["reason"];
+                if(b.Client.At(b.Order).Length!=1)return "ordered again "+b.Client.Sent;
+                var moves=Lines(b,"cursor");
+                if(moves.Length!=1 || !Equals(moves[0]["left"],true) || b.Client.Panel.Cursor!=space)return "mouse "+Json.Encode(moves)+" at "+b.Client.Panel.Cursor;
+                // Not one picture was judged with the mouse on the launcher.
+                if(Lines(b,"frame").Any(x=>Equals(x["view"].AsMap()["orderAssumed"],true)))return "a picture without a caption";
+                return b.Quiet();
+            }
+        }
+        // Something else hides the caption all the time: one order, no second one.
+        static string Hidden(bool keep){
+            using(var b=One(keep)){
+                b.Client.TooltipStays=true;
+                b.Fight("start","requestId","one","blueprint","group","durationSec",40);
+                string before=null;
+                if(!b.Until(()=>{if(before==null && Range(b.Status()).Contains("ещё не отдавал"))before=Range(b.Status());return b.Client.At(b.Order).Length>0;},15000))return "no order "+b.Client.Sent+" "+Json.Encode(b.Status());
+                if(before==null || !before.Contains("не читается"))return "not told before it "+before;
+                if(!b.Until(()=>Range(b.Status()).Contains("не подтверждён"),4000))return "not told after it "+Json.Encode(b.Status());
+                if((string)b.Status()["orderOnTarget"]!="unread")return "a guess for a fact "+Json.Encode(b.Status());
+                if(!b.Holds(-1,20000))return "modules wait "+b.Client.Sent;
+                if(!b.Stopped(60000))return "never ended";
+                Console.WriteLine("  "+before+"\r\n  "+b.Client.Sent+"\r\n  "+Json.Encode(b.Status(1000000)));
+                return b.Client.At(b.Order).Length==1?b.Quiet():"ordered again "+b.Client.Sent;
+            }
+        }
+        // Given blind, then the caption can be read: nothing is given again.
+        static string Uncovered(){
+            using(var b=One(true)){
+                b.Client.TooltipStays=true;
+                b.Client.Pressed=what=>{if(what=="key.down 69")b.Client.TooltipStays=false;};
+                b.Fight("start","requestId","one","blueprint","group","durationSec",30);
+                if(!b.Until(()=>b.Client.At(b.Order).Length>0,20000))return "no order "+b.Client.Sent+" "+Json.Encode(b.Status());
+                if(!b.Until(()=>(string)b.Status()["orderOnTarget"]=="yes" && Range(b.Status())=="",8000))return "not told "+Json.Encode(b.Status());
+                if(!b.Stopped(50000))return "never ended";
+                string order=String.Join(", ",Lines(b,"maneuver").Select(Status));
+                Console.WriteLine("  "+b.Client.Sent+", "+order+"\r\n  "+Json.Encode(b.Status(1000000)));
+                return b.Client.At(b.Order).Length==1?b.Quiet():"ordered again "+b.Client.Sent;
+            }
+        }
+        // It does not take, and the caption stays hidden while no click arrives:
+        // tried again, but only after the cooldown of the rule.
+        static string Refused(bool keep){
+            using(var b=One(keep)){
+                b.Client.TooltipStays=true;
+                double pause=Blueprint.Parse(File.ReadAllText(keep?keepPlan:plan)).Rules.First(r=>r.Act==Blueprint.Act.OrderManeuver).CooldownS*1000;
+                var keys=new List<long>();
+                // Under the key the card is not legible any more.
+                b.Client.Pressed=what=>{
+                    if(what==(keep?"key.down 69":"key.down 87")){keys.Add(b.Client.Now);b.Client.BlindCard=keys.Count<3;}
+                    if(what==(keep?"key.up 69":"key.up 87"))b.Client.BlindCard=false;
+                };
+                b.Fight("start","requestId","one","blueprint","group","durationSec",90);
+                if(!b.Until(()=>b.Client.At(b.Order).Length>0,70000))return "no order after "+keys.Count+" "+Json.Encode(b.Status());
+                Console.WriteLine("  "+String.Join(" ",keys)+", "+b.Client.Sent);
+                if(keys.Count!=3 || keys.Zip(keys.Skip(1),(x,y)=>y-x).Any(d=>d<Math.Max(pause,5000)-700))return "hammered";
+                b.Fight("stop");
+                return b.Stopped(5000)?b.Quiet():"never ended";
+            }
+        }
+        // The hand comes after the reflex has moved the mouse, and once at once,
+        // while the call that moved it still waits for the tooltip to go.
+        static string HandAfterMove(bool inside){
+            using(var b=One(false)){
+                b.Client.Tooltip=true;
+                b.Client.Panel.Hand(ShowClient.Launcher.X,ShowClient.Launcher.Y);
+                b.Fight("start","requestId","one","blueprint","group","durationSec",60);
+                for(var t=Stopwatch.StartNew();b.Client.Panel.Cursor!=space;Thread.Sleep(1))if(t.ElapsedMilliseconds>10000)return "the mouse stays";
+                if(!inside)Thread.Sleep(300);
+                long at=b.Client.Now;
+                b.Client.Panel.Hand(700,300);
+                if(!b.Until(()=>(string)b.Status()["state"]=="waiting_start",1000))return "did not let go "+Json.Encode(b.Status());
+                // Nothing was given yet, so it waits for a still mouse and goes on.
+                if(!b.Until(()=>b.Client.Log.Count>0,20000))return "never came back "+Json.Encode(b.Status());
+                long after=b.Client.Log[0].Key-at;
+                Console.WriteLine("  first press "+after+" ms after the hand");
+                if(after<BlueprintFlight.StillMs)return "pressed under the hand";
+                b.Client.Panel.Hand(700,420);
+                if(!b.Stopped(2000) || (string)b.Status()["reason"]!="operator_mouse")return "still "+Json.Encode(b.Status());
+                return b.Quiet();
+            }
+        }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
             record=args[0];plan=args[1];ship=args[2];
-            string only=args.Length>3?args[3]:"";
+            string only=args.Length>3 && args[3]!="-"?args[3]:"";
+            if(args.Length>5 && args[4]!="-"){keepPlan=args[4];keepShip=args[5];}
+            if(args.Length>7 && args[6]!="-" && args[7]!="-"){ShowClient.Beacon=args[6];ShowClient.Explained=args[7];}
             Action<string,Func<string>> run=(name,test)=>{if(name.StartsWith(only,StringComparison.Ordinal))Run(name,test);};
             run("1 three minutes with a group, a lull and drones",Long);
             run("2 the pilot stops it",()=>Ends("pilot_stop",b=>{
@@ -258,6 +372,18 @@ namespace EveOS
             run("6 a second ship with an afterburner",Afterburner);
             run("7 a blueprint of the second ship on the first",()=>OtherShip(false));
             run("8 a blueprint of the first ship on the second",()=>OtherShip(true));
+            run("9 the mouse rests on a launcher, its tooltip hides the caption",()=>Tooltip(false));
+            run("A the caption is never legible, one order",()=>Hidden(false));
+            run("B the first order is refused under the key, no hammering",()=>Refused(false));
+            run("C the hand after the mouse was moved",()=>HandAfterMove(false));
+            run("D the hand while the mouse is moved",()=>HandAfterMove(true));
+            if(keepPlan==null)Console.WriteLine("SKIP Keep at Range: give -Keep");
+            else{
+                run("E Keep at Range: the mouse rests on a launcher",()=>Tooltip(true));
+                run("F Keep at Range: the caption is never legible, one order",()=>Hidden(true));
+                run("G Keep at Range: refused under the key, no hammering",()=>Refused(true));
+                run("H Keep at Range: the caption is legible from the order on",Uncovered);
+            }
             Console.WriteLine(failed==0?"PASS pilot blueprint":"FAILED "+failed);
             return failed==0?0:1;
         }

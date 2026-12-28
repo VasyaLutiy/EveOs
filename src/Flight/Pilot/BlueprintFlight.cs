@@ -78,6 +78,12 @@ namespace EveOS
         Rule ordering;
         // Why the hands are off. The first reason stays.
         string halt,quit;
+        // Whether this run has given an order of its own, whether the screen has
+        // shown it since, and what else speaks for the pilot's question.
+        volatile bool ordered,orderSeen;
+        volatile string orderWhy,orderTry;
+        // Attempts in a row to take the mouse away that did not work.
+        int stays;
         // Where the mouse must rest. Null while our own gesture moves it.
         sealed class Place {internal int X,Y;}
         volatile Place rest;
@@ -125,6 +131,7 @@ namespace EveOS
             ChaseWriter writer,Action<string> tell,Action<bool> beep){
             plan=b;ship=passport;eyes=guard;owner=authority;grant=open;files=writer;say=tell;sound=beep;
             sight=new BlueprintSight(b,passport,long.MaxValue,true);table=b.Table();danger=Danger(b);
+            sight.NoOrderYet=true;
             Report=new ShowReport(b,passport);
             Lay();
         }
@@ -176,7 +183,7 @@ namespace EveOS
                     // the picture is not what it was. Begin anew, any time.
                     if(Report.Began)sound(false);
                     Report.Forget();
-                    channel=null;rest=null;order=null;ordering=null;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();Lay();
+                    channel=null;rest=null;order=null;ordering=null;stays=0;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();Lay();
                     lock(gate){halt=null;halted.Reset();}
                     say("Ещё ничего не нажато, начну заново. Причина: "+ShowWords.End(end)+".");
                 }
@@ -286,6 +293,12 @@ namespace EveOS
                     if(end!=null)return end;
                     Volatile.Write(ref workAt,clock.ElapsedMilliseconds);
                 }
+                if(order==null && Clear()){
+                    end=Ended();
+                    if(end!=null)return end;
+                    at=clock.ElapsedMilliseconds;
+                    Volatile.Write(ref workAt,at);
+                }
                 if(Lurk(at))continue;
                 using(var shot=new Shot()){
                     if(!Capture(shot)){
@@ -384,6 +397,8 @@ namespace EveOS
                     var made=table.Step(view.Readings,state);
                     state=made.Next;
                     foreach(var o in made.Outcomes)Report.Outcome(o);
+                    if(view[Blueprint.Ordered]==1)orderSeen=true;
+                    orderWhy=Unordered(made,view,wait);
                     if(made.Rule!=null)Do((Rule)made.Rule,shot,view);
                     if(order!=null)Steer(shot,view);
                     if(ambush!=null){
@@ -453,7 +468,7 @@ namespace EveOS
                 order=new CardManeuver(channel,"show-"+ ++requests,card.Ref,plan.Maneuver==Blueprint.Order.Orbit?"W":"E",
                     ()=>clock.ElapsedMilliseconds,()=>Why==null,null,
                     // The caption of the last target may still stand there.
-                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"));
+                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),view.OrderAssumed);
                 orderFor=view.Readings.Subject;again=order.Again;
             }
         }
@@ -468,6 +483,9 @@ namespace EveOS
             bool sent=Hands(()=>order.Observe(shot.Frame,shot.At,huge,cards,at));
             if(!waiting && order.Gestures>0){
                 if(sent)Gestures++;
+                // Refused before the click, so the client has no order from us.
+                if(sent && order.Status!="not_sent"){ordered=true;orderSeen=false;sight.NoOrderYet=false;}
+                else orderTry=order.Detail;
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
                 Report.Act(ordering,Interlocked.Read(ref lastAt),view,order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail);
                 // The caption was another one before, so the next one is ours.
@@ -482,6 +500,7 @@ namespace EveOS
             Drop();
         }
         void Drop(){
+            if(order.Gestures==0)orderTry=order.Detail??order.Status;
             files.Line(new {type="maneuver",utc=ChaseWriter.Stamp(DateTime.UtcNow),rule=ordering.Id,target=orderFor,report=order.Report()});
             order=null;ordering=null;orderFor=null;again=false;
         }
@@ -514,6 +533,33 @@ namespace EveOS
             files.Line(new {type="press",utc=ChaseWriter.Stamp(DateTime.UtcNow),rule=rule.Id,target=view.Readings.Subject,ms=took,reply});
             if(Operator(reason))Halt("operator_mouse");
         }
+        // Where the mouse may not rest: under it the client explains things with a
+        // tooltip, and that hides the captions, numbers and icons the reader needs.
+        // The margin is for a tooltip that begins beside the HUD.
+        static readonly Rectangle[] needed={Rectangle.Inflate(HugePanelReader.ShipArea,120,120),HugePanelReader.CardArea,ChaseSight.PanelArea};
+        // Takes the mouse to open space, as after a click on a card. It gives no
+        // order, so it is no deed and the time of the show does not begin with it.
+        bool Clear(){
+            var at=rest;
+            if(at==null || stays>Twice || !needed.Any(r=>r.Contains(at.X,at.Y)))return false;
+            int frame=Fresh();
+            if(frame==0)return true;
+            var to=CardManeuver.Space;
+            Map reply=null;
+            Mouse(()=>{
+                channel.CombatSource(0,()=>0);
+                // A moment for the tooltip to go.
+                try{reply=Reply(channel.Call("hover",new Map{{"sessionId",channel.SessionId},{"sourceFrameId",frame},{"x",to.X},{"y",to.Y},{"durationMs",0},{"waitAfterMs",150},
+                    {"regions",new object[]{new Map{{"name","Space"},{"x",to.X-8},{"y",to.Y-8},{"width",16},{"height",16}}}}}));}
+                finally{channel.CombatSource(0,null);}
+            });
+            bool left=Equals(reply.Get("inputCompleted"),true);
+            string reason=left?null:reply.Get("reason") as string;
+            stays=left?0:stays+1;
+            files.Line(new {type="cursor",utc=ChaseWriter.Stamp(DateTime.UtcNow),fromX=at.X,fromY=at.Y,left,reason});
+            if(Operator(reason))Halt("operator_mouse");
+            return true;
+        }
         // Causes that mean the operator's hand, whoever noticed it first.
         static bool Operator(string reason){
             return reason=="mouse_button_held" || reason=="modifier_held" || reason=="pointer_moved" || reason=="modifier_lost" ||
@@ -522,11 +568,15 @@ namespace EveOS
         // The mouse belongs to the gesture until it is over. Then it must rest
         // where the gesture left it: on the card, in open space, or untouched.
         bool Hands(Action gesture,params Point[] places){
+            bool sent=false;
+            Mouse(()=>Begun(gesture,ref sent),places);
+            return sent;
+        }
+        void Mouse(Action gesture,params Point[] places){
             var old=rest;
             var marks=cards.Tracks.Select(t=>t.Card.Portrait).Concat(new[]{CardManeuver.Space,new Point(old.X,old.Y)}).Concat(places).ToArray();
-            bool sent=false;
             rest=null;
-            try{Begun(gesture,ref sent);}
+            try{gesture();}
             finally{
                 try{
                     var at=Spot(eyes.ReadCursor());
@@ -534,7 +584,21 @@ namespace EveOS
                     else Halt("operator_mouse");
                 }catch(InvalidOperationException){Halt("focus_lost");}
             }
-            return sent;
+        }
+        // Why the range order was not given on this picture.
+        string Unordered(RuleTable.Decision made,View view,string wait){
+            int i=Array.FindIndex(plan.Rules,r=>r.Act==Act.OrderManeuver);
+            string code=i<0?null:made.Silent[i];
+            return i<0?"в чертеже нет правила, которое его отдаёт":order!=null || code==null?"жест уже начат":view[Blueprint.Ordered]==1?"он уже стоит на цели, его дал не рефлекс":
+                wait!=null && code==wait?"жду: "+ShowWords.Wait(wait):BlueprintWords.Silent(code,plan.Rules[i]);
+        }
+        // For the pilot: the range order was not given yet, or nothing on the
+        // screen confirms it. Null when there is nothing to say.
+        internal string OrderNote(View v){
+            string what="Приказ держать дистанцию ("+BlueprintWords.Maneuver(plan.Maneuver,plan.ClientRangeM)+")",blind=v.Order==null?" Подпись приказа на экране не читается.":"";
+            if(ordered)return orderSeen?null:what+" отдан, но на экране пока не подтверждён."+blind+" Вслепую не повторяю, проверь по кадру.";
+            string tried=orderTry;
+            return what+" рефлекс ещё не отдавал: "+(orderWhy??"только начинаю смотреть")+"."+(tried==null?"":" Прошлая попытка не дошла до клика: "+tried+".")+blind;
         }
         // The minute may end in the middle of a gesture, so it runs from its
         // beginning. An attempt that sent nothing does not count.

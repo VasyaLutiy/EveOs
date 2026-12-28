@@ -50,7 +50,7 @@ namespace EveOS
         }
         static PilotBench Gun(bool alone=false){
             var b=new PilotBench(record,Fire(alone),Armed(),true,crops,null);
-            b.Client.CaptureMs=60;b.Client.Launcher=true;
+            b.Client.CaptureMs=60;b.Client.Rockets=true;
             return b;
         }
         static string[] Shots(PilotBench b){lock(b.Client.Log)return b.Client.Log.Select(x=>x.Value).Where(x=>x.StartsWith("F1")).ToArray();}
@@ -244,11 +244,12 @@ namespace EveOS
             using(var b=Bench()){
                 b.Client.Panel.Hand(1500,400);
                 b.Client.Stands(ShowClient.Red,9000);
+                bool over=false;
+                b.Client.Pressed=what=>{if(what=="Ctrl+pilot 0")over=!Log(b).Any(x=>(string)x["type"]=="cursor" && Equals(x["left"],true));};
                 string bad=Start(b);
                 if(bad!=null)return Stop(b,bad);
-                if(!Waits(b,"cursor_over_table"))return Stop(b,"the reason");
-                Thread.Sleep(2000);
-                return Stop(b,b.Sent==0?null:"clicked");
+                if(!Has(b,"active",9000))return Stop(b,"not taken");
+                return Stop(b,over?"clicked before the mouse was taken away":Clicks(b)==1?null:"clicks");
             }
         }
         // The pilot stops it, or the operator takes the mouse, at every step.
@@ -334,6 +335,21 @@ namespace EveOS
                 string report=File.ReadAllText(Path.Combine(Directory.GetDirectories(Path.Combine(b.Root,"chase")).Single(),"report.txt"));
                 Console.WriteLine(String.Join("\r\n",report.Split('\n').Where(l=>l.Contains("Засада") || l.Contains("ОРУЖИЕ")).Select(l=>"  "+l.Trim())));
                 return bad??(String.Join(" ",Shots(b))!="F1 pilot 0 F1 pilot 1"?"shots "+String.Join(", ",Shots(b)):!report.Contains("ОРУЖИЕ")?"the shot is not in the report":null);
+            }
+        }
+        // As the pilot leaves it after a click on the launchers: their tooltip covers
+        // the captions. The table is not under it, the modules are.
+        static string Rest(){
+            using(var b=Gun()){
+                b.Client.Tooltip=true;
+                b.Client.Panel.Hand(ShowClient.Launcher.X,ShowClient.Launcher.Y);
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Stands(ShowClient.Red,8896);
+                if(!b.Until(()=>Shots(b).Length>0 && b.Client.At("Alt+F2").Length>0 && b.Client.At("Alt+F4").Length>0 && b.Client.At("W+card").Length>0,30000))return Stop(b,"no fight");
+                var at=b.Client.Panel.Cursor;
+                Console.WriteLine("  "+b.Client.Sent+", mouse at "+at.X+","+at.Y);
+                return Stop(b,HugePanelReader.ShipArea.Contains(at.X,at.Y)?"the mouse stays over the HUD":Shots(b).Length==1?null:"shots");
             }
         }
         // While the launchers are being proven off, the client makes the NPC active.
@@ -494,7 +510,7 @@ namespace EveOS
             run("7 two enemies",Two);
             run("8 one enemy too many",Many);
             run("9 the table cannot be read",Blind);
-            run("10 the mouse over the table",Pointer);
+            run("10 the mouse is taken off the table",Pointer);
             run("11 time is over",Time);
             run("12 words of the blueprint",Words);
             run("13 the row moves under the key",Moves);
@@ -509,6 +525,7 @@ namespace EveOS
             run("27 another card before the shot",Turns);
             run("28 the launchers work already",Busy);
             run("29 the key does nothing",Dud);
+            run("30 the mouse was left on the launchers",Rest);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

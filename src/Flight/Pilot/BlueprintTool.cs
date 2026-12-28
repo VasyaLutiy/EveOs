@@ -137,7 +137,8 @@ namespace EveOS
                     reason=why,detail=why==null?null:Server.FightEnd(why),alert,
                     elapsedSec=Now/1000,limitSec=LimitMs/1000,
                     target=v==null?null:v.Readings.Subject,distanceM=v==null?null:v[Blueprint.Distance],
-                    order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
+                    order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":v.OrderAssumed?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
+                    orderNote=v==null || !began?null:f.OrderNote(v),
                     modules=v==null?null:Enum.GetValues(typeof(Module)).Cast<Module>().ToDictionary(x=>Blueprint.Code(x),x=>Lit(v[Blueprint.Active(x)])),
                     ambush=Plan.Ambush==null || f==null || over?null:f.Lurking,attack=Plan.Ambush==null?null:AttackProfile.Current.Report(),
                     shieldPct=v==null?null:v[Blueprint.Shield],enemies=v==null?null:v[Blueprint.Enemies],maxEnemies=Plan.MaxEnemies,
@@ -177,7 +178,7 @@ namespace EveOS
             return new {name="combat_blueprint",
                 description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web, and in an ambush the weapon when a rule says so. "+
                     "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
-                    "status: state, target, order, modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
+                    "status: state, target, order, orderNote (no range order given yet and why, or not confirmed), modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
                     "It never commands drones. A blueprint without an ambush never locks anybody: without a locked target it waits and presses nothing, and takes the next active card. "+
                     "A blueprint with an ambush watches the tab Targets, which you open first, and locks a pilot of an attack colour by itself as soon as he is out of warp and near enough, then flies on him alone. list and status tell its limits, the colours and why it waits. You get a message when the fight begins and when it is lost. Meanwhile the cursor stays off Overview and you lock nobody. "+
                     "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",

@@ -16,6 +16,9 @@ namespace EveOS
     // the client showed the hint of E while the key was held, and this card
     // became the active one. Without either the order ends sent_unconfirmed.
     // The hint is calibrated for E only, so a repeated W always ends that way.
+    //
+    // A blind order is for a caption that cannot be read. Whatever stood there may
+    // have been the same order, so it is proven like a repeated one.
     sealed class CardManeuver : IManeuver
     {
         internal const int FreshMs=500,FeedbackMs=2500,LateMs=2000,OrderMs=10000,LeadMs=100,ItemToleranceM=2500;
@@ -33,7 +36,7 @@ namespace EveOS
         readonly Action<string> audit;
         readonly string key;
         readonly long expires;
-        readonly bool retarget;
+        readonly bool retarget,blind;
         internal readonly int Card;
         internal readonly string RequestId;
 
@@ -65,10 +68,10 @@ namespace EveOS
         public int InputMs {get;private set;}
 
         internal CardManeuver(PilotChannel channel,string request,int cardRef,string mode,Func<long> clock,
-            Func<bool> valid,Action<string> log=null,bool again=false)
+            Func<bool> valid,Action<string> log=null,bool again=false,bool unread=false)
         {
             if(cardRef<1 || (mode!="W" && mode!="E"))throw new ArgumentException("invalid_card_order");
-            pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;retarget=again;
+            pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;blind=unread && !again;retarget=again || unread;
             lastGood=now();
             expires=lastGood+OrderMs;
             Status="verify";
@@ -154,11 +157,12 @@ namespace EveOS
 
         string Prepare(int frame,long captured,HugePanelReader.Measurement huge,CardTracker tracker,CardTracker.Track t,bool idle)
         {
+            bool unread=blind && huge.Caption==HugePanelReader.CaptionState.Unread;
             string wait=t.Card.Covered?"card_covered":!t.Card.Active.HasValue?"active_unknown":!t.Card.Distance.HasValue?"distance_unread":
-                Mode(huge)==null?"mode_unread":null;
+                Mode(huge)==null && !unread?"mode_unread":null;
             if(wait!=null){samples=0;return State("await_card",wait);}
             // Without a change of mode the gesture could never be confirmed.
-            if(huge.Mode==key && !retarget)return Finish("already_in_mode");
+            if(huge.Mode==key && (!retarget || blind))return Finish("already_in_mode");
             if(!idle){samples=0;return State("await_operator","mouse_moving");}
             if(Mode(huge)!=modeBefore || t.Card.Active!=activeBefore){
                 modeBefore=Mode(huge);activeBefore=t.Card.Active;rangeBefore=null;samples=0;
@@ -209,7 +213,7 @@ namespace EveOS
             if(captured<sentAt)return State("await_hud");
             int proof=proofs;
             proofs=0;
-            if(huge.Mode!=key)return huge.Mode!=null && huge.Mode!=modeBefore?Finish(Open,"external_change"):
+            if(huge.Mode!=key)return huge.Mode!=null && modeBefore!=null && huge.Mode!=modeBefore?Finish(Open,"external_change"):
                 State("await_hud",huge.Mode==null?"mode_unread":"mode_unchanged");
             if(huge.Issue=="hud_wrong_range")return Finish("conflict",huge.Issue);
             if(huge.Issue!=null)return State("await_hud",huge.Issue);
@@ -226,12 +230,12 @@ namespace EveOS
             // frame may still show that hint, two in a row show the course.
             if((proofs=proof+1)<2)return State("await_hud","confirm_again");
             // A new caption proves the order by itself. The same one does not.
-            if(retarget && modeBefore==key && (!rangeBefore.HasValue || rangeBefore==huge.RangeKm)){
+            if(retarget && (modeBefore==null || modeBefore==key) && (!rangeBefore.HasValue || rangeBefore==huge.RangeKm)){
                 if(!hint)return Finish(Open,"key_unproven");
                 if(activeBefore!=false)return Finish(Open,"nothing_changed");
             }
             confirmedMs=captured-sentAt;
-            return Finish("confirmed",modeBefore+">"+key);
+            return Finish("confirmed",(modeBefore??"unread")+">"+key);
         }
 
         void Leave(int frame,long captured){
