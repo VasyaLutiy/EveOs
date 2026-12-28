@@ -135,6 +135,10 @@ namespace EveOS {
         internal string At(string slot){
             return modules.Where(m=>m.Value.Name==slot).Select(m=>m.Key).SingleOrDefault();
         }
+        // Every module that was identified, and its slot.
+        internal Dictionary<string,string> Identified {get{
+            return modules.Where(m=>m.Value.Center.HasValue).ToDictionary(m=>m.Key,m=>m.Value.Name);
+        }}
         // The bank moves relative to the classic gauges. Its icons retain the
         // original 9 x 9 RGB signatures. No shortcut or activity is inferred.
         internal sealed class Slot {
@@ -148,7 +152,7 @@ namespace EveOS {
                     reason=Reason};
             }
         }
-        // Fixed client coordinates for Astero-317. The middle row is staggered.
+        // Fixed client coordinates, the same on every ship so far. The middle row is staggered.
         // Never pad a clipped icon with guessed pixels. Only claim what was visible.
         const int FirstX=981,Pitch=54,Columns=4,Radius=13,Outer=24;
         static readonly int[] RowY={836,889,941};
@@ -229,6 +233,17 @@ namespace EveOS {
             var p=Position(1,number-1);
             var box=new Rectangle(p.X-Outer,p.Y-Outer,2*Outer+1,2*Outer+1);
             return clientArea.Contains(box)?Measure(CopyPixels(image,clientArea,box),box.Width,Outer*box.Width+Outer):Marker.Unknown;
+        }
+        // Its picture, for a caller that needs no gauges. Null when no single
+        // module fits, and that is no evidence of an empty slot.
+        internal static string MiddleModule(Bitmap image,Rectangle clientArea,int number,ModuleIcon[] icons){
+            if(number<1 || number>Columns || image.Size!=clientArea.Size)return null;
+            var p=Position(1,number-1);
+            var box=new Rectangle(p.X-Radius,p.Y-Radius,2*Radius+1,2*Radius+1);
+            if(!clientArea.Contains(box))return null;
+            var seen=Blocks(CopyPixels(image,clientArea,box),box.Width,Radius,Radius);
+            var fits=icons.Where(i=>i.Fits(seen)).Select(i=>i.Module).Distinct().ToArray();
+            return fits.Length==1?fits[0]:null;
         }
         static Marker Measure(int[] pixels,int stride,int center){
             int top=0,hover=0,red=0,mask=0,ink=0,dark=0,rim=0,edge=0,lit=0;

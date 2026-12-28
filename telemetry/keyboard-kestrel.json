@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "profile": "EVE-HUD",
+  "shortcuts": {
+    "stop_ship": "Ctrl+Space",
+    "directional_scanner": "Alt+D",
+    "system_map": "F9",
+    "save_location": "Ctrl+B",
+    "locations": "L"
+  },
+  "modules": [
+    {
+      "module": "afterburner", "slot": "middle-1",
+      "key": "Alt+F1", "source": "operator", "date": "2026-12-28"
+    },
+    {
+      "module": "scrambler", "slot": "middle-2",
+      "key": "Alt+F2", "source": "operator", "date": "2026-12-28"
+    },
+    {
+      "module": "web", "slot": "middle-4",
+      "key": "Alt+F4", "source": "operator", "date": "2026-12-28"
+    }
+  ]
+}
