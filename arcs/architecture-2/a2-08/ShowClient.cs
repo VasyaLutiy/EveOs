@@ -107,6 +107,21 @@ namespace EveOS
                 using(var ink=new SolidBrush(Color.FromArgb(c(0),c(1),c(2))))g.FillRectangle(ink,at.X-13+3*(i%9),at.Y-13+3*(i/9),3,3);
             }
         }
+        // The tooltip of a module: over the caption while the mouse rests on the
+        // rack, or for good. Painted where it stood in the fight of 28 December.
+        internal volatile bool Tooltip,TooltipStays;
+        internal static readonly Point Launcher=new Point(981,837);
+        static readonly Rectangle rack=Rectangle.FromLTRB(955,810,1260,990);
+        void Explain(Graphics g){
+            var box=new Rectangle(853,612,254,190);
+            using(var fill=new SolidBrush(Color.FromArgb(235,8,9,10)))g.FillRectangle(fill,box);
+            using(var edge=new Pen(Color.FromArgb(40,42,44)))g.DrawRectangle(edge,box);
+            using(var font=new Font("Segoe UI",15,GraphicsUnit.Pixel))
+                for(int i=0;i<5;i++)g.DrawString(new[]{"4x Rocket Launcher I","39 Rocket","Max flight range 11 km","Damage Per Second 72.9","247 HP damage"}[i],font,Brushes.White,box.X+38,box.Y+18+34*i);
+        }
+        // The ship still follows an older order to something else and moves.
+        bool elsewhere;
+        internal void Elsewhere(){elsewhere=coasts=true;OwnMps=181;}
         internal string Dead="";
         // One spoilt picture: "crowd", "blank" or "cards".
         internal string Spoil;
@@ -250,8 +265,13 @@ namespace EveOS
                 }
                 if(Ordered && Orbit30)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Orbit-hud.png"))
                     g.DrawImage(other,new Rectangle(620+Caption.X,602+Caption.Y,Caption.Width,Caption.Height),Caption.X,Caption.Y,Caption.Width,Caption.Height,GraphicsUnit.Pixel);
+                else if(!Ordered && elsewhere)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Approach-hud.png")){
+                    var all=new Rectangle(70,25,310,105);
+                    g.DrawImage(other,new Rectangle(620+all.X,602+all.Y,all.Width,all.Height),all,GraphicsUnit.Pixel);
+                }
                 else Put(g,Ordered?1140:555,3,Caption);
                 Put(g,Near(ownAt,OwnMps),3,Speed);
+                if(TooltipStays || Tooltip && rack.Contains(Panel.Cursor))Explain(g);
                 Put(g,Phase(mwd,1151,1178),3,Icon(1));
                 if(Afterburner)Drive(g);
                 Put(g,Phase(scrambler,641,652),3,Icon(2));
