@@ -44,7 +44,8 @@ namespace EveOS
             internal Bitmap Panel,Ship;
             public void Dispose(){if(Panel!=null)Panel.Dispose();if(Ship!=null)Ship.Dispose();}
         }
-        sealed class Letter {internal WakeRule.Event Event;internal string Id,Thread;internal long At;internal DateTime Utc;}
+        // Text: the words are ready, from the reflex itself.
+        sealed class Letter {internal WakeRule.Event Event;internal string Text;internal string Id,Thread;internal long At;internal DateTime Utc;}
         // The end of a warp is worth a closer look than a quiet flight.
         const int QuietMs=1000,CloseMs=350;
         // The end of somebody else's warp: he may be gone 4 s later. This is
@@ -168,25 +169,29 @@ namespace EveOS
             if(pilots!=null)Count(o);
             return o;
         }
-        // Of the pilots only enemies count. Without one, those of an unknown side.
+        // Of the pilots only the attack colours count. Without one, those of an unknown colour.
         internal static void Count(WakeRule.Look o){
-            var rows=Side(o.Pilots,PilotSide.Enemy);
-            if(o.Unsure=rows.Length==0 && o.Pilots.Any(p=>p.Side==PilotSide.Unknown))rows=Side(o.Pilots,PilotSide.Unknown);
-            o.Enemies=ChaseRule.Presence.Of(rows);
+            var rows=o.Pilots.Where(p=>p.Enemy).ToArray();
+            if(o.Unsure=rows.Length==0 && o.Pilots.Any(p=>p.Colour==null))rows=o.Pilots.Where(p=>p.Colour==null).ToArray();
+            o.Enemies=ChaseRule.Presence.Of(rows.Select(p=>p.Contact).ToArray());
         }
-        static OverviewContact[] Side(PilotRow[] pilots,PilotSide side){return pilots.Where(p=>p.Side==side).Select(p=>p.Contact).ToArray();}
         static Map Facts(WakeRule.Look o){
-            // How many of each side. The picture of a name stays in memory.
-            var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Side).ToDictionary(g=>g.Key.ToString(),g=>(object)g.Count());
+            // How many of each colour. The picture of a name stays in memory.
+            var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Colour==null?"unknown":p.Colour.Name).ToDictionary(g=>g.Key,g=>(object)g.Count());
             return new Map{{"pilots",pilots},{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
                 {"tabKnown",o.Tab==null?null:(object)o.TabShows},{"unit",o.Speed.Unit.ToString()},{"mps",o.Speed.Mps}};
+        }
+        // For the reflex, which has the screen now. Nobody to tell without a thread.
+        internal void Say(string text){
+            if(thread==null || left)return;
+            letters.Add(new Letter{Text=WakeWords.Mark+text,Id="eveos-"+Guid.NewGuid().ToString("N"),Thread=thread,At=clock.ElapsedMilliseconds,Utc=DateTime.UtcNow});
         }
         void WriteLoop(){
             try{
                 foreach(var x in letters.GetConsumingEnumerable(stop.Token)){
                     long late=clock.ElapsedMilliseconds-x.At;
                     if(late>link.PatienceMs){WakeLog.Write("expired",new Map{{"event",x.Id},{"lateMs",late}});continue;}
-                    string text=WakeWords.Say(x.Event,late);
+                    string text=x.Text??WakeWords.Say(x.Event,late);
                     WakeLog.Write("sending",new Map{{"event",x.Id},{"text",text},{"lateMs",late}});
                     var o=link.Deliver(x.Thread,text,x.Id,stop.Token);
                     if(o.Reason==WakeLink.Left)left=true;

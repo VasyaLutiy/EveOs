@@ -24,7 +24,11 @@ namespace EveOS
             if(ship.Name!=null && !String.Equals(ship.Name,b.Ship,StringComparison.OrdinalIgnoreCase))
                 no.Add(new Blueprint.Refusal("other_ship","ship",b.Ship+" / "+ship.Name));
             Corridor(b,ship,no);
+            if(b.Ambush!=null && ship.LockRangeM.HasValue && b.Ambush.WithinM>ship.LockRangeM)
+                no.Add(new Blueprint.Refusal("target_beyond_lock","ambush.within_m",M(b.Ambush.WithinM)+" / "+M(ship.LockRangeM.Value)));
             foreach(var r in b.Rules)CheckRule(r,ship,no);
+            // The operator allowed the reflex to open fire in an ambush, nowhere else.
+            if(b.Ambush==null)foreach(var r in b.Rules.Where(r=>r.Module==Module.Weapon))no.Add(new Blueprint.Refusal("fire_needs_ambush","rules."+r.Id));
             // The circle of a rule that is wrong by itself says nothing.
             if(no.Count==0){
                 string circle=Circle(b.Rules);
@@ -61,6 +65,7 @@ namespace EveOS
 
         // Null when the ship has it, else why not.
         static string Absent(Module m,ShipPassport ship){
+            if(m==Module.Weapon)return ship.Trigger==null?"passport_lacks":null;
             if(m==Module.Propulsion)return !ship.Module.HasValue?"passport_lacks":ship.Module==ShipPassport.Propulsion.None?"no_such_module":null;
             return ship.Tackle==null?"passport_lacks":ship.Held(Kind(m))==null?"no_such_module":null;
         }
@@ -73,7 +78,7 @@ namespace EveOS
             if(r.CooldownS<Blueprint.GestureMs/1000.0 || r.CooldownS>LongestCooldownS)no.Add(new Blueprint.Refusal("bad_time",at+".cooldown_s",Blueprint.GestureMs/1000.0+"–"+LongestCooldownS));
             foreach(var m in r.When.Where(c=>Of(c).Of.HasValue).Select(c=>Of(c).Of.Value).Concat(r.Module.HasValue?new[]{r.Module.Value}:new Module[0]).Distinct()){
                 string absent=Absent(m,ship);
-                if(absent!=null)no.Add(new Blueprint.Refusal(absent,at,Blueprint.Code(m)));
+                if(absent!=null)no.Add(new Blueprint.Refusal(absent,at,Blueprint.Code(m)+(m==Module.Weapon?": module, slot":"")));
             }
             foreach(var c in r.When){
                 var s=Of(c);
@@ -89,8 +94,9 @@ namespace EveOS
             var state=r.Act==Act.OrderManeuver?Blueprint.Ordered:r.Module.HasValue?Blueprint.Active(r.Module.Value):null;
             if(state!=null && r.When.Any(c=>Of(c)==state && c.Value==(r.Act==Act.ModuleOff?0:1)))no.Add(new Blueprint.Refusal("changes_nothing",at,state.Name));
             if(r.Act==Act.ModuleOn && r.Module!=Module.Propulsion && Absent(r.Module.Value,ship)==null){
-                int? reach=ship.Held(Kind(r.Module.Value)).RangeM;
-                if(!reach.HasValue)no.Add(new Blueprint.Refusal("passport_lacks",at,Blueprint.Code(r.Module.Value)+": rangeM"));
+                bool weapon=r.Module==Module.Weapon;
+                int? reach=weapon?ship.Trigger.LimitM:ship.Held(Kind(r.Module.Value)).RangeM;
+                if(!reach.HasValue)no.Add(new Blueprint.Refusal("passport_lacks",at,Blueprint.Code(r.Module.Value)+(weapon?": limitM":": rangeM")));
                 else if(far.Hi>reach)no.Add(new Blueprint.Refusal("beyond_module",at,(double.IsInfinity(far.Hi)?"—":M(far.Hi))+" / "+M(reach.Value)));
             }
         }
@@ -133,7 +139,7 @@ namespace EveOS
                     int i=Array.IndexOf(free,Of(c));
                     return i<0 || Touches(c,points[i][at[i]]);
                 })).ToArray();
-                if(here.Any(r=>r.Act==Act.ModuleOff))for(int start=0;start<16;start++){
+                if(here.Any(r=>r.Act==Act.ModuleOff))for(int start=0;start<2*OrderBit;start++){
                     var path=new List<KeyValuePair<int,Rule>>();
                     string found=Follow(here,start,path,new HashSet<int>());
                     if(found!=null)return found;
@@ -146,7 +152,8 @@ namespace EveOS
         static bool Touches(Condition c,double v){
             return c.Op==Op.Equal?v==c.Value:c.Op==Op.Less || c.Op==Op.LessOrEqual?v<=c.Value:v>=c.Value;
         }
-        static int Bit(Signal s){return s==Blueprint.Ordered?8:1<<(int)s.Of.Value;}
+        static readonly int OrderBit=1<<Enum.GetValues(typeof(Module)).Length;
+        static int Bit(Signal s){return s==Blueprint.Ordered?OrderBit:1<<(int)s.Of.Value;}
         static string Follow(Rule[] rules,int state,List<KeyValuePair<int,Rule>> path,HashSet<int> done){
             int back=path.FindIndex(p=>p.Key==state);
             if(back>=0)return String.Join(", ",path.Skip(back).Select(p=>p.Value.Id));

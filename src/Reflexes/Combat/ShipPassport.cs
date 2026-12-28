@@ -56,15 +56,25 @@ namespace EveOS
             // A main weapon limits the corridor. The range belongs to the charge,
             // so the same weapon with another one is another entry.
             internal bool? Main,Loaded;
+            // Its picture on the HUD, by the name of the bindings, and its place in
+            // the upper row. Only the weapon the reflex may start has both.
+            internal string Module;
+            internal int? Slot;
             internal string Label {get{return Charge==null?Name:Name+", "+Charge;}}
             // What cannot be told about it, null when nothing is missing. A weapon
             // that is out of use or no main weapon needs no numbers.
             internal string Lack {get{return Main==false || Loaded==false?null:!Main.HasValue?"main":
                 Charge!=null && !Loaded.HasValue?"loaded":!FullM.HasValue?"fullM":!LimitM.HasValue?"limitM":null;}}
-            internal object Report(){return new {name=Name,charge=Charge,loaded=Loaded,main=Main,fullM=FullM,limitM=LimitM,minM=MinM};}
+            internal object Report(){return new {name=Name,charge=Charge,loaded=Loaded,main=Main,fullM=FullM,limitM=LimitM,minM=MinM,module=Module,slot=Slot};}
         }
         // The weapons that limit the corridor, also when a number is missing.
         internal Weapon[] MainWeapons {get{return (Weapons??new Weapon[0]).Where(w=>w.Main==true && (w.Loaded??w.Charge==null)).ToArray();}}
+
+        // The one the reflex may start. Null when none has a place, or several do.
+        internal Weapon Trigger {get{
+            var all=MainWeapons.Where(w=>w.Slot.HasValue).ToArray();
+            return all.Length==1?all[0]:null;
+        }}
 
         static readonly Dictionary<string,Propulsion> modules=new Dictionary<string,Propulsion>{
             {"none",Propulsion.None},{"mwd",Propulsion.Mwd},{"afterburner",Propulsion.Afterburner}};
@@ -121,10 +131,11 @@ namespace EveOS
             if(list==null || list.Any(x=>!(x is Map)))throw new FormatException("passport_invalid weapons");
             return list.Select(x=>{
                 var w=(Map)x;
-                Only(w,new[]{"name","charge","loaded","main","fullM","limitM","minM"},"weapons.");
+                Only(w,new[]{"name","charge","loaded","main","fullM","limitM","minM","module","slot"},"weapons.");
                 var one=new Weapon{Name=Text(w,"name"),Charge=Text(w,"charge"),Loaded=Flag(w,"loaded"),Main=Flag(w,"main"),
-                    FullM=Rounded(w,"fullM",1,MaxRangeM,1),LimitM=Rounded(w,"limitM",1,MaxRangeM,1),MinM=Rounded(w,"minM",0,MaxRangeM,1)};
+                    FullM=Rounded(w,"fullM",1,MaxRangeM,1),LimitM=Rounded(w,"limitM",1,MaxRangeM,1),MinM=Rounded(w,"minM",0,MaxRangeM,1),Module=Text(w,"module"),Slot=Whole(w,"slot",1,4)};
                 if(one.Name==null)throw new FormatException("passport_invalid weapons.name");
+                if((one.Module==null)!=(one.Slot==null))throw new FormatException("passport_contradiction "+one.Label+" module, slot");
                 if(one.FullM>one.LimitM || one.MinM>=one.LimitM)throw new FormatException("passport_contradiction "+one.Label);
                 return one;
             }).ToArray();

@@ -23,6 +23,7 @@ namespace EveOS
         readonly KeyValuePair<string,string>[] fits;
         const string Auto="auto";
         internal readonly TargetSelectionPolicy TargetSelection;
+        internal readonly AttackProfile Attack;
         internal static string PathName(){
             return Path.Combine(Path.GetDirectoryName(KeyboardProfile.PathName()),"..","pilot-control","pilot.yaml");
         }
@@ -63,13 +64,15 @@ namespace EveOS
                 string key=s.Substring(indent,colon-indent),value=s.Substring(colon+1).TrimStart(' ');
                 Check(Name.IsMatch(key),error);
                 if(indent==0){
-                    Check(!fields.ContainsKey(key) && new[]{"version","pilot","ship","mission","ships","capabilities","missions","targetSelection"}.Contains(key),error);
-                    section=key=="ships" || key=="capabilities" || key=="missions" || key=="targetSelection"?key:null;
-                    Check(section!=null?value=="":key=="version"?value=="1":Name.IsMatch(value),error);
+                    Check(!fields.ContainsKey(key) && new[]{"version","pilot","ship","mission","ships","capabilities","missions","targetSelection",AttackProfile.Active,AttackProfile.Section}.Contains(key),error);
+                    section=key=="ships" || key=="capabilities" || key=="missions" || key=="targetSelection" || key==AttackProfile.Section?key:null;
+                    Check(key==AttackProfile.Active || (section!=null?value=="":key=="version"?value=="1":Name.IsMatch(value)),error);
                     fields.Add(key,value);
                 }else if(section=="targetSelection"){
                     Check(!selection.ContainsKey(key),error);
                     selection.Add(key,value);
+                }else if(section==AttackProfile.Section){
+                    // AttackProfile reads them itself, and the observers do so without this class.
                 }else if(section=="ships"){
                     Check(!ships.ContainsKey(key) && Regex.IsMatch(value,@"\A[A-Za-z0-9_-]+\.json\z"),error);
                     ships.Add(key,value);
@@ -83,6 +86,7 @@ namespace EveOS
                 && (fields["ship"]==Auto?ships.Count!=0:ships.ContainsKey(fields["ship"])) && !ships.ContainsKey(Auto) && missions.ContainsKey(fields["mission"]),"missing_field");
             TargetSelection=fields.ContainsKey("targetSelection")?
                 TargetSelectionPolicy.Parse(selection):TargetSelectionPolicy.Default;
+            Attack=AttackProfile.Read(yaml,AttackProfile.FromFile());
             foreach(var list in missions.Values)Check(list.All(groups.ContainsKey),"unknown_group");
             pilot=fields["pilot"];ship=fields["ship"];mission=requested??fields["mission"];
             Check(missions.ContainsKey(mission),"unknown_mission");
@@ -156,7 +160,7 @@ namespace EveOS
             combat.Restrict(allowed);
             keyboard.Restrict(allowed,grantedSlots);
             return new {version=1,pilot,ship,ships=fits.Select(f=>f.Key).ToArray(),mission,groups=missions[mission],unboundSlots=inactive.ToArray(),
-                combatReflex=reflex,typeBookmark=bookmark,targetSelection=TargetSelection.Report()};
+                combatReflex=reflex,typeBookmark=bookmark,targetSelection=TargetSelection.Report(),attack=Attack.Report()};
         }
     }
 }

@@ -44,6 +44,7 @@ namespace EveOS
             request=new Map(args);Name=args.Str("blueprint");LimitMs=seconds*1000;Plan=b;Ship=ship;body=work;
             Receipt=Session.Report(new {state="accepted",run=Id,requestId=args.Str("requestId"),blueprint=Name,durationSec=seconds,
                 maneuver=BlueprintWords.Maneuver(b.Maneuver,b.ClientRangeM),maxEnemies=b.MaxEnemies,
+                ambush=b.Ambush==null?null:AmbushWords.Tell(b,AttackProfile.Current)+".",
                 detail="Принято. Как идёт, смотри в op=status. Рефлекс начнёт, когда EVE впереди и мышь две секунды неподвижна."},false);
         }
         internal bool Same(Map args){return request.Count==args.Count && request.All(x=>Equals(x.Value,args.Get(x.Key)));}
@@ -132,13 +133,14 @@ namespace EveOS
                 int oldest=seq-events.Count;
                 return Session.Report(new {run=Id,blueprint=Name,
                     state=over?"stopped":stop!=null?"stopping":!began?"waiting_start":idle?"waiting_target":"flying",
-                    waitingFor=wait==null?null:idle?"захваченная активная цель. Ничего не нажимаю, захвати следующую или дай stop":ShowWords.Wait(wait),
+                    waitingFor=wait==null?null:idle && Plan.Ambush!=null?AmbushWords.Wait(wait)+". Захватываю сам, жду":idle?"захваченная активная цель. Ничего не нажимаю, захвати следующую или дай stop":ShowWords.Wait(wait),
                     reason=why,detail=why==null?null:Server.FightEnd(why),alert,
                     elapsedSec=Now/1000,limitSec=LimitMs/1000,
                     target=v==null?null:v.Readings.Subject,distanceM=v==null?null:v[Blueprint.Distance],
                     order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":v.OrderAssumed?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
                     orderNote=v==null || !began?null:f.OrderNote(v),
                     modules=v==null?null:Enum.GetValues(typeof(Module)).Cast<Module>().ToDictionary(x=>Blueprint.Code(x),x=>Lit(v[Blueprint.Active(x)])),
+                    ambush=Plan.Ambush==null || f==null || over?null:f.Lurking,attack=Plan.Ambush==null?null:AttackProfile.Current.Report(),
                     shieldPct=v==null?null:v[Blueprint.Shield],enemies=v==null?null:v[Blueprint.Enemies],maxEnemies=Plan.MaxEnemies,
                     ageMs=m==null || over?(long?)null:f.Now-m.At,gestures=f==null?0:f.Gestures,
                     setting=new {blueprintM=Plan.ClientRangeM,clientM=m==null?null:m.ClientM},passport=m==null?null:m.Passport,
@@ -174,10 +176,11 @@ namespace EveOS
 
         internal static object FightTool(){
             return new {name="combat_blueprint",
-                description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web. "+
+                description="Hands a fight to the combat reflex, which flies by a blueprint: orbit or keep at range on the active locked target, drive, scrambler, web, and in an ambush the weapon when a rule says so. "+
                     "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
                     "status: state, target, order, orderNote (no range order given yet and why, or not confirmed), modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
-                    "The reflex neither locks targets nor commands drones. Without a locked target it waits and presses nothing, and takes the next active card. "+
+                    "It never commands drones. A blueprint without an ambush never locks anybody: without a locked target it waits and presses nothing, and takes the next active card. "+
+                    "A blueprint with an ambush watches the tab Targets, which you open first, and locks a pilot of an attack colour by itself as soon as he is out of warp and near enough, then flies on him alone. list and status tell its limits, the colours and why it waits. You get a message when the fight begins and when it is lost. Meanwhile the cursor stays off Overview and you lock nobody. "+
                     "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",
                 annotations=new {readOnlyHint=false,destructiveHint=true},
                 inputSchema=new {type="object",additionalProperties=false,required=new[]{"op"},properties=new Map{
@@ -245,6 +248,9 @@ namespace EveOS
             var no=BlueprintCheck.Refusals(b,ship).Select(BlueprintWords.Refuse).ToList();
             if(own!=null)no.Add(own);
             if(BlueprintFlight.Danger(b).Length==0)no.Add("Нет сообщения о щите, а по нему бой заканчивается.");
+            string trap=Ambush.Refuse(b,AttackProfile.Current);
+            if(trap!=null)no.Add(trap);
+            if(b.Ambush!=null && !session.Bindings.Combat.Commands.Contains("lock_target"))no.Add("Засада: в правах миссии нет захвата цели.");
             string keys=BlueprintFlight.Keys(b,ship,session.Bindings);
             if(keys!=null)no.Add("Клавиши не сходятся, "+keys+".");
             return no.Count==0?null:no.ToArray();
@@ -258,9 +264,10 @@ namespace EveOS
                 var no=FightCheck(name,out b,out ship);
                 if(no!=null)all.Add(new {name,ok=false,why=no});
                 else all.Add(new {name,ok=true,ship=b.Ship,maneuver=BlueprintWords.Maneuver(b.Maneuver,b.ClientRangeM),maxEnemies=b.MaxEnemies,
+                    ambush=b.Ambush==null?null:AmbushWords.Tell(b,AttackProfile.Current)+".",
                     rules=b.Rules.Select(r=>r.Id+": "+String.Join(", ",r.When.Select(BlueprintWords.Condition))+" → "+BlueprintWords.Action(r,b,ship)).ToArray()});
             }
-            return Session.Report(new {status="ok",input=FightOpen?"open":"closed",blueprints=all},false);
+            return Session.Report(new {status="ok",input=FightOpen?"open":"closed",attack=AttackProfile.Current.Report(),blueprints=all},false);
         }
         object FightStart(Map args){
             args.Only("op requestId blueprint durationSec");
@@ -315,6 +322,8 @@ namespace EveOS
                             flight=new BlueprintFlight(run.Plan,run.Ship,eyes,owner,()=>{var c=grant(owner);c.Drones(this);return c;},files,
                                 run.Say,session.MouseSimulation?(Action<bool>)(on=>{}):BlueprintFlight.Tones){Piloted=true,LimitMs=run.LimitMs};
                             flight.Serve=c=>FightServe(run,flight,c);
+                            flight.Glance=()=>Table(eyes);
+                            if(run.Plan.Ambush!=null)flight.Wake=Awaken;
                             run.Attach(flight,files);
                             try{end=flight.Run(60000);}
                             catch(Exception e){
@@ -330,6 +339,7 @@ namespace EveOS
                 }catch(IOException e){end=e.Message=="input_host_busy"?e.Message:"program_error";Console.Error.WriteLine("blueprint "+e.Message);}
                 finally{
                     run.Finish(end,null);
+                    if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote);
                     bool sent=flight!=null && flight.Gestures>0;
                     if(end=="operator_mouse" || end=="operator_button" || end=="operator_key")session.NoteGuardFailure("operator_input",true,sent);
                     else if(end=="focus_lost")session.NoteGuardFailure("focus_lost",true,sent);
@@ -337,6 +347,22 @@ namespace EveOS
                     if(directHost!=null)try{directHost.Resume();}catch(Exception){session.StopScanFault(false);}
                 }
             }
+        }
+        // A picture of Overview for the ambush, beside the frames of the session.
+        Bitmap Table(Device eyes){
+            var window=eyes as EveWindow;
+            if(window==null)using(var full=eyes.Capture())return full.Clone(ChaseSight.PanelArea,full.PixelFormat);
+            using(var shot=window.CaptureWake()){
+                var panel=shot.Panel;
+                shot.Panel=null;
+                return panel;
+            }
+        }
+        // The watcher of the screen sleeps while the reflex flies, its line to the
+        // pilot does not.
+        void Awaken(string text){
+            var w=wake;
+            if(w!=null)w.Say(text);
         }
         // The hands of the reflex and what the pilot may do beside it.
         static readonly HashSet<string> FightTools=new HashSet<string>{"screenshot","click","hover","press_key","shortcut","drone","ship_telemetry","get_window"};
@@ -354,7 +380,13 @@ namespace EveOS
             return (named || click) && args.Get("x") is int && args.Get("y") is int && Session.OverviewTable.Contains((int)args["x"],(int)args["y"])?Beside.Lock:Beside.No;
         }
         object FightBeside(BlueprintRun run,string name,Map args){
-            if(FightKind(name,args)!=Beside.No)return run.Beside(name,args);
+            var kind=FightKind(name,args);
+            if(kind==Beside.Lock && run.Plan.Ambush!=null){
+                // A card more would look like the one the reflex waits for.
+                run.Log(name,Told(args),run.Now,0,"reflex_locks");
+                return FightNo("reflex_locks","В засаде цели захватывает рефлекс. Хочешь выбрать сама, сначала combat_blueprint op=stop.");
+            }
+            if(kind!=Beside.No)return run.Beside(name,args);
             run.Log(name,Told(args),run.Now,0,"reflex_flying");
             return FightNo("reflex_flying","Кораблём управляет рефлекс. Сначала combat_blueprint op=stop, затем свежий полный кадр. Без остановки доступны screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R и lock_target по строке Overview.");
         }

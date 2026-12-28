@@ -25,14 +25,17 @@ namespace EveOS
         internal readonly string Root=Path.Combine(Path.GetTempPath(),"pilot-blueprint-"+Guid.NewGuid().ToString("N"));
         readonly List<InputAuthority> owners=new List<InputAuthority>();
 
-        internal PilotBench(string record,string plan,string ship,bool open,params double[] ranges){
+        internal PilotBench(string record,string plan,string ship,bool open,params double[] ranges):this(record,File.ReadAllText(plan),ship,open,null,ranges){}
+        // crops: the tab Targets instead of a group, see ShowClient.
+        internal PilotBench(string record,string plan,string ship,bool open,string crops,double[] ranges){
             Client=new ShowClient(record,null);
-            Client.Group(ranges);
-            Order=Blueprint.Parse(File.ReadAllText(plan)).Maneuver==Blueprint.Order.Orbit?"W+card":"E+card";
+            if(crops!=null)Client.Targets(crops);else Client.Group(ranges);
+            // Some tests hand over a blueprint that must be refused.
+            try{Order=Blueprint.Parse(plan).Maneuver==Blueprint.Order.Orbit?"W+card":"E+card";}catch(Blueprint.FormatError){}
             Directory.CreateDirectory(Path.Combine(Root,"blueprints"));
             Directory.CreateDirectory(Path.Combine(Root,"ships"));
-            File.Copy(plan,Path.Combine(Root,"blueprints","group.json"));
-            File.Copy(ship,Path.Combine(Root,"ships","current.json"));
+            File.WriteAllText(Path.Combine(Root,"blueprints","group.json"),plan);
+            File.WriteAllText(Path.Combine(Root,"ships","current.json"),ship.StartsWith("{")?ship:File.ReadAllText(ship));
             File.WriteAllText(Path.Combine(Root,"blueprints","broken.json"),"{}");
             int turn=0;
             Server=new Server("mouse",new Session("mouse",Client.Panel,true,RolePolicy.Keys(),true)){FightOpen=open,FightRoot=Root};

@@ -355,6 +355,13 @@ namespace EveOS
                 }
             }
         }
+#if DIRECT_PILOT
+        // The reasons about colours are Russian. Nothing else is printed after this.
+        static void Rejected(Exception e){
+            try{Console.OutputEncoding=new UTF8Encoding(false);}catch(IOException){}
+            Console.Error.WriteLine("Pilot profile rejected: "+e.Message);
+        }
+#endif
         static int Main(string[] args)
         {
 #if CAPTURE_ONLY
@@ -384,7 +391,7 @@ namespace EveOS
                     Console.WriteLine(Json.Encode(new {pilotProfile=keys.PilotInfo,manualFlight=showKeys?keys.PressKeys.ManualFlight:null,allowedKeys=showKeys?keys.Names:new string[0],
                         allowedClickModifiers=keys.ClickModifiers,keyboard=keys.Keyboard.Describe(showKeys),commands=keys.Combat.Commands}));
                     return 0;
-                }catch(Exception e){Console.Error.WriteLine("Pilot profile rejected: "+e.Message);return 2;}
+                }catch(Exception e){Rejected(e);return 2;}
             }
             string order=null;
             string mission=null;
@@ -444,7 +451,7 @@ namespace EveOS
                     if(order!=null && !bindings.AllowReflex)throw new InvalidDataException("pilot_profile_trial_denied");
                     PilotRuntime.ConfigureDirect(runtime);
                 }catch(Exception e){
-                    Console.Error.WriteLine("Pilot profile rejected: "+e.Message);
+                    Rejected(e);
                     return 2;
                 }
 #else

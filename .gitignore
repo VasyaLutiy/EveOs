@@ -66,6 +66,7 @@ results/
 /telemetry/*
 !/telemetry/keyboard.json
 !/telemetry/keyboard-kestrel.json
+!/telemetry/overview-colours.json
 !/telemetry/Astero-317.json
 !/telemetry/drone-font-13.json
 /examples/*

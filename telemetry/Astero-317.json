@@ -66,6 +66,12 @@
       "module": "repair",
       "idle": "QDQvgXBZ3tG2zrqjh2xYRTYpQkM+ODw9MjIya15DyryW+vDe3s61n4tsUjwneXFoT15ZR3BvtaB+69at7N7Q+fHclX5hbFY/TEU7MDs5MV5bX0Yuh2tJwbGd8OXVgWNQinlnKikjKyktMC4vloZy1b6bybWew7Shq5mEalxPJiIeJygqLjIxXVFCtZ6CvKWKsqKMs6SOOy4iIh4bKCssMzM1PzYuVUUyY083s6OMb19NJh4WISAgLzAvMzMzMzEvLSggV0s8s6GNPzMmHhsZKywuNTIxMzIzMjM1MjMyjIeBdmdaHhcPJigoMTI1NjExMC8v",
       "glow": "dI+TnJB538+00bqdjHddanx5hqapeJega4mPlJ6M07uY9/Th38+4qYdsU0MwlJyacp2icKyxs6OI6da27ODM+vPllH1falpEg5SRd6u1aKy4XEovhmtKw7Kd8ePSfmVNiX5wX3Jza5Gaapagr6mW2LubyLOawrSkrZmGb2ldX3d6ZYyXdZ6qb3dvt56AvqSHsqSSs6KRTUtCUG10apKfdp6pcoWHXVVDYlE6s6KMb2FOR09MU3N7dZ2pc5ahcY6ZZXd6aGpjsaKMSkExRFpfa4yVdJmma4qTaIKLcoqSnailcGpaNzs1W3eCcpGcbImTYXZ+"
+    },
+    {
+      "module": "rocket_launcher",
+      "charges": true,
+      "idle": "UFFQXV1aNjY2MzMzMzMzMzMzMzMzMzMzMjIyPj48PD0zS0xKMzMzMzMzMzMzMzMzMzMzMzMzMzMzOjs4ent5R0dHNjY2MzMzMzMzMzMzMzMzMzMzNDQ0RUZFenx7aWppNTU1MzMzMzMzMzMzMzMzMzMzVldVe358dHRzR0ZFOTg4NDQzMzMzMzMzMzMzOzs7UVBQn5yYmo2DZFlTQD07NDQ0Li4uHh4eGxsbKSclYl1VenNoXk9FRz45ODc2HBwcAQEBZ2dnOTk5Nzc3nZ2dDAwMEg8OPDg2HR0dDg4OqampLi4uKSkptra2EBAQCggIODUz",
+      "glow": "eYWIhZWVjKy2jbG7jbK9ja+6iamzhKCoe5GXf5WaRktBh6Gmk7zJlL3KkrvHkLXBi6y2hJ6mjK64cIeLiI+Pn8bSlcDNlsPQk73Kj7XAiKewjrO9k7vHZXN2kZyej6KlmcbUlsHPkbnFi6y2j7XAlb/LjqiugIWEn7O3oMbSmsPQk7vHjK64jrO9lL3KkLbBlrW+sLSxvb+6qr7Cl7nDi6y2fpymV292T2VrVGZrZmFZfHZsb2dffoyOiqauR1VaDw8Pjo6OoaGhYmJio6OjXFxcIiQkhpugRVFVBQUFUFBQycnJkpKSqKiogYGBFBYWfY6S"
     }
   ]
 }

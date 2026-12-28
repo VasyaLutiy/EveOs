@@ -20,7 +20,7 @@ foreach ($file in $files) {
     }
     Copy-ProbeFile $file.Path $file.Path
 }
-foreach ($path in 'bin\CombatExecutionTests.exe','telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','pilot-control\pilot.yaml') {Copy-ProbeFile $path $path}
+foreach ($path in 'bin\CombatExecutionTests.exe','telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','telemetry\overview-colours.json','pilot-control\pilot.yaml') {Copy-ProbeFile $path $path}
 foreach ($name in 'first','clear','second','locked') {
     Copy-ProbeFile "arcs\combat-reflexes\validator\upholder-$name.png" "fixtures\upholder-$name.png"
 }

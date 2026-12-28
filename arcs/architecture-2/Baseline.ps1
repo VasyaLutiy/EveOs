@@ -16,7 +16,7 @@ function Copy-InputFile([string]$relative) {
     Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $dst
 }
 $base='arcs\combat-reflexes'
-$data=@('telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','telemetry\drone-font-13.json',
+$data=@('telemetry\Astero-317.json','telemetry\keyboard.json','telemetry\keyboard-kestrel.json','telemetry\overview-colours.json','telemetry\drone-font-13.json',
     'pilot-control\event-bus.json','pilot-control\permissions.json','pilot-control\pilot.yaml')
 $data+=@(& (Join-Path $PSScriptRoot 'CombatAssets.ps1') | ForEach-Object { $_.Path })
 # Original PNGs are independent test inputs, not the runtime template source.

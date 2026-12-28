@@ -10,6 +10,10 @@
   },
   "modules": [
     {
+      "module": "rocket_launcher", "slot": "upper-1",
+      "key": "F1", "source": "client", "date": "2026-12-28"
+    },
+    {
       "module": "afterburner", "slot": "middle-1",
       "key": "Alt+F1", "source": "operator", "date": "2026-12-28"
     },

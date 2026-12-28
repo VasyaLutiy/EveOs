@@ -40,7 +40,15 @@ namespace EveOS
         static readonly Point Portrait=new Point(1469,38);
 
         // One of a group. The active one lives in RangeM and ClosingMps.
-        internal sealed class Foe {internal double RangeM;internal bool Row=true;internal long? RowEnds;}
+        internal sealed class Foe {
+            internal double RangeM;internal bool Row=true;internal long? RowEnds;
+            // A pilot on the tab Targets. Comes: when he appears there in warp.
+            internal Color Paint;
+            internal int Who;
+            internal long Comes=long.MinValue,Goes=long.MaxValue/2;
+            // The client takes the click and locks nobody.
+            internal bool Refuses;
+        }
         // Cards from the right, null is the gap a dead one leaves for a moment.
         internal readonly List<Foe> Slots=new List<Foe>(),Rows=new List<Foe>();
         internal Foe Target,Selected;
@@ -74,6 +82,96 @@ namespace EveOS
             });
         }
         KeyValuePair<long,Action> later;
+        // The tab Targets, put together from the crops of the flight of 28 December
+        // (private, the list stands in WakeTests). Rows only for those in Pilots.
+        // An NPC that is locked has a card and no row there.
+        internal readonly List<Foe> Pilots=new List<Foe>();
+        int born;
+        internal static readonly Color Red=Color.FromArgb(102,6,5),Orange=Color.FromArgb(130,50,4),Blue=Color.FromArgb(31,69,132),Grey=Color.FromArgb(95,97,96),Violet=Color.FromArgb(90,30,120);
+        const int SwiftMs=1300,BrakeMs=700,GoingMs=900;
+        // How long the client locks.
+        internal int LockMs=1500;
+        // Another tab is open, the heading is hidden, a window stands over the rows.
+        // Stuck: a click on another card changes nothing.
+        internal volatile bool Stuck,OtherTab,NoHeading,Window;
+        Bitmap tab;
+        Dictionary<string,Bitmap> strips;
+        int firstRow;
+        internal void Targets(string crops){
+            Func<string,int,Bitmap> panel=(name,y)=>{
+                var p=new Bitmap(544,610,PixelFormat.Format32bppRgb);
+                using(var g=Graphics.FromImage(p)){
+                    g.Clear(Color.FromArgb(10,11,12));
+                    foreach(var c in y>150?new[]{new{Name="121138-669",X=6,Y=12},new{Name=name,X=6,Y=y}}:new[]{new{Name=name,X=y==0?-206:6,Y=y}})
+                        using(var b=new Bitmap(Path.Combine(crops,c.Name+".jpg")))g.DrawImage(b,new Rectangle(c.X,c.Y,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+                }
+                return p;
+            };
+            tab=panel("121138-669",12);
+            strips=new Dictionary<string,Bitmap>();
+            foreach(var x in new[]{new{Name="121142-673",Y=205},new{Name="121145-676",Y=12},new{Name="121147-678",Y=12},new{Name="121154-686",Y=0}})using(var p=panel(x.Name,x.Y)){
+                HugeOverview.Header h;
+                firstRow=HugePanelReader.PilotRows(p,out h)[0].Contact.Row;
+                strips[x.Name.Substring(7)]=p.Clone(new Rectangle(0,firstRow-9,544,19),PixelFormat.Format32bppRgb);
+            }
+        }
+        // Comes in warp, 12 km away he is out of it.
+        internal Foe Comes(Color paint,int inMs=0,double at=12000){
+            var f=new Foe{RangeM=at,Paint=paint,Who=born++,Comes=Now+inMs};
+            Next.Enqueue(()=>Pilots.Add(f));
+            return f;
+        }
+        internal Foe Stands(Color paint,double at){
+            var f=new Foe{RangeM=at,Paint=paint,Who=born++};
+            Next.Enqueue(()=>Pilots.Add(f));
+            return f;
+        }
+        internal bool Out(Foe f){return Now>=f.Comes+SwiftMs+BrakeMs || f.Comes==long.MinValue;}
+        internal void Leave(Foe f){f.Goes=Now;}
+        // A locked NPC: a card, and no row on this tab.
+        internal Foe Npc(double at){var f=new Foe{RangeM=at};Slots.Add(f);if(Target==null){Target=Selected=f;RangeM=at;}return f;}
+        readonly List<KeyValuePair<long,Action>> timed=new List<KeyValuePair<long,Action>>();
+        Foe[] Shown {get{return Pilots.Where(f=>Now>=f.Comes && Now<f.Goes+GoingMs).OrderBy(f=>Now<f.Comes+SwiftMs?653000:f.RangeM).ToArray();}}
+        internal void Gone(Foe f){Next.Enqueue(()=>Unlock(f));}
+        void Unlock(Foe f){
+            int i=Slots.IndexOf(f);
+            if(i<0)return;
+            Slots.RemoveAt(i);
+            if(f==FiresAt)FiresAt=null;
+            if(f!=Target)return;
+            scrambler=web=null;Ordered=false;coasts=true;Selected=null;
+            Activate(Slots.FirstOrDefault()??new Foe{RangeM=RangeM});
+        }
+        static void Paint(Graphics g,Bitmap from,Rectangle part,Point to,Color old,Color fill){
+            Func<int,int,float> k=(a,b)=>(255f-b)/(255f-a);
+            float r=k(old.R,fill.R),gr=k(old.G,fill.G),b2=k(old.B,fill.B);
+            using(var ink=new ImageAttributes()){
+                ink.SetColorMatrix(new ColorMatrix{Matrix00=r,Matrix11=gr,Matrix22=b2,Matrix40=1-r,Matrix41=1-gr,Matrix42=1-b2});
+                g.DrawImage(from,new Rectangle(to,part.Size),part.X,part.Y,part.Width,part.Height,GraphicsUnit.Pixel,ink);
+            }
+        }
+        void Table(Graphics g){
+            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));return;}
+            g.DrawImage(tab,1376,0,544,610);
+            if(NoHeading)g.FillRectangle(Brushes.Black,1376+290,196,60,16);
+            int i=0;
+            foreach(var f in Shown){
+                string look=Now>=f.Goes?"686":Now<f.Comes+SwiftMs?"673":!Out(f)?"676":"678";
+                using(var row=(Bitmap)strips[look].Clone()){
+                    // Another name: the same letters in another order.
+                    if(f.Who>0)using(var r=Graphics.FromImage(row))for(int part=0;part<4;part++)
+                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
+                    int y=firstRow+(int)(i*19.185)-9;
+                    Paint(g,row,new Rectangle(0,0,544,19),new Point(1376,y),row.GetPixel(300,1),f.Paint);
+                    if(look=="678"){
+                        var cell=Part(Near(rowAt,f.RangeM),2);
+                        Paint(g,cell,Distance,new Point(1376+Distance.X,y),cell.GetPixel(300,Distance.Y+2),f.Paint);
+                    }
+                }
+                i++;
+            }
+            if(Window)g.FillRectangle(Brushes.DimGray,1390,firstRow-12,200,120);
+        }
         internal void Choose(Foe f){Next.Enqueue(()=>{Activate(f);Selected=f;});}
         internal void Unlock(){Next.Enqueue(()=>Slots.Clear());}
         internal int Slot {get{return Target==null?0:Math.Max(0,Slots.IndexOf(Target));}}
@@ -100,12 +198,35 @@ namespace EveOS
         static readonly ModuleIcon[] burner=HudProfile.Load().Icons.Where(i=>i.Module=="afterburner").ToArray();
         void Drive(Graphics g){
             var at=HugeHud.SlotCenter("middle-1").Value;
-            double glow=mwd.HasValue?.5+.5*Math.Sin((Now-mwd.Value)/300.0):0;
-            var look=burner[0];
+            Tile(g,burner[0],at,mwd.HasValue?.5+.5*Math.Sin((Now-mwd.Value)/300.0):0);
+        }
+        static void Tile(Graphics g,ModuleIcon look,Point at,double glow){
             for(int i=0;i<81;i++){
                 Func<int,int> c=k=>(int)(look.Idle[3*i+k]+glow*(look.Glow[3*i+k]-look.Idle[3*i+k]));
                 using(var ink=new SolidBrush(Color.FromArgb(c(0),c(1),c(2))))g.FillRectangle(ink,at.X-13+3*(i%9),at.Y-13+3*(i/9),3,3);
             }
+        }
+        // A launcher in upper-1, painted from the profile of the HUD: the picture, the
+        // plate with the charges, the plate of the group, the ring. It has its own
+        // target, as in the client: another active card does not turn it.
+        internal volatile bool Rockets;
+        static readonly ModuleIcon[] rocket=HudProfile.Load().Icons.Where(i=>i.Module=="rocket_launcher").ToArray();
+        internal Foe FiresAt;
+        long firedAt;
+        internal void Fire(){FiresAt=FiresAt==null?Target:null;firedAt=Now;}
+        void Rack(Graphics g){
+            var at=HugeHud.SlotCenter("upper-1").Value;
+            bool on=FiresAt!=null;
+            g.FillRectangle(Brushes.Black,at.X-28,at.Y-26,53,53);
+            double glow=on?.65+.35*Math.Sin((Now-firedAt)/300.0):0;
+            using(var disc=new SolidBrush(on?Color.FromArgb(90+(int)(40*glow),90+(int)(90*glow),90+(int)(105*glow)):Color.FromArgb(51,51,51)))g.FillEllipse(disc,at.X-20,at.Y-20,40,40);
+            Tile(g,rocket[0],at,glow);
+            g.FillRectangle(Brushes.Black,at.X-10,at.Y+7,20,12);
+            using(var font=new Font("Arial",14,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString((40-(on?(Now-firedAt)/3000:0)).ToString(),font,Brushes.White,at.X-10,at.Y+5);
+            using(var grey=new SolidBrush(Color.FromArgb(135,135,135)))g.FillRectangle(grey,at.X-27,at.Y+6,14,14);
+            if(!on)return;
+            using(var white=new Pen(Color.FromArgb(200,205,205),3))g.DrawArc(white,at.X-23,at.Y-23,46,46,-80,60+(Now-firedAt)%3000/12);
+            using(var blue=new SolidBrush(Color.FromArgb(95,195,230)))g.FillRectangle(blue,at.X-3,at.Y-24,7,4);
         }
         // Keep at Range is put together, no recording shows it at this range: the
         // heading and the hint "Keep at Range" under the held key are cut from the
@@ -184,12 +305,28 @@ namespace EveOS
                     if(code==115 && RangeM<10000)web=web??Now;
                 }
             }
+            if(kind=="key.down" && code==112 && !Panel.Held(18) && !Panel.Held(16) && Rockets){
+                what=FiresAt!=null?"F1 off":Target==null?"F1 nobody":Pilots.Contains(Target)?"F1 pilot "+Target.Who:"F1 npc";
+                Fire();
+            }
             // The drone keys of the pilot.
             if(kind=="key.down" && (code==70 || code==82) && Panel.Held(16))what="Shift+"+(char)code;
             if(kind=="button.down" && Panel.Held(17)){
                 // Ctrl and a click on a row lock that enemy.
                 int row=(Panel.Cursor.Y-215)/19;
                 what="Ctrl+row "+row;
+                if(strips!=null){
+                    var f=Shown.ElementAtOrDefault(row);
+                    what="Ctrl+"+(f==null || OtherTab?"nothing":"pilot "+f.Who);
+                    if(f!=null && !OtherTab)Next.Enqueue(()=>{
+                        if(Out(f) && !f.Refuses && Now<f.Goes && !Slots.Contains(f))timed.Add(new KeyValuePair<long,Action>(Now+LockMs,()=>{
+                            if(Now>=f.Goes)return;
+                            bool first=Slots.Count==0;
+                            Slots.Add(f);
+                            if(first){if(Target==null){Target=f;RangeM=f.RangeM;}else Activate(f);Selected=f;}
+                        }));
+                    });
+                }else
                 Next.Enqueue(()=>{
                     var f=Rows.OrderBy(x=>x.RangeM).ElementAtOrDefault(row);
                     if(f==null || Slots.Contains(f))return;
@@ -201,7 +338,9 @@ namespace EveOS
             else if(kind=="button.down"){
                 var c=Panel.Cursor;
                 bool card=Math.Abs(c.X-Portrait.X+88*Slot)<12 && Math.Abs(c.Y-Portrait.Y)<12;
-                what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":"nothing");
+                int other=Math.Abs(c.Y-Portrait.Y)<12?(Portrait.X-c.X+44)/88:-1;
+                what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":other>=0 && other<Slots.Count?"other "+other:"nothing");
+                if(what.StartsWith("+other") && !Stuck)Next.Enqueue(()=>{Activate(Slots[other]);Selected=Slots[other];});
                 if((what=="W+card" || what=="E+card") && Locked && Obeys){Ordered=true;keeping=what=="E+card";captionEnds=null;Selected=Target;}
             }
             if(what!=null)lock(Log)Log.Add(new KeyValuePair<long,string>(Now,what));
@@ -220,6 +359,8 @@ namespace EveOS
             if(mwd.HasValue && now-mwd>MwdMs)mwd=null;
             Action change;
             while(Next.TryDequeue(out change))change();
+            foreach(var t in timed.Where(t=>now>=t.Key).ToArray()){timed.Remove(t);t.Value();}
+            foreach(var f in Pilots.Where(f=>now>=f.Goes))Unlock(f);
             if(later.Value!=null && now>=later.Key){later.Value();later=new KeyValuePair<long,Action>();}
             if(now>=gapEnds){Slots.RemoveAll(x=>x==null);gapEnds=null;}
             if(now>=captionEnds){Ordered=false;coasts=true;captionEnds=null;}
@@ -264,12 +405,12 @@ namespace EveOS
                 g.Clear(Color.Black);
                 // 1140: the table with the enemy in front, one card. 550: before the lock.
                 Put(g,Locked?1140:550,2,new Rectangle(0,0,544,610));
-                if(Target!=null)Pack(g,board,spoil);
+                if(Target!=null || strips!=null)Pack(g,board,spoil);
                 else{
                     Put(g,Near(rowAt,RangeM),2,Distance);
                     Put(g,Near(radialAt,-ClosingMps),2,Speeds);
                 }
-                if(Locked && Target==null){
+                if(Locked && Target==null && strips==null){
                     if(cards==null)Put(g,Near(cardAt,RangeM),2,CardText);
                     else g.DrawImage(web.HasValue || scrambler.HasValue?Strip(cards[1],Near(webbed,RangeM)):Strip(cards[0],Near(scavenger,RangeM)),new Rectangle(1420,0,100,140),480,0,100,140,GraphicsUnit.Pixel);
                     // The client draws a working module right below the distance.
@@ -301,6 +442,7 @@ namespace EveOS
                 if(TooltipStays || Tooltip && rack.Contains(Panel.Cursor))Explain(g);
                 Put(g,Phase(mwd,1151,1178),3,Icon(1));
                 if(Afterburner)Drive(g);
+                if(Rockets)Rack(g);
                 Put(g,Phase(scrambler,641,652),3,Icon(2));
                 Put(g,Phase(web,630,652),3,Icon(4));
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);
@@ -311,10 +453,11 @@ namespace EveOS
         }
         // Sorted by distance, as the table of the operator is.
         void Pack(Graphics g,Bitmap board,string spoil){
-            Target.RangeM=RangeM;
+            if(Target!=null)Target.RangeM=RangeM;
+            if(strips!=null)Table(g);
             int i=0;
             var rows=Rows.OrderBy(f=>f.RangeM).ToArray();
-            g.FillRectangle(Brushes.Black,1376,215,544,19*rows.Length);
+            if(strips==null)g.FillRectangle(Brushes.Black,1376,215,544,19*rows.Length);
             foreach(var f in rows.Skip(spoil=="fewer"?1:0)){
                 Put(g,1140,2,new Rectangle(0,215,544,19),0,19*i);
                 Put(g,Near(rowAt,f.RangeM),2,Distance,0,19*i);

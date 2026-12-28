@@ -59,6 +59,7 @@ namespace EveOS
             catch(Exception e){return No("Чертёж не прочитан: "+e.Message);}
             var no=BlueprintCheck.Refusals(b,ship);
             if(no.Length>0)return No("Чертёж не принят:\r\n"+String.Join("\r\n",no.Select(x=>"- "+BlueprintWords.Refuse(x))));
+            if(b.Ambush!=null)return No("Чертёж ставит засаду (ambush), а в показе рефлекс цели не захватывает. Засада открыта только в режиме «Бой с рефлексом».");
             if(BlueprintFlight.Danger(b).Length==0)return No("В чертеже нет сообщения о щите, а по нему показ останавливается.");
             try{keys=PilotChannel.ProfileKeys(PilotProfile.Load());}
             catch(Exception e){return No("Раскладка клавиш не прочитана: "+e.Message);}
