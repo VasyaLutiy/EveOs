@@ -98,13 +98,16 @@ namespace EveOS.Starter
             string today=DateTime.Today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
             string week=DateTime.Today.AddDays(-6).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
             return new[] {
-                new Runner("pilot","Start-Astra-Mouse","Новая сессия","Чистый диалог с Малой в EveElite. Диагностика включена. Пилот получает доступ к управлению EVE и ждёт поручения. «Бой с рефлексом» на всю сессию разрешает рефлексу вести корабль по чертежу, когда Малая его поручит.",
+                new Runner("pilot","Start-Astra-Mouse","Новая сессия","Чистый диалог с Малой в EveElite. Диагностика включена. Пилот получает доступ к управлению EVE и ждёт поручения. «Бой с рефлексом» на всю сессию разрешает рефлексу вести корабль по чертежу, когда Малая его поручит. EveOS будит Малую сообщениями о враге и о выходе из варпа. «Прежний запуск» работает без них.",
                     Run("Обычный полёт","--debug","--debug check"),
                     Run("Бой с рефлексом","--debug --blueprint","--debug --blueprint check"),
+                    Run("Обычный полёт  ·  прежний запуск","--debug --direct","--debug --direct check"),
+                    Run("Бой с рефлексом  ·  прежний запуск","--debug --blueprint --direct","--debug --blueprint --direct check"),
                     Run("Shadow 03  ·  профиль наблюдения","--debug --shadow-03","--debug --shadow-03 check"),
                     Run("Motion 11D-2  ·  Huge HUD","--debug --motion-11d-2","--debug --motion-11d-2 check")),
                 new Runner("pilot","Resume-Astra-Mouse","Продолжить сессию","Открывает закреплённый диалог Малой с доступом к EVE. Разовые испытания задают пределы делегирования. На Huge активный рефлекс недоступен.",
                     Run("С диагностикой","--debug","--debug check"),Run("Без диагностики"),
+                    Run("Прежний запуск","--debug --direct","--debug --direct check"),
                     Trial("Combat15","Одна цель  ·  15 с"),Trial("Combat120","Одна цель  ·  120 с"),
                     Trial("PvE120","Группа NPC  ·  120 с"),Trial("Combat15+MWD","Одна цель + MWD  ·  15 с"),
                     Trial("Combat120+MWD","Одна цель + MWD  ·  120 с"),Trial("PvE120+MWD","Группа NPC + MWD  ·  120 с")),
