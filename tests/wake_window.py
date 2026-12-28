@@ -76,7 +76,7 @@ class Console:
             raise ctypes.WinError(ctypes.get_last_error())
         k.CloseHandle(here)
         k.CloseHandle(there)
-        self.process, self.pid, self.raw, self.open, self.allowed = info.process, info.pid, b'', True, set()
+        self.process, self.pid, self.raw, self.open = info.process, info.pid, b'', True
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -277,23 +277,6 @@ class Bench:
         self.consoles.append(c)
         return c
 
-    def allow(self, console, seen, seconds):
-        """Waits like until and lets every tool run for this session when Codex asks.
-        A resumed window asks, the launcher approves the tools only of a new one."""
-        asked = set()
-
-        def look():
-            new = set(re.findall(r'run tool "(\w+)"\?', re.sub(r'\s+', ' ', console.text()))) - asked - console.allowed
-            if new:
-                asked.update(new)
-                console.allowed.update(new)
-                time.sleep(.5)
-                console.write('2')
-                time.sleep(.3)
-                console.write('\r')
-            return seen()
-        return until(look, seconds), sorted(asked)
-
     def lines(self, step=None):
         rows = [json.loads(x) for f in glob.glob(self.log + r'\wake-*.jsonl') for x in open(f, encoding='utf-8')]
         return [x for x in rows if step is None or x['step'] == step]
@@ -368,7 +351,7 @@ def main(record, first, last):
             code, calls, _ = b.launcher(again, '--debug', *(['--blueprint'] if fight else []), '--direct')
             r = resumed[fight] = calls[-1]
             check('resume launcher, ' + ('fight with the reflex' if fight else 'ordinary'), code == 0 and len(calls) == 1 and r[0] == 'resume' and r[-1] == PINNED and
-                  r[r.index('--sandbox') + 1] == 'read-only' and [x for x in r if 'blueprint' in x] == [x for x in r if fight and x.startswith('mcp_servers.eveos_mouse.args=')], '%d arguments' % len(r))
+                  r[r.index('--sandbox') + 1] == 'read-only' and [x for x in r if '--blueprint' in x] == [x for x in r if fight and x.startswith('mcp_servers.eveos_mouse.args=')], '%d arguments' % len(r))
         for name, args, env in (('an old trial', ['--blueprint', '--reflex-Combat15'], {}), ('an old trial first', ['--reflex-PvE120+MWD', '--blueprint'], {}),
                                 ('a mission', ['--blueprint', '--shadow-03'], {}), ('the engineering session', ['--blueprint'], {'EVEOS_THREAD': PINNED})):
             code, calls, _ = b.launcher(again, '--debug', *args, **env)
@@ -488,7 +471,7 @@ def main(record, first, last):
         c.say('BIND')
         got = until(lambda: b.model.first('BIND', t), 25)
         check('resume: the same thread', got and 'HELLO' in json.dumps(got[1]['input']) and b.context()[-1]['effort'] == 'low', '' if got else c.text()[-600:])
-        b.allow(c, lambda: len(b.lines('bound')) > 2, 15)
+        until(lambda: len(b.lines('bound')) > 2, 15)
         now = b.context()[-1]['sandbox_policy']
         check('resume: narrowed like the direct launch', now['type'] == 'read-only', '%s before' % had['type'])
         time.sleep(4)
@@ -497,10 +480,9 @@ def main(record, first, last):
         def fight():
             t = time.time()
             c.say('FIGHT')
-            m, asked = b.allow(c, lambda: next((m for at, x in b.model.asked if at >= t for m in [re.search(r'FIGHT (input=\w+ start=\w+) END', json.dumps(x['input'][-3:]))] if m), None), 25)
-            return m[1] if m else c.text()[-600:], asked
-        got, asked = fight()
-        check('resume: Codex asks before the first use, as for any tool', asked == ['combat_blueprint'], asked)
+            m = until(lambda: next((m for at, x in b.model.asked if at >= t for m in [re.search(r'FIGHT (input=\w+ start=\w+) END', json.dumps(x['input'][-3:]))] if m), None), 25)
+            return m[1] if m else c.text()[-600:]
+        got = fight()
         check('resume in the mode of the fight: open', got == 'input=open start=blueprint_refused', got)
         check('the fight changes no rights', b.context()[-1]['sandbox_policy'] == now)
         b.play(False)
@@ -511,7 +493,8 @@ def main(record, first, last):
         c = b.window(closed)
         until(lambda: b'gpt-6.3-astra' in c.raw, 25)
         time.sleep(3)
-        got, _ = fight()
+        got = fight()
+        check('resume: no question from Codex', 'MCP server to run tool' not in re.sub(r'\s+', ' ', ''.join(x.text() for x in b.consoles)))
         same = b.model.first('FIGHT', t)
         check('the same chat resumed without the mode: closed', got == 'input=closed start=input_closed' and same and 'input=open' in json.dumps(same[1]['input']), got)
         check('no other refusal, no token in the log', len(b.lines('refused')) == 1 and '"token' not in json.dumps(b.lines()).lower(), sorted(set(x['step'] for x in b.lines())))
