@@ -5,6 +5,9 @@ using System.Linq;
 using Header=EveOS.HugeOverview.Header;
 
 namespace EveOS {
+    // What the client draws around the icon of a row while we lock that ship (#160).
+    // Begun: four light corners run in and out. Done: two arrows point at it.
+    internal enum OurLock {Unread,None,Begun,Done}
     internal sealed class PilotRow {
         // What the client paints the row with. Null: no entry of the data file fits.
         internal RowColour Colour;
@@ -19,6 +22,7 @@ namespace EveOS {
         internal bool? Closer;
         // The picture of the name. It is never read, only compared.
         internal double[] Name;
+        internal OurLock Lock;
         // Each colour once, as the pilot is told.
         internal static string Colours(IEnumerable<PilotRow> rows){return AttackProfile.Tell(rows.Where(r=>r.Colour!=null).Select(r=>r.Colour).Distinct());}
     }
@@ -201,7 +205,7 @@ namespace EveOS {
                 var v=ReadSpeed(b,speed,y,fill.G);
                 var r=ReadSpeed(b,radial,y,fill.G);
                 var t=transversal==null?new CellSpeed():ReadSpeed(b,transversal,y,fill.G);
-                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),
+                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),Lock=LockMark(b,y,fill.B),
                     Contact=new OverviewContact{Row=y,Hostile=enemy,PlayerOutline=true,Distance=distance,Velocity=v.Value,Radial=r.Value,Transversal=t.Value,
                         // The highlight of the chosen row makes a painted one lighter.
                         Selected=chosen || colour==null && fill.B-fill.R>12 && fill.G-fill.R>8,
@@ -239,6 +243,38 @@ namespace EveOS {
         static OverviewContact[] PilotContacts(Bitmap panel,out Header layout){
             var rows=PilotRows(panel,out layout);
             return rows==null || rows.All(r=>!r.Enemy) && rows.Any(r=>r.Colour==null)?null:rows.Select(r=>r.Contact).ToArray();
+        }
+        // The corners are grey and half transparent, so they are read in blue, where
+        // the red and the yellow corners of his own aim at us are dark, and so is
+        // the orange tag that may cover one of the four. On the recordings of 27 and
+        // 28 December they were there on each of the 69 pictures of eight locks, two
+        // of them on pilots, and around no ship that nobody was locking. Five clicks
+        // that the client refused showed them too, each on a single picture.
+        const int IconX=22,CornerInk=25,ArrowInk=110;
+        static OurLock LockMark(Raster b,int row,int fill){
+            if(!Even(b,36,95,row,b.G(38,row-7)))return OurLock.Unread;
+            Func<int,int,int> ink=(x,y)=>x<0 || y<0 || x>=b.w || y>=b.h?0:(b.p[y*b.w+x]&255)-fill;
+            for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                int cx=IconX+dx,cy=row+dy;
+                for(int k=3;k<=8;k++){
+                    int seen=0;
+                    foreach(int sx in new[]{-1,1})foreach(int sy in new[]{-1,1}){
+                        int along=0,down=0;
+                        for(int i=k;i<k+4;i++){
+                            along+=Math.Max(ink(cx+sx*i,cy+sy*k),ink(cx+sx*i,cy+sy*(k+1)));
+                            down+=Math.Max(ink(cx+sx*k,cy+sy*i),ink(cx+sx*(k+1),cy+sy*i));
+                        }
+                        // The hull of a larger ship runs on where a corner has its gaps.
+                        int gap=Math.Max(ink(cx+sx*(k+3),cy+sy*(k+3)),Math.Max(ink(cx,cy+sy*(k+2)),ink(cx,cy+sy*(k+3))));
+                        int arm=Math.Min(along,down);
+                        if(arm>=4*CornerInk && gap*16<arm)seen++;
+                    }
+                    if(seen>=3)return OurLock.Begun;
+                }
+                // The tips of both arrows and the ends of their wings.
+                if(new[]{-1,1}.All(s=>new[]{new Point(4,0),new Point(5,-1),new Point(5,1),new Point(6,-2)}.All(p=>ink(cx+s*p.X,cy+p.Y)>=ArrowInk)))return OurLock.Done;
+            }
+            return OurLock.None;
         }
         // The lines above and below the text, all along the row.
         static Color RowFill(Raster b,int row){

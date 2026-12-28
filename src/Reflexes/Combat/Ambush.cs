@@ -12,6 +12,11 @@ namespace EveOS {
     // distance, he is a quarter nearer than last time, or the lock we had is
     // gone. Without a new one nothing is clicked again, and three attempts in a
     // row that brought no card end it for this pilot.
+    //
+    // A ship that has just left warp cannot be locked for a while (#160). As long
+    // as that may last the same attempt is repeated, but only when the client
+    // shows that no lock is under way. When it does not show it, one click more
+    // after the wait for the card.
     sealed class Ambush {
         internal enum Phase {Watch,Locking,Held}
         internal sealed class Step {
@@ -23,6 +28,19 @@ namespace EveOS {
         // The client locks a frigate in a few seconds and a slow ship later.
         internal const int LockMs=10000;
         internal const int Tries=3;
+        // "a hidden 10 second timer, during which it is invulnerable and cannot be
+        // targeted", https://wiki.eveuniversity.org/Timers. He ends it himself when
+        // he moves or locks. Late: his end of warp is seen from picture to picture.
+        internal const int ShieldMs=10000;
+        const int LateMs=3000;
+        // The client marks a lock at once. So long after a click, or after the last
+        // mark, a picture without one counts, and two of them are needed.
+        const int MarkMs=500,Bare=2;
+        // Between two clicks of one attempt, and how many it may have.
+        const int AgainMs=1500;
+        internal const int Repeats=8;
+        // A lock on its way is waited for longer. Not for ever: it may be misread.
+        const int SlowMs=30000;
         const int Misses=5;
         // A row that is hidden for a moment is no sign that he left.
         const int GoneMs=1500;
@@ -43,6 +61,8 @@ namespace EveOS {
             internal long FreeAt;
             internal int? M;
             internal bool Lost;
+            // The last click came while he may still have been protected.
+            internal bool Early;
         }
         sealed class Border {internal bool Inside;internal int Entered;}
         readonly Dictionary<int,Tried> tried=new Dictionary<int,Tried>();
@@ -59,10 +79,14 @@ namespace EveOS {
         int cards,slot,idle,clicks,fewer,more,odd,fits,fitting;
         int? seen;
         long lockedAt,clickedAt,seekAt=-1,cardAt;
+        // Since the last click: the last sight of the mark, pictures without it.
+        long markAt;
+        int bare,repeats;
         int? cardM;
         // Only this place is told to the rules, whatever stands in the others.
         TargetCard card;
         bool active,unread;
+        long lookAt;
 
         // Only colours the active profile attacks may be named, see Refuse.
         internal Ambush(Blueprint b,AttackProfile profile){
@@ -96,7 +120,7 @@ namespace EveOS {
                 }
             }
             seen=rows==null?(int?)null:rows.Count(r=>r.Enemy);
-            unread=rows==null;
+            unread=rows==null;lookAt=at;
             foreach(var p in pilots.All.Where(p=>p.SeenAt==at)){
                 Border b;
                 if(!borders.TryGetValue(p.Ref,out b))borders[p.Ref]=b=new Border();
@@ -113,11 +137,23 @@ namespace EveOS {
         string Reason(PilotTracks.Pilot p){
             Tried t;
             if(!tried.TryGetValue(p.Ref,out t))return p.Flight==PilotTracks.Flight.Landed?"landed":"here";
-            return t.Count>=Tries?null:t.Missed>0?"not_clicked":t.Lost?"lock_lost":p.FreeAt!=t.FreeAt?"landed":
+            return t.Count>=Tries?null:t.Early && p.FreeAt==t.FreeAt && !Shielded(p,lookAt) && !Marked(p)?"protected":t.Missed>0?"not_clicked":t.Lost?"lock_lost":p.FreeAt!=t.FreeAt?"landed":
                 borders[p.Ref].Entered!=t.Entered?"came_near":p.Row.Contact.Distance<=t.M*.75?"nearer":null;
+        }
+        // Known by his own speed, or he was here before the first look.
+        static bool Shielded(PilotTracks.Pilot p,long at){return at-p.FreeAt<ShieldMs;}
+        static bool Marked(PilotTracks.Pilot p){return p.Row.Lock==OurLock.Begun || p.Row.Lock==OurLock.Done;}
+        // The same attempt once more, after See: nothing shows a lock on its way.
+        internal bool Again(long at){
+            return Now==Phase.Locking && bare>=Bare && repeats<Repeats && at-lockedAt>=AgainMs && at-Prey.FreeAt<ShieldMs+LateMs &&
+                Prey.SeenAt==at && Prey.Free && Prey.Row.Lock==OurLock.None && Prey.Row.Contact.Distance<=plan.WithinM;
         }
         // Whom to click on this very look, else null and Waits tells why.
         internal PilotTracks.Pilot Aim(string blind,long at){
+            if(Now==Phase.Locking && Again(at)){
+                Waits=blind??(seen>most?"more_enemies":"lock_not_begun");
+                return Waits=="lock_not_begun"?Prey:null;
+            }
             if(Now!=Phase.Watch)return null;
             var here=pilots.All.Where(p=>p.SeenAt==at && Wanted(p)).ToArray();
             var near=here.Where(p=>p.Row.Contact.Distance<=plan.WithinM).ToArray();
@@ -135,15 +171,20 @@ namespace EveOS {
         }
         // The button went down on his row.
         internal void Clicked(PilotTracks.Pilot p,int count,long at){
-            string why=Reason(p);
+            bool again=Now==Phase.Locking;
+            string why=again?"again":Reason(p);
             Tried t;
             if(!tried.TryGetValue(p.Ref,out t))tried[p.Ref]=t=new Tried();
-            t.Count++;t.Missed=0;t.Lost=false;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
+            repeats=again?repeats+1:0;bare=0;markAt=at;t.Early=Shielded(p,at);
+            if(!again)t.Count++;
+            t.Missed=0;t.Lost=false;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
             Prey=p;cards=count;fewer=0;lockedAt=at;Now=Phase.Locking;Waits="locking";Released=false;
             Tell("click",p,at,why);
         }
         // Nothing was clicked: his row had moved, or the gesture was cut short.
         internal void Missed(PilotTracks.Pilot p,string why,long at){
+            // The attempt before it goes on.
+            if(Now==Phase.Locking){bare=0;markAt=at;Waits="locking";Tell("not_clicked",p,at,why);return;}
             Tried t;
             if(!tried.TryGetValue(p.Ref,out t))tried[p.Ref]=t=new Tried{FreeAt=p.FreeAt,Entered=borders[p.Ref].Entered,M=p.Row.Contact.Distance};
             Waits="not_clicked";
@@ -170,7 +211,12 @@ namespace EveOS {
         }
         void Await(TargetCard[] now,bool hidden,long at){
             if(Away(at)){Give("left",at);return;}
-            if(at-lockedAt>=LockMs){Give("no_card",at);return;}
+            if(Prey.SeenAt==at && Prey.Row.Lock==OurLock.Begun)markAt=at;
+            if(at-markAt>=LockMs || at-lockedAt>=SlowMs){Give("no_card",at);return;}
+            Waits="locking";
+            // Without his row, its mark and the cards nothing is known.
+            bool none=!hidden && now.Length==cards && Prey.SeenAt==at && Prey.Row.Lock==OurLock.None && at-markAt>=MarkMs;
+            bare=none?bare+1:0;
             if(hidden)return;
             // One of the old ones is gone, the others moved up.
             fewer=now.Length<cards?fewer+1:0;
@@ -182,7 +228,7 @@ namespace EveOS {
             if(fresh.Any(c=>c.Covered || !c.Distance.HasValue))return;
             var his=fresh.Where(c=>Math.Abs(c.Distance.Value-m.Value)<=CardM).ToArray();
             if(his.Length!=1)return;
-            tried[Prey.Ref].Count=0;
+            tried[Prey.Ref].Count=0;tried[Prey.Ref].Early=false;
             Now=Phase.Held;cards=now.Length;active=false;odd=0;seekAt=-1;
             Take(his[0],at);
             Tell("card",Prey,at);
@@ -279,7 +325,7 @@ namespace EveOS {
             {"tried","захват не подтвердился, для новой попытки нужен новый повод"},{"more_enemies","врагов больше, чем разрешает чертёж"},
             {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок или поверх стоит окно"},{"cursor_over_table","мышь стоит над Overview, убери её на космос"},
             {"cards_unread","карточки целей не читаются"},{"no_free_place","все места для карточек заняты"},{"cards_changing","карточки целей меняются"},{"late_frame","кадр устарел, беру новый"},
-            {"capture_failed","кадр не получен"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно"},{"locking","захват нажат, жду карточку"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
+            {"capture_failed","кадр не получен"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно"},{"locking","захват нажат, жду карточку"},{"lock_not_begun","захват не начался, враг может быть ещё под защитой после варпа, повторяю"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
             {"active_card_unread","не видно, какая карточка активна"},{"target_unproven","карточки сдвинулись, ищу его карточку"}};
         // What the operator may do while nobody is there. It only pauses the ambush.
         static readonly Dictionary<string,string> hands=new Dictionary<string,string>{
@@ -295,6 +341,7 @@ namespace EveOS {
             {"left","ушёл до захвата"},{"lost","захвата больше нет, жду дальше"},{"same","нашёл его карточку на новом месте"}};
         static readonly Dictionary<string,string> details=new Dictionary<string,string>{
             {"already_here","уже был здесь"},{"landed","повод: вышел из варпа"},{"here","повод: он здесь"},{"came_near","повод: подошёл снова"},{"nearer","повод: стал ближе"},{"lock_lost","повод: прежний захват пропал"},
+            {"again","захват не начался, повторяю"},{"protected","повод: защита после варпа кончилась"},{"lock_began","захват уже идёт"},
             {"row_changed","строка сменила место"},{"by_itself","сделал клиент"},{"by_click","после клика"},{"card_gone","карточка пропала"},{"he_left","его нет на вкладке"},{"unproven","не видно, какая карточка его"}};
         internal static string Say(Ambush.Step s){
             string detail;

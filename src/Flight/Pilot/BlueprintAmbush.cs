@@ -155,7 +155,7 @@ namespace EveOS
                 bool sent=false,clicked=false;
                 sent=Hands(()=>{
                     channel.UnderKey(full=>{
-                        refused=Moved(full,prey);
+                        refused=Moved(full,prey,ambush.Now==Ambush.Phase.Locking);
                         if(refused!=null)throw new InvalidOperationException(refused);
                     });
                     try{clicked=Send(s,"shortcut",new Map{{"command","lock_target"},{"x",at.X},{"y",at.Y},{"modifierLeadMs",50}},at,ref refused);}
@@ -171,12 +171,13 @@ namespace EveOS
         // Under the key, right before the button. The table may be sorted anew
         // since the frame. Only a sign against it stops the click: the mouse is
         // over the row by now, and what that changes is no news.
-        static string Moved(Bitmap full,PilotTracks.Pilot prey){
+        // again: a lock that has begun meanwhile must not be touched.
+        static string Moved(Bitmap full,PilotTracks.Pilot prey,bool again){
             using(var panel=full.Clone(ChaseSight.PanelArea,full.PixelFormat)){
                 var rows=Table(panel);
                 if(rows==null)return null;
                 var same=rows.OrderByDescending(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)).FirstOrDefault(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)>=PilotTracks.SameName);
-                if(same!=null)return Math.Abs(same.Contact.Row-prey.Row.Contact.Row)>3?"row_changed":null;
+                if(same!=null)return Math.Abs(same.Contact.Row-prey.Row.Contact.Row)>3?"row_changed":again && same.Lock!=OurLock.None?"lock_began":null;
                 return rows.Any(r=>Math.Abs(r.Contact.Row-prey.Row.Contact.Row)<=3)?"row_changed":null;
             }
         }
@@ -214,6 +215,8 @@ namespace EveOS
             using(var part=full.Clone(HugePanelReader.CardArea,full.PixelFormat))
                 if(!ambush.Holds(HugePanelReader.ReadCardArea(part)))throw new InvalidOperationException("other_card_active");
         }
+        // He is out of warp and the client locks him not yet (#160).
+        void Again(Shot shot){if(calm==null && order==null && ambush.Again(shot.At))Strike();}
         // Another card is active, so the client would fire at somebody else.
         void Pick(Shot shot){
             var card=ambush.Pick(shot.At);
