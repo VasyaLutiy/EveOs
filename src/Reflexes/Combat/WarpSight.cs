@@ -93,14 +93,16 @@ namespace EveOS {
             for(int k=0;k<p.Length;k++){double u=p[k]-mp,v=q[k]-mq;pp+=u*u;qq+=v*v;pq+=u*v;}
             return pp*qq>1 && pq/Math.Sqrt(pp*qq)>=.90;
         }
-        // Rows of the open tab, null when no known table is there.
-        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table){
-            table=null;
+        // Rows of the open tab, null when no known table is there. pilots: the
+        // rows of the table with the heading Militia, where a side is a colour.
+        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots){
+            table=null;pilots=null;
             if(!Ready)return null;
             int? km,dx;
             HugeOverview.Header layout;
             var rows=Rows(panel,out km,out dx,MotionReaderVersion,out layout);
-            if(rows!=null)table=new Rectangle(layout.Left,layout.Row,1,1);
+            if(rows==null)pilots=PilotRows(panel,out layout);
+            if(rows!=null || pilots!=null)table=new Rectangle(layout.Left,layout.Row,1,1);
             return rows;
         }
     }
