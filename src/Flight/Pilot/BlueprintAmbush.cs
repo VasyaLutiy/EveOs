@@ -142,13 +142,13 @@ namespace EveOS
         // click belong to one fresh frame of the session.
         bool Attack(){
             using(var s=new Shot()){
-                if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return false;}
+                if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return Unclicked();}
                 ambush.Observe(Table(s.Panel),s.At);
                 // The ship may be gone since the last full picture.
                 var prey=ambush.Aim(Blind()??(vessel.Look(s.Ship)?null:"ship_unseen")??calm,s.At);
                 var now=HugePanelReader.ReadCardArea(s.Cards);
-                if(prey==null || !ambush.Room(now,cardsBefore))return false;
-                if(clock.ElapsedMilliseconds-s.At>CardManeuver.FreshMs){ambush.Aim("late_frame",s.At);return false;}
+                if(prey==null || !ambush.Room(now,cardsBefore))return Unclicked();
+                if(clock.ElapsedMilliseconds-s.At>CardManeuver.FreshMs){ambush.Aim("late_frame",s.At);return Unclicked();}
                 // The distance was read right there, so nothing covers this place.
                 var at=new Point(ChaseSight.PanelArea.X+62,prey.Row.Contact.Row);
                 string refused=null;
@@ -162,24 +162,35 @@ namespace EveOS
                     finally{channel.UnderKey(null);}
                 },at);
                 if(sent)Gestures++;
+                unclicked=null;
                 if(clicked)ambush.Clicked(prey,now.Length,lastAt);
                 else ambush.Missed(prey,refused,lastAt);
                 files.Line(new {type="strike",n=Keep(s),utc=ChaseWriter.Stamp(s.Utc),x=at.X,y=at.Y,cards=now.Length,clicked,refused,ms=clock.ElapsedMilliseconds-s.At});
                 return clicked;
             }
         }
+        // The quick look saw the time, the picture of the click did not agree. Each
+        // reason once, until a gesture was begun.
+        string unclicked;
+        bool Unclicked(){
+            string why=ambush.Waits;
+            if(why==null || why==unclicked)return false;
+            unclicked=why;
+            string text="Клик по строке не сделан: "+AmbushWords.Wait(why);
+            Report.Step(clock.ElapsedMilliseconds,text);
+            files.Line(new {type="unclicked",utc=ChaseWriter.Stamp(DateTime.UtcNow),reason=why});
+            return false;
+        }
         // Under the key, right before the button. The table may be sorted anew
         // since the frame. Only a sign against it stops the click: the mouse is
         // over the row by now, and what that changes is no news.
         // again: a lock that has begun meanwhile must not be touched.
         static string Moved(Bitmap full,PilotTracks.Pilot prey,bool again){
-            using(var panel=full.Clone(ChaseSight.PanelArea,full.PixelFormat)){
-                var rows=Table(panel);
-                if(rows==null)return null;
-                var same=rows.OrderByDescending(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)).FirstOrDefault(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)>=PilotTracks.SameName);
-                if(same!=null)return Math.Abs(same.Contact.Row-prey.Row.Contact.Row)>3?"row_changed":again && same.Lock!=OurLock.None?"lock_began":null;
-                return rows.Any(r=>Math.Abs(r.Contact.Row-prey.Row.Contact.Row)<=3)?"row_changed":null;
-            }
+            var rows=Seated(full);
+            if(rows==null)return null;
+            var same=rows.OrderByDescending(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)).FirstOrDefault(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)>=PilotTracks.SameName);
+            if(same!=null)return Math.Abs(same.Contact.Row-prey.Row.Contact.Row)>3?"row_changed":again && same.Lock!=OurLock.None?"lock_began":null;
+            return rows.Any(r=>Math.Abs(r.Contact.Row-prey.Row.Contact.Row)<=3)?"row_changed":null;
         }
         // True when the button went down. What it did is told by later pictures.
         bool Send(Shot s,string tool,Map args,Point at,ref string refused){
@@ -212,8 +223,13 @@ namespace EveOS
         }
         // Right before the key of a module that works on the target.
         void Aimed(Bitmap full){
-            using(var part=full.Clone(HugePanelReader.CardArea,full.PixelFormat))
-                if(!ambush.Holds(HugePanelReader.ReadCardArea(part)))throw new InvalidOperationException("other_card_active");
+            using(var part=full.Clone(HugePanelReader.CardArea,full.PixelFormat)){
+                string no=ambush.Holds(HugePanelReader.ReadCardArea(part),()=>Seated(full),clock.ElapsedMilliseconds);
+                if(no!=null)throw new InvalidOperationException(no);
+            }
+        }
+        static PilotRow[] Seated(Bitmap full){
+            using(var panel=full.Clone(ChaseSight.PanelArea,full.PixelFormat))return Table(panel);
         }
         // He is out of warp and the client locks him not yet (#160).
         void Again(Shot shot){if(calm==null && order==null && ambush.Again(shot.At))Strike();}
