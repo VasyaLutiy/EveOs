@@ -444,7 +444,8 @@ namespace EveOS
                 var rest=args.Skip(1).ToArray();
                 return args[0]==CodexHost.Flag?CodexHost.Run(rest):CodexHost.Check(rest);
             }
-            if(args.Length==5 && args[0]=="--bench")return Bench(args[1],int.Parse(args[2]),int.Parse(args[3]),args[4]);
+            if((args.Length==5 || args.Length==6 && args[5]=="--blueprint") && args[0]=="--bench")
+                return Bench(args[1],int.Parse(args[2]),int.Parse(args[3]),args[4],args.Length==6);
 
             Temp=Path.Combine(Path.GetTempPath(),"wake-"+Guid.NewGuid().ToString("N"));
             WakeLog.Folder=Path.Combine(Temp,"Logs");
@@ -475,7 +476,7 @@ namespace EveOS
 
         // The tools of the pilot on the virtual client, inside the real Codex. The
         // eyes get a recording, it plays once the file "go" exists. No desktop.
-        static int Bench(string record,int from,int to,string go){
+        static int Bench(string record,int from,int to,string go,bool fight){
             WakeLog.Folder=Path.GetDirectoryName(go);
             var play=ChaseSight.Recording(record).Where(f=>f.N>=from && f.N<=to).Where(Whole).ToArray();
             Stopwatch t=null;
@@ -488,7 +489,7 @@ namespace EveOS
             client.Hand(1200,300);
             var keys=new PilotRuntime(PilotProfile.Load(null),new[]{"Alt+C","Alt+P","Ctrl+D"},new[]{"Ctrl"},true);
             PilotRuntime.ConfigureDirect(keys);
-            var server=new Server("mouse",new Session("mouse",client,true,keys.Keys,true));
+            var server=new Server("mouse",new Session("mouse",client,true,keys.Keys,true)){FightOpen=fight,FightRoot=WakeLog.Folder};
             client.AfterEffect=(kind,code)=>File.AppendAllText(go+".effects",DateTime.UtcNow.ToString("o")+" "+kind+" "+code+"\n");
             server.Run();
             return 0;

@@ -360,6 +360,8 @@ namespace EveOS.Starter
                 Tuple.Create("Start-Astra-Mouse",new Choice("","--debug check",null,true,""),0),
                 Tuple.Create("Start-Astra-Mouse",new Choice("","--unknown",null,true,""),2),
                 Tuple.Create("Resume-Astra-Mouse",new Choice("","--fresh --unknown",null,true,""),2),
+                // The fight by a blueprint never mixes with the old trials.
+                Tuple.Create("Resume-Astra-Mouse",new Choice("","--fresh --debug --blueprint --reflex-Combat15",null,true,""),2),
                 Tuple.Create("Run-Flight",new Choice("","--unknown",null,true,""),2)}) {
                 var source=all.Single(x=>x.Name==row.Item1);
                 var item=new Runner(source.Group,source.Name,"","",row.Item2);

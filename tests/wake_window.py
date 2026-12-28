@@ -76,7 +76,7 @@ class Console:
             raise ctypes.WinError(ctypes.get_last_error())
         k.CloseHandle(here)
         k.CloseHandle(there)
-        self.process, self.pid, self.raw, self.open = info.process, info.pid, b'', True
+        self.process, self.pid, self.raw, self.open, self.allowed = info.process, info.pid, b'', True, set()
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -133,7 +133,13 @@ for(let i=0;i<3;i++){
  text("GESTURE "+i+" completed="+r.holdCompleted+" released="+r.releaseSucceeded+" held="+r.heldMs+" status="+r.status+" "+(r.reason||""));
 }'''
 
-SCRIPTS = {'HELLO': 'text("TOOLS "+ALL_TOOLS.map(t=>t.name).sort().join(" ")+" END")', 'FLY': GESTURE,
+# Is the fight by a blueprint open? The name of a blueprint that does not exist
+# keeps the simulated ship where it is.
+FIGHT = '''const f=async a=>JSON.parse((await tools.mcp__eveos_mouse__combat_blueprint(a)).content[0].text);
+const l=await f({op:"list"}), s=await f({op:"start",requestId:"r1",blueprint:"none",durationSec:15});
+text("FIGHT input="+l.input+" start="+s.reason+" END");'''
+
+SCRIPTS = {'HELLO': 'text("TOOLS "+ALL_TOOLS.map(t=>t.name).sort().join(" ")+" END")', 'FLY': GESTURE, 'FIGHT': FIGHT,
            'BIND': 'text((await tools.mcp__eveos_mouse__get_window({})).content[0].text.slice(0,40))'}
 
 
@@ -194,6 +200,7 @@ class Model:
                 return at, b
 
 
+PINNED = '11111111-2222-4333-8444-555555555555'
 failed = []
 
 
@@ -237,14 +244,21 @@ class Bench:
         source, self.fake = self.dir + r'\fake.cs', self.local + r'\Programs\OpenAI\Codex\bin\codex.exe'
         open(source, 'w').write('class F{static int Main(string[] a){System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("WAKE_ARGS"),'
                                 'string.Join("\\n",a)+"\\n\\n");return a.Length>0 && a[0]=="app-server"?3:0;}}')
-        subprocess.run([os.environ['WINDIR'] + r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe', '/nologo', '/out:' + self.fake, source], check=True)
+        csc = [os.environ['WINDIR'] + r'\Microsoft.NET\Framework64\v4.0.30319\csc.exe', '/nologo']
+        subprocess.run(csc + ['/out:' + self.fake, source], check=True)
+        # And instead of PowerShell, which a resume asks for the pinned session. The
+        # file of the operator is not read.
+        os.makedirs(self.dir + r'\shell')
+        open(source, 'w').write('class F{static void Main(){System.Console.WriteLine("%s");}}' % PINNED)
+        subprocess.run(csc + ['/out:' + self.dir + r'\shell\powershell.exe', source], check=True)
 
-    def launcher(self, *args):
+    def launcher(self, *args, **env):
         """All the lines of arguments the launcher gave to its Codex."""
         if os.path.exists(self.env['WAKE_ARGS']):
             os.remove(self.env['WAKE_ARGS'])
-        r = subprocess.run(['cmd.exe', '/d', '/c', *args], cwd=root, env=dict(self.env, EVEOS_STARTER='1'), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
-        calls = [x.split('\n') for x in open(self.env['WAKE_ARGS'], encoding='utf-8').read().split('\n\n') if x]
+        r = subprocess.run(['cmd.exe', '/d', '/c', *args], cwd=root, env=dict(self.env, EVEOS_STARTER='1', PATH=self.dir + '\\shell;' + os.environ['PATH'], **env), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        said = open(self.env['WAKE_ARGS'], encoding='utf-8').read() if os.path.exists(self.env['WAKE_ARGS']) else ''
+        calls = [x.split('\n') for x in said.split('\n\n') if x]
         return r.returncode, calls, r.stdout.decode('utf-8', 'replace')
 
     def codex_args(self, args):
@@ -253,7 +267,7 @@ class Bench:
             if a.startswith('mcp_servers.eveos_mouse.command='):
                 a = "mcp_servers.eveos_mouse.command='%s'" % bench
             elif a.startswith('mcp_servers.eveos_mouse.args='):
-                a = self.tools
+                a = self.tools[:-1] + ",'--blueprint']" if "'--blueprint'" in a else self.tools
             out.append(a)
         return out
 
@@ -262,6 +276,23 @@ class Bench:
         c = Console(([bench, '--codex-window'] if host else []) + [codex] + args, self.env, self.user + r'\EveElite')
         self.consoles.append(c)
         return c
+
+    def allow(self, console, seen, seconds):
+        """Waits like until and lets every tool run for this session when Codex asks.
+        A resumed window asks, the launcher approves the tools only of a new one."""
+        asked = set()
+
+        def look():
+            new = set(re.findall(r'run tool "(\w+)"\?', re.sub(r'\s+', ' ', console.text()))) - asked - console.allowed
+            if new:
+                asked.update(new)
+                console.allowed.update(new)
+                time.sleep(.5)
+                console.write('2')
+                time.sleep(.3)
+                console.write('\r')
+            return seen()
+        return until(look, seconds), sorted(asked)
 
     def lines(self, step=None):
         rows = [json.loads(x) for f in glob.glob(self.log + r'\wake-*.jsonl') for x in open(f, encoding='utf-8')]
@@ -329,6 +360,19 @@ def main(record, first, last):
         code, calls, said = b.launcher(start, '--debug', '--blueprint')
         servers = [x for x in calls if x[0] == 'app-server']
         check('a server that does not start ends in the direct launch', code == 0 and calls[-1] == plain and len(servers) == 3 and 'Plain launch' in said, 'servers tried %d' % len(servers))
+
+        # The pinned session, as the Starter resumes it.
+        again = r'cmd_runners\pilot\Resume-Astra-Mouse.cmd'
+        resumed = {}
+        for fight in (True, False):
+            code, calls, _ = b.launcher(again, '--debug', *(['--blueprint'] if fight else []), '--direct')
+            r = resumed[fight] = calls[-1]
+            check('resume launcher, ' + ('fight with the reflex' if fight else 'ordinary'), code == 0 and len(calls) == 1 and r[0] == 'resume' and r[-1] == PINNED and
+                  r[r.index('--sandbox') + 1] == 'read-only' and [x for x in r if 'blueprint' in x] == [x for x in r if fight and x.startswith('mcp_servers.eveos_mouse.args=')], '%d arguments' % len(r))
+        for name, args, env in (('an old trial', ['--blueprint', '--reflex-Combat15'], {}), ('an old trial first', ['--reflex-PvE120+MWD', '--blueprint'], {}),
+                                ('a mission', ['--blueprint', '--shadow-03'], {}), ('the engineering session', ['--blueprint'], {'EVEOS_THREAD': PINNED})):
+            code, calls, _ = b.launcher(again, '--debug', *args, **env)
+            check('refused: the fight with ' + name, code == 2 and not calls, 'exit %s' % code)
 
         # Side by side: the direct window and the window on the server.
         began = []
@@ -426,7 +470,7 @@ def main(record, first, last):
         thread = b.lines('bound')[0]['thread']
         t, n = time.time(), len(b.lines('accepted'))
         # Somebody used it with wider rights in between.
-        rest = ['resume'] + plain[plain.index('--cd'):] + [thread]
+        rest, closed = (resumed[x][:-1] + [thread] for x in (True, False))
         wide = rest[:]
         wide[wide.index('--sandbox') + 1] = 'danger-full-access'
         c = b.window(wide, False)
@@ -444,12 +488,32 @@ def main(record, first, last):
         c.say('BIND')
         got = until(lambda: b.model.first('BIND', t), 25)
         check('resume: the same thread', got and 'HELLO' in json.dumps(got[1]['input']) and b.context()[-1]['effort'] == 'low', '' if got else c.text()[-600:])
-        until(lambda: len(b.lines('bound')) > 2, 15)
+        b.allow(c, lambda: len(b.lines('bound')) > 2, 15)
         now = b.context()[-1]['sandbox_policy']
         check('resume: narrowed like the direct launch', now['type'] == 'read-only', '%s before' % had['type'])
         time.sleep(4)
         b.play(True)
         check('resume: a message', until(lambda: len(b.lines('accepted')) > n, 20) and b.lines('accepted') and b.lines('bound')[-1]['thread'] == thread)
+        def fight():
+            t = time.time()
+            c.say('FIGHT')
+            m, asked = b.allow(c, lambda: next((m for at, x in b.model.asked if at >= t for m in [re.search(r'FIGHT (input=\w+ start=\w+) END', json.dumps(x['input'][-3:]))] if m), None), 25)
+            return m[1] if m else c.text()[-600:], asked
+        got, asked = fight()
+        check('resume: Codex asks before the first use, as for any tool', asked == ['combat_blueprint'], asked)
+        check('resume in the mode of the fight: open', got == 'input=open start=blueprint_refused', got)
+        check('the fight changes no rights', b.context()[-1]['sandbox_policy'] == now)
+        b.play(False)
+        c.cross()
+        c.ended(6)
+        # The same chat without the mode. It had the fight open a moment ago.
+        t = time.time()
+        c = b.window(closed)
+        until(lambda: b'gpt-6.3-astra' in c.raw, 25)
+        time.sleep(3)
+        got, _ = fight()
+        same = b.model.first('FIGHT', t)
+        check('the same chat resumed without the mode: closed', got == 'input=closed start=input_closed' and same and 'input=open' in json.dumps(same[1]['input']), got)
         check('no other refusal, no token in the log', len(b.lines('refused')) == 1 and '"token' not in json.dumps(b.lines()).lower(), sorted(set(x['step'] for x in b.lines())))
     except Exception as e:
         check('no surprise', False, repr(e))
