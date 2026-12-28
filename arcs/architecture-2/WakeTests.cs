@@ -531,6 +531,140 @@ namespace EveOS
             }
             return null;
         }
+        // The client scales its picture by .8, so a window moved by one of its own
+        // pixels is drawn at another fraction of ours. That blinded the watcher for
+        // a whole flight. Here the pictures are moved by quarters of a pixel.
+        static Bitmap Moved(Bitmap p,double dx,double dy){
+            int w=p.Width,h=p.Height;
+            var from=Bytes(p);
+            var line=new double[from.Length];
+            var to=new byte[from.Length];
+            Func<double,double,double,double,double,double> cubic=(a,b,c,d,t)=>b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+            Func<int,int,int> keep=(v,n)=>Math.Max(0,Math.Min(n-1,v));
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)for(int c=0;c<3;c++){
+                Func<int,double> at=i=>from[4*(y*w+keep(x+i,w))+c];
+                line[4*(y*w+x)+c]=cubic(at(-1),at(0),at(1),at(2),dx);
+            }
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)for(int c=0;c<3;c++){
+                Func<int,double> at=i=>line[4*(keep(y+i,h)*w+x)+c];
+                to[4*(y*w+x)+c]=(byte)Math.Round(Math.Max(0,Math.Min(255,cubic(at(-1),at(0),at(1),at(2),dy))));
+            }
+            var moved=new Bitmap(w,h,PixelFormat.Format32bppRgb);
+            var data=moved.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,PixelFormat.Format32bppRgb);
+            Marshal.Copy(to,0,data.Scan0,to.Length);
+            moved.UnlockBits(data);
+            return moved;
+        }
+        static byte[] Bytes(Bitmap p){
+            var data=p.LockBits(new Rectangle(0,0,p.Width,p.Height),ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
+            var bytes=new byte[data.Stride*p.Height];
+            Marshal.Copy(data.Scan0,bytes,0,bytes.Length);
+            p.UnlockBits(data);
+            return bytes;
+        }
+        static string Fractions(string folder){
+            var parts=new[]{0,.25,.5,.75};
+            // The table of the later flight: open, empty, and never read there.
+            string empty=Path.Combine(folder,"..","f2","145640-207.jpg");
+            var pictures=contact.Concat(others).Where(c=>c.File!="121154-686").Select(c=>new{c.File,Crop=c,Picture=Panel(folder,c)}).ToList();
+            if(File.Exists(empty))using(var full=new Bitmap(empty))pictures.Add(new{File="145640-207",Crop=new Crop(0,"",0,0),Picture=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb)});
+            else Console.WriteLine("  SKIP the frame of the later flight");
+            // Other tabs of the same evening. No word there may pass for Militia.
+            var foreign=new[]{"120043-383","121025-613"}.Select(f=>Paste(folder,new Crop(0,f,1382,12))).ToArray();
+            double right=1,wrong=0,name=1,stranger=0;
+            int read=0,unread=0;
+            double[][] known=null;
+            Bitmap crowd=null;
+            string list=Path.Combine(folder,"..","f2","144843-28.jpg");
+            if(File.Exists(list))using(var full=new Bitmap(list))crowd=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb);
+            string tab=null;
+            foreach(double dy in parts)foreach(double dx in parts){
+                foreach(var x in pictures)using(var p=Moved(x.Picture,dx,dy)){
+                    Rectangle? table;PilotRow[] rows;string lost;
+                    HugePanelReader.WakeRows(p,out table,out rows,out lost);
+                    string where=x.File+" moved by "+dx+", "+dy;
+                    if(rows==null)return where+": unread, "+lost;
+                    if(rows.Length!=(x.Crop.Side.HasValue?1:0))return where+": rows "+rows.Length;
+                    foreach(var w in HugePanelReader.Headings(p)){right=Math.Min(right,w.Key);wrong=Math.Max(wrong,w.Value);}
+                    string open=HugePanelReader.OpenTab(p,table);
+                    if(open!=null && !HugePanelReader.SameTab(tab=tab??open,open))return where+": another tab";
+                    if(rows.Length==0)continue;
+                    var r=rows[0];
+                    if(r.Side!=x.Crop.Side)return where+": "+r.Side;
+                    // A number may stay unread there. It must not be another one.
+                    if(r.Contact.Distance.HasValue && r.Contact.Distance!=x.Crop.Metres || r.Contact.Velocity.HasValue && r.Contact.Velocity!=x.Crop.Mps)
+                        return where+": "+r.Contact.Distance+" m "+r.Contact.Velocity+" m/s";
+                    if(x.Crop.Metres.HasValue){if(r.Contact.Distance.HasValue)read++;else unread++;}
+                }
+                // Twenty names in one list, some of them much alike.
+                if(crowd!=null)using(var p=Moved(crowd,dx,dy)){
+                    HugeOverview.Header h;
+                    var rows=HugePanelReader.PilotRows(p,out h);
+                    if(rows==null || rows.Length!=20)return "the crowd moved by "+dx+", "+dy;
+                    known=known??rows.Select(r=>r.Name).ToArray();
+                    for(int i=0;i<20;i++)for(int j=0;j<20;j++){
+                        double same=HugePanelReader.NameAlike(known[i],rows[j].Name);
+                        if(i==j)name=Math.Min(name,same);else stranger=Math.Max(stranger,same);
+                    }
+                }
+                foreach(var f in foreign)using(var p=Moved(f,dx,dy)){
+                    HugeOverview.Header h;string lost;
+                    if(HugePanelReader.PilotRows(p,out h,out lost)!=null)return "another tab moved by "+dx+", "+dy;
+                }
+            }
+            foreach(var x in pictures)x.Picture.Dispose();
+            foreach(var f in foreign)f.Dispose();
+            if(crowd!=null)crowd.Dispose();
+            Console.WriteLine("  "+pictures.Count+" pictures at 16 fractions: headings, the right word "+right.ToString("0.00")+" and more, a wrong one "+wrong.ToString("0.00")+" at most, limit "+HugePanelReader.WordSame.ToString("0.00"));
+            Console.WriteLine("  names: the same "+name.ToString("0.00")+" and more, another "+stranger.ToString("0.00")+" at most; distances read "+read+", unread "+unread+", wrong 0");
+            return right-wrong>=.1 && name>=.9 && stranger<.7 && read>=9*unread?null:"no margin";
+        }
+        // Five red pilots of the flight on which nothing was read. The reader was
+        // tuned on the three pictures of the first one. The three of the four
+        // others were only read once it was done.
+        static string Silent(string folder){
+            string later=Path.Combine(folder,"..","f2");
+            if(!File.Exists(Path.Combine(later,"145640-207.jpg"))){Console.WriteLine("  SKIP, no pictures of the later flight");return null;}
+            // Seconds, file, corner on the screen, metres and m/s row by row.
+            var one=new[]{new{S=0,File="151254-579",X=1382,Y=161,M="19000",V=""},new{S=3,File="151257-583",X=1382,Y=161,M="14000",V="183"},new{S=6,File="151300-587",X=1382,Y=161,M="14000",V="32"}};
+            var four=new[]{new{S=0,File="151443-637",X=1379,Y=157,M="13000 17000 17000 27000",V="0 0 1 230"},new{S=3,File="151446-638",X=1382,Y=161,M="13000 17000 17000 28000",V="0 0 1 230"},
+                new{S=6,File="151449-643",X=1382,Y=161,M="15000 19000 20000 31000",V="202 890 5 230"}};
+            foreach(var play in new[]{one,four})using(var full=new Bitmap(Path.Combine(later,"145640-207.jpg")))using(var empty=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb))
+            using(var ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
+                var rule=new WakeRule();
+                var tabs=new WakeTabs(Path.Combine(Temp,Guid.NewGuid().ToString("N")+".json"));
+                var said=new List<string>();
+                for(int at=-5000;at<9000;at+=1000)using(var p=new Bitmap(empty)){
+                    var x=play.LastOrDefault(c=>c.S*1000<=at);
+                    if(x!=null){
+                        using(var g=Graphics.FromImage(p))using(var b=new Bitmap(Path.Combine(later,x.File+".jpg")))
+                            g.DrawImage(b,new Rectangle(x.X-WakeWatch.PanelArea.X,x.Y,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},at,tabs);
+                    if(o.Pilots==null)return (x==null?"empty":x.File)+" unread, "+o.Lost;
+                    string m=String.Join(" ",o.Pilots.Select(r=>r.Contact.Distance)),v=String.Join(" ",o.Pilots.Select(r=>r.Contact.Velocity));
+                    if(m!=(x==null?"":x.M) || v!=(x==null?"":x.V) || o.Pilots.Any(r=>r.Side!=PilotSide.Enemy))return (x==null?"empty":x.File)+": "+m+" m, "+v+" m/s";
+                    var e=rule.Observe(o);
+                    if(e!=null)said.Add((at/1000)+" s "+WakeWords.Say(e,0));
+                }
+                foreach(string s in said)Console.WriteLine("  "+s);
+                if(said.Count!=1 || !said[0].Contains(play==one?"В Overview враг: 1 строка, ближайший 19 км":"В Overview враг: 4 строки, ближайший 13 км"))return "said "+said.Count;
+            }
+            return null;
+        }
+        // A table nobody can read leaves a line in the log, not one a second.
+        static string Unread(){
+            string log=WakeLog.Folder,own=Path.Combine(Temp,"unread");
+            WakeLog.Folder=own;
+            try{
+                using(var s=new StandIn())using(var w=new WakeWatch(new WakeLink(s.Port,s.Token),()=>new WakeWatch.Shot{Panel=new Bitmap(WakeWatch.PanelArea.Width,WakeWatch.PanelArea.Height),Ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)},()=>false,Path.Combine(own,"tabs.json"))){
+                    w.Bind(Meta(Guid.NewGuid().ToString()));
+                    Thread.Sleep(14000);
+                }
+                var lines=Directory.GetFiles(own,"wake-*.jsonl").SelectMany(File.ReadAllLines).Where(l=>l.Contains("table_unread")).ToArray();
+                return lines.Length==1 && lines[0].Contains("distance 0.00")?null:"lines "+lines.Length+" "+String.Join(" ",lines);
+            }finally{WakeLog.Folder=log;}
+        }
         // Every picture stays on the screen until the next one, and the rule looks
         // at its own pace. What is between two pictures nobody knows.
         static string Flown(string folder){
@@ -709,6 +843,9 @@ namespace EveOS
                     string crops=one.Substring(8);
                     if(!HugePanelReader.Ready){Console.WriteLine("SKIP the contact, no local references");continue;}
                     Run("pilots on pictures of the flight",()=>Read(crops));
+                    Run("a window at any fraction of a pixel",()=>Fractions(crops));
+                    Run("five red pilots of a silent flight",()=>Silent(crops));
+                    Run("an unread table is in the log",Unread);
                     Run("the contact, picture by picture",()=>Flown(crops));
                     Run("the contact in the real loop",()=>Latency(crops));
                     Run("the same pictures for the reflex",()=>Reflex(crops));
