@@ -48,6 +48,11 @@ namespace EveOS
             internal long Comes=long.MinValue,Goes=long.MaxValue/2;
             // The client takes the click and locks nobody.
             internal bool Refuses;
+            // Nobody can lock him so long after his warp (#160). Breaks: clicks that
+            // came while his lock was under way. Marks: what is drawn around his icon.
+            internal int ShieldMs,Breaks;
+            internal long LockAt=long.MinValue/2,FlashAt=long.MinValue/2;
+            internal bool Pending;
         }
         // Cards from the right, null is the gap a dead one leaves for a moment.
         internal readonly List<Foe> Slots=new List<Foe>(),Rows=new List<Foe>();
@@ -127,7 +132,24 @@ namespace EveOS
             return f;
         }
         internal bool Out(Foe f){return Now>=f.Comes+SwiftMs+BrakeMs || f.Comes==long.MinValue;}
+        bool Shielded(Foe f){return Now<Math.Max(0,f.Comes)+SwiftMs+BrakeMs+f.ShieldMs;}
         internal void Leave(Foe f){f.Goes=Now;}
+        // As recorded: grey corners that run in and out while the client locks, and
+        // on one picture after a click it refuses. Then two white arrows.
+        void Mark(Graphics g,Foe f,int x,int y){
+            Action<int,int,int,Color> put=(i,j,n,c)=>{using(var ink=new SolidBrush(c))g.FillRectangle(ink,x+i,y+j,n<0?1:n,n<0?-n:1);};
+            if(Slots.Contains(f)){
+                foreach(int s in new[]{-1,1})foreach(var p in new[]{new Point(3,0),new Point(4,0),new Point(5,0),new Point(4,-1),new Point(4,1),new Point(5,-1),new Point(5,1),new Point(6,-1),new Point(6,1),new Point(6,-2),new Point(6,2),new Point(6,-3),new Point(6,3)})
+                    put(s*p.X,p.Y,1,Color.FromArgb(235,230,230));
+            }else if(f.Pending || Now-f.FlashAt<300){
+                int k=new[]{7,6,5,4,3}[(int)(Now/130%5)];
+                var grey=Color.FromArgb(120,200,200,200);
+                foreach(int sx in new[]{-1,1})foreach(int sy in new[]{-1,1})for(int i=0;i<4;i++)for(int two=0;two<2;two++){
+                    put(sx*(k+i),sy*(k+two),1,grey);
+                    if(i>1)put(sx*(k+two),sy*(k+i),1,grey);
+                }
+            }
+        }
         // A locked NPC: a card, and no row on this tab.
         internal Foe Npc(double at){var f=new Foe{RangeM=at};Slots.Add(f);if(Target==null){Target=Selected=f;RangeM=at;}return f;}
         readonly List<KeyValuePair<long,Action>> timed=new List<KeyValuePair<long,Action>>();
@@ -167,6 +189,7 @@ namespace EveOS
                         var cell=Part(Near(rowAt,f.RangeM),2);
                         Paint(g,cell,Distance,new Point(1376+Distance.X,y),cell.GetPixel(300,Distance.Y+2),f.Paint);
                     }
+                    Mark(g,f,1376+22,y+9);
                 }
                 i++;
             }
@@ -327,7 +350,15 @@ namespace EveOS
                     var f=Shown.ElementAtOrDefault(row);
                     what="Ctrl+"+(f==null || OtherTab?"nothing":"pilot "+f.Who);
                     if(f!=null && !OtherTab)Next.Enqueue(()=>{
-                        if(Out(f) && !f.Refuses && Now<f.Goes && !Slots.Contains(f))timed.Add(new KeyValuePair<long,Action>(Now+LockMs,()=>{
+                        // Nobody knows what the client does then. Here the lock is lost.
+                        if(f.Pending){f.Breaks++;f.Pending=false;f.LockAt=long.MinValue/2;return;}
+                        f.FlashAt=Now;
+                        if(!Out(f) || f.Refuses || Shielded(f) || Now>=f.Goes || Slots.Contains(f))return;
+                        long began=f.LockAt=Now;
+                        f.Pending=true;
+                        timed.Add(new KeyValuePair<long,Action>(Now+LockMs,()=>{
+                            if(f.LockAt!=began)return;
+                            f.Pending=false;
                             if(Now>=f.Goes)return;
                             bool first=Slots.Count==0;
                             Slots.Add(f);

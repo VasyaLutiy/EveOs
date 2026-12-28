@@ -439,7 +439,7 @@ namespace EveOS
                     if(order!=null && view.Readings.Stop!=null){order.Revoke(view.Readings.Stop);Drop();}
                     if(order!=null && !unseen)Steer(shot,view);
                     if(ambush!=null){
-                        if(made.Rule==null)Pick(shot);
+                        if(made.Rule==null){Pick(shot);Again(shot);}
                         Told();
                     }
                     Note(shot,view,made);
