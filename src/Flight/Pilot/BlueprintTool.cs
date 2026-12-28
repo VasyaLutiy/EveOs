@@ -107,12 +107,13 @@ namespace EveOS
             lock(sync){
                 var f=flight;
                 if(Done || end!=null || stop!=null)return Server.FightNo("reflex_ended","Бой рефлекса заканчивается. Прочитай op=status и возьми свежий полный кадр.");
+                if(f!=null && f.Paused!=null)return Server.FightNo("reflex_paused","Засада на паузе, корабль держит оператор. Причина и что нужно в op=status. Нужен ввод самому, сначала op=stop.");
                 if(f==null || !f.Flying)return Server.FightNo("reflex_waiting","Рефлекс ещё не ведёт корабль. Причина в op=status, waitingFor. Нужен ввод самому, сначала op=stop.");
                 var call=side=new Call{Name=name,Args=new Map(args)};
                 long until=Now+PickMs;
                 while(call.Reply==null && !Done){
                     Monitor.Wait(sync,50);
-                    if(side==call && (stop!=null || Now>until)){side=null;break;}
+                    if(side==call && (stop!=null || f.Paused!=null || Now>until)){side=null;break;}
                 }
                 return call.Reply??Server.FightNo("reflex_busy","Вызов не выполнен, ничего не нажато. Смотри op=status.");
             }
@@ -124,17 +125,19 @@ namespace EveOS
         internal object Read(int after){
             lock(sync){
                 var f=flight;
-                var m=f==null?null:f.Latest;
+                string paused=f==null?null:f.Paused;
+                var m=f==null || paused!=null?null:f.Latest;
                 var v=m==null?null:m.View;
                 bool over=Done || end!=null,began=f!=null && f.Report.Began;
                 string wait=over || stop!=null?null:!began?f==null?"still":f.Awaited??"still":m==null?"still":m.Wait;
                 bool idle=began && wait!=null && !over && v!=null && !v.Readings.Subject.HasValue;
                 string why=end??stop;
+                if(why!=null)paused=null;
                 int oldest=seq-events.Count;
                 return Session.Report(new {run=Id,blueprint=Name,
-                    state=over?"stopped":stop!=null?"stopping":!began?"waiting_start":idle?"waiting_target":"flying",
-                    waitingFor=wait==null?null:idle && Plan.Ambush!=null?AmbushWords.Wait(wait)+". Захватываю сам, жду":idle?"захваченная активная цель. Ничего не нажимаю, захвати следующую или дай stop":ShowWords.Wait(wait),
-                    reason=why,detail=why==null?null:Server.FightEnd(why),alert,
+                    state=over?"stopped":stop!=null?"stopping":paused!=null?"paused":!began?"waiting_start":idle?"waiting_target":"flying",
+                    waitingFor=wait==null?null:paused!=null?f.Awaited=="still"?AmbushWords.Needs:ShowWords.Wait(f.Awaited):idle && Plan.Ambush!=null?AmbushWords.Wait(wait)+". Захватываю сам, жду":idle?"захваченная активная цель. Ничего не нажимаю, захвати следующую или дай stop":ShowWords.Wait(wait),
+                    reason=why??paused,detail=why!=null?Server.FightEnd(why):paused!=null?"Засада на паузе: "+AmbushWords.Paused(paused)+". "+AmbushWords.Resting:null,alert,
                     elapsedSec=Now/1000,limitSec=LimitMs/1000,
                     target=v==null?null:v.Readings.Subject,distanceM=v==null?null:v[Blueprint.Distance],
                     order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":v.OrderAssumed?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
@@ -163,6 +166,7 @@ namespace EveOS
 #if BLUEPRINT_TESTS
         internal Func<InputAuthority> BenchOwner;
         internal Func<InputAuthority,PilotChannel> BenchGrant;
+        internal Action<string> BenchWake;
 #endif
 
         internal static object FightNo(string reason,string detail,string[] why=null){
@@ -180,7 +184,7 @@ namespace EveOS
                     "list: blueprints with their ship, limits and rules. Take one for the ship you fly, see keyboardFit.ship. start: requestId, blueprint, durationSec (default 300). Returns at once. One requestId never starts twice, no automatic restart. "+
                     "status: state, target, order, orderNote (no range order given yet and why, or not confirmed), modules, distance, shield, enemies, events after a given number. stop: no more reflex input, the ship keeps its last order and modules. "+
                     "It never commands drones. A blueprint without an ambush never locks anybody: without a locked target it waits and presses nothing, and takes the next active card. "+
-                    "A blueprint with an ambush watches the tab Targets, which you open first, and locks a pilot of an attack colour by itself as soon as he is out of warp and near enough, then flies on him alone. list and status tell its limits, the colours and why it waits. You get a message when the fight begins and when it is lost. Meanwhile the cursor stays off Overview and you lock nobody. "+
+                    "A blueprint with an ambush watches the tab Targets, which you open first, and locks a pilot of an attack colour by itself as soon as he is out of warp and near enough, then flies on him alone. list and status tell its limits, the colours and why it waits. You get a message when the fight begins and when it is lost. Until it locks somebody, the operator's mouse, Esc or another window only pauses it: status says paused, why and what is needed, and it goes on by itself. Meanwhile the cursor stays off Overview and you lock nobody. "+
                     "While it flies you may use screenshot, get_window, ship_telemetry status/sample, drone status/launch/engage/recall, press_key F, Shift+F, Shift+R, and lock_target on an Overview row. For anything else stop first.",
                 annotations=new {readOnlyHint=false,destructiveHint=true},
                 inputSchema=new {type="object",additionalProperties=false,required=new[]{"op"},properties=new Map{
@@ -361,6 +365,9 @@ namespace EveOS
         // The watcher of the screen sleeps while the reflex flies, its line to the
         // pilot does not.
         void Awaken(string text){
+#if BLUEPRINT_TESTS
+            if(BenchWake!=null)BenchWake(text);
+#endif
             var w=wake;
             if(w!=null)w.Say(text);
         }
@@ -414,6 +421,7 @@ namespace EveOS
                     args["waitAfterMs"]=Math.Min(1000,args.Num("waitAfterMs",0,60000,650));
                 }
                 if(kind==Beside.Lock)flight.Clicked(()=>reply=c.Call(call.Name,args),new Point((int)args["x"],(int)args["y"]));
+                else if(kind==Beside.Key)flight.Own(()=>reply=c.Call(call.Name,args));
                 else reply=c.Call(call.Name,args);
             }catch(ArgumentException e){reply=FightNo(e.Message,null);}
             catch(OperationCanceledException e){reply=FightNo(e.Message,null);}

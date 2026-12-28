@@ -45,6 +45,7 @@ namespace EveOS
                 owners.Add(o);
                 return o;
             };
+            Server.BenchWake=t=>{lock(Told)Told.Add(t);};
             Server.BenchGrant=o=>{
                 typeof(Device).GetField("dispatch",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Client.Panel,null);
                 return o.Grant("demo",1,"pilot","turn-"+ ++turn,Client.Panel);
@@ -68,6 +69,9 @@ namespace EveOS
         }
         internal bool Stopped(int ms){return Until(()=>(string)Status()["state"]=="stopped",ms);}
         internal long Sent {get{return owners.Sum(o=>o.Effects);}}
+        internal InputAuthority Owner {get{return owners.Last();}}
+        // What the pilot is woken with.
+        internal readonly List<string> Told=new List<string>();
         // Nothing is held and nothing more is pressed.
         internal string Quiet(){
             long before=Sent;

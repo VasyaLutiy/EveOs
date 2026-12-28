@@ -262,12 +262,254 @@ namespace EveOS
                 if(step!="" && !b.Until(()=>Log(b).Any(x=>(string)x["type"]=="ambush" && (string)x["step"]==step),15000))return Stop(b,"no "+step);
                 long at=b.Client.Now;
                 if(mouse)b.Client.Panel.Hand(1100,420);else b.Fight("stop");
+                // Nobody was clicked yet, so the hand only pauses it.
+                if(mouse && (step=="" || step=="in_warp"))return Stop(b,Paused(b,1000) && b.Sent==0?null:"no pause "+b.Client.Sent);
                 if(!b.Stopped(5000))return "still "+Json.Encode(b.Status());
                 var end=b.Status();
                 Console.WriteLine("  "+step+": "+end["reason"]+", "+b.Client.Sent);
                 if((string)end["reason"]!=(mouse?"operator_mouse":"pilot_stop"))return "ended "+end["reason"];
                 if(b.Client.Log.Any(x=>x.Key>at+250))return "pressed later "+b.Client.Sent;
                 return b.Quiet();
+            }
+        }
+        static bool Paused(PilotBench b,int ms){return b.Until(()=>(string)b.Status()["state"]=="paused",ms);}
+        static bool Goes(PilotBench b,int ms){return b.Until(()=>(string)b.Status()["state"]=="waiting_target",ms);}
+        static int Pauses(PilotBench b){lock(b.Told)return b.Told.Count(t=>t.Contains("на паузе"));}
+        // Asked by the pilot while the operator has the mouse.
+        static string Shut(PilotBench b){
+            foreach(var no in new[]{b.Call("shortcut",new Map{{"command","lock_target"},{"x",1500},{"y",224},{"operationId","l1"}}),
+                b.Call("press_key",new Map{{"key","Shift+F"},{"operationId","k1"}}),b.Call("click",new Map{{"kind","left"},{"x",700},{"y",300},{"operationId","c1"}})})
+                if(!new[]{"reflex_paused","reflex_locks","reflex_flying"}.Contains((string)no["reason"]))return "the pilot may "+Json.Encode(no);
+            return null;
+        }
+        // Each kind of hand, how long it lasts, and what the owner of the input says.
+        static string Rests(string what,int lastMs){
+            using(var b=Bench()){
+                var p=b.Client.Panel;
+                p.Rival=()=>"another";
+                string bad=Start(b,120);
+                if(bad!=null)return Stop(b,bad);
+                long at=b.Client.Now;
+                if(what=="operator_mouse")p.Hand(1100,420);
+                else if(what=="operator_button")p.Hand(p.Cursor.X,p.Cursor.Y,1);
+                else if(what=="operator_key")p.Hand(p.Cursor.X,p.Cursor.Y,27);
+                else p.InBackground=true;
+                if(!Paused(b,1000))return Stop(b,"no pause");
+                Console.WriteLine("  paused after "+(b.Client.Now-at)+" ms: "+Json.Encode(b.Status()));
+                var s=b.Status();
+                if((string)s["reason"]!=what || (string)State(b)["code"]!=what || !Convert.ToString(State(b)["needs"]).Contains("5 с") || s["enemies"]!=null || State(b).ContainsKey("enemies"))return Stop(b,"the status");
+                if(b.Owner.Mode!=ControlMode.Paused || !((string)Log(b).Last(x=>(string)x["type"]=="control")["line"]).StartsWith("control_mark_cleared"))return Stop(b,"the owner still holds the input");
+                bad=Shut(b);
+                if(bad!=null)return Stop(b,bad);
+                for(var t=Stopwatch.StartNew();t.ElapsedMilliseconds<lastMs;Thread.Sleep(100))
+                    if((string)b.Status()["state"]!="paused")return Stop(b,"went on under the hand after "+t.ElapsedMilliseconds);
+                if(what!="focus_lost")p.Hand(p.Cursor.X,p.Cursor.Y);else p.InBackground=false;
+                long free=b.Client.Now;
+                if(!Goes(b,9000))return Stop(b,"never goes on");
+                long took=b.Client.Now-(lastMs==0?at:free);
+                Console.WriteLine("  goes on after "+took+" ms: "+Json.Encode(State(b)));
+                if(took<5000 || took>7500)return Stop(b,"goes on after "+took);
+                if(b.Owner.Mode!=ControlMode.Pilot || Pauses(b)!=1 || b.Sent!=0)return Stop(b,"messages "+Pauses(b)+", input "+b.Sent);
+                b.Client.Stands(ShowClient.Red,9000);
+                return Stop(b,Has(b,"active",9000) && Clicks(b)==1?null:"not taken after the pause");
+            }
+        }
+        static string Restless(){
+            using(var b=Bench()){
+                string bad=Start(b,120);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Stands(ShowClient.Grey,9000);
+                for(int i=0;i<20;i++){
+                    b.Client.Panel.Hand(700+20*(i%2),400);
+                    for(var t=Stopwatch.StartNew();t.ElapsedMilliseconds<3000;Thread.Sleep(50))
+                        if((i>0 || t.ElapsedMilliseconds>1000) && (string)b.Status()["state"]!="paused")return Stop(b,"went on between two hands "+i);
+                }
+                if(Pauses(b)!=1 || b.Sent!=0)return Stop(b,"messages "+Pauses(b)+", input "+b.Sent);
+                if(b.Status().Items("events",128).Count(e=>Convert.ToString(e.AsMap()["text"]).Contains("паузе"))!=1)return Stop(b,"events");
+                return Stop(b,Goes(b,4000) && Pauses(b)==1?null:"never goes on");
+            }
+        }
+        // He was seen in warp before the pause and lands in it. Another one was there
+        // and is gone. Nothing of that is remembered.
+        static string Arrives(){
+            using(var b=Bench()){
+                string bad=Start(b,120);
+                if(bad!=null)return Stop(b,bad);
+                var gone=b.Client.Stands(ShowClient.Orange,31000);
+                b.Client.Comes(ShowClient.Red,300);
+                if(!Has(b,"in_warp",3000))return Stop(b,"the warp is not seen");
+                b.Client.Panel.Hand(1100,420);
+                if(!Paused(b,1000))return Stop(b,"no pause");
+                b.Client.Leave(gone);
+                long at=b.Client.Now;
+                Thread.Sleep(4000);
+                if(b.Sent!=0 || (string)b.Status()["state"]!="paused" || State(b).ContainsKey("enemies"))return Stop(b,"acts in the pause");
+                if(!Has(b,"active",9000))return Stop(b,"not taken after the pause");
+                Console.WriteLine("  click "+(b.Client.At("Ctrl+pilot 1")[0]-at)+" ms after the hand, "+String.Join(" ",Steps(b)));
+                var steps=Log(b).Where(x=>(string)x["type"]=="ambush").ToArray();
+                if(!steps.Any(x=>(string)x["step"]=="out_of_warp" && (string)x["detail"]=="already_here") || (string)steps.First(x=>(string)x["step"]=="click")["detail"]!="here")return Stop(b,"remembers him");
+                return Stop(b,Clicks(b)==1 && b.Client.At("Ctrl+pilot 1")[0]-at>=4900?null:"clicks "+b.Client.Sent);
+            }
+        }
+        // The hand at every moment from the first sight of him to the click. If only one
+        // key went down, the run is over. A pause means that nothing was pressed.
+        static string Race(){
+            int paused=0,ended=0;
+            for(int d=0;d<=700;d+=50)using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Stands(ShowClient.Red,9000);
+                Thread.Sleep(d);
+                b.Client.Panel.Hand(1100,420);
+                if(!b.Until(()=>{var s=(string)b.Status()["state"];return s=="paused" || s=="stopped";},2000))return Stop(b,d+": goes on");
+                Thread.Sleep(500);
+                bool rests=(string)b.Status()["state"]=="paused";
+                if(rests)paused++;else ended++;
+                if(rests && (b.Sent!=0 || Steps(b).Contains("click")))return Stop(b,d+": a pause after input");
+                if(!rests && (string)b.Status()["reason"]!="operator_mouse")return Stop(b,d+": ended "+b.Status()["reason"]);
+                bad=Stop(b);
+                if(bad!=null)return d+": "+bad;
+            }
+            Console.WriteLine("  paused "+paused+", ended "+ended);
+            return paused>0 && ended>0?null:"one side only";
+        }
+        // Under our own Ctrl, and while the frame for the click is taken.
+        static string Under(string when){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                int times=0;
+                Action hand=()=>{if(Interlocked.Increment(ref times)==1)b.Client.Panel.Hand(1100,420);};
+                if(when=="key")b.Client.Pressed=what=>{if(what=="key.down 17")hand();};
+                else BlueprintFlight.Striking=hand;
+                try{
+                    b.Client.Stands(ShowClient.Red,9000);
+                    if(!b.Stopped(5000))return Stop(b,"goes on");
+                }finally{BlueprintFlight.Striking=null;}
+                return (string)b.Status()["reason"]=="operator_mouse" && Clicks(b)==0 && Pauses(b)==0?b.Quiet():Json.Encode(b.Status())+" "+b.Client.Sent;
+            }
+        }
+        // Ctrl went down and up, but no button. He is gone, the hand is a pause again.
+        // Unless the pilot has pressed a key before.
+        static string Unclicked(bool key){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                if(key)b.Call("press_key",new Map{{"key","Shift+F"},{"operationId","k1"}});
+                var other=b.Client.Stands(ShowClient.Grey,14000);
+                ShowClient.Foe f=null;
+                int times=0;
+                b.Client.Pressed=what=>{if(what=="key.down 17" && Interlocked.Increment(ref times)==1){other.RangeM=5000;b.Client.Leave(f);}};
+                f=b.Client.Stands(ShowClient.Red,8896);
+                if(!Has(b,"not_clicked",6000))return Stop(b,"clicked");
+                Thread.Sleep(2500);
+                b.Client.Panel.Hand(1100,420);
+                if(key)return Clicks(b)==0 && b.Stopped(1000) && (string)b.Status()["reason"]=="operator_mouse"?b.Quiet():Stop(b,"goes on");
+                return Stop(b,Clicks(b)==0 && Paused(b,1000)?null:"no pause "+Json.Encode(b.Status()));
+            }
+        }
+        // The operator leaves the mouse on the table. It is taken away after the pause,
+        // and the hand under that gesture is final, as under any other.
+        static string Left(bool inside){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Panel.Hand(1500,400);
+                if(!Paused(b,1000))return Stop(b,"no pause");
+                if(!inside){
+                    if(!Goes(b,9000) || Session.OverviewTable.Contains(b.Client.Panel.Cursor.X,b.Client.Panel.Cursor.Y))return Stop(b,"the mouse stays on the table");
+                    b.Client.Panel.Hand(1100,420);
+                    return Stop(b,Paused(b,1000) && Pauses(b)==2?null:"the second pause, messages "+Pauses(b));
+                }
+                for(var t=Stopwatch.StartNew();b.Client.Panel.Cursor.X==1500;Thread.Sleep(1))if(t.ElapsedMilliseconds>9000)return Stop(b,"the mouse stays");
+                b.Client.Panel.Hand(700,300);
+                return b.Stopped(1500) && (string)b.Status()["reason"]=="operator_mouse"?b.Quiet():Stop(b,"goes on");
+            }
+        }
+        // Slow pictures. The hand comes back before the first one after the pause, and
+        // a key the pilot asked for right before the pause is not pressed after it.
+        static string Slow(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.CaptureMs=1500;
+                Thread.Sleep(1600);
+                Map did=null;
+                var ask=new Thread(()=>did=b.Call("press_key",new Map{{"key","Shift+F"},{"operationId","k1"}})){IsBackground=true};
+                ask.Start();
+                Thread.Sleep(30);
+                b.Client.Panel.Hand(1100,420);
+                if(!Paused(b,3000))return Stop(b,"no pause");
+                if(!ask.Join(1000) || (string)did["reason"]!="reflex_busy" && (string)did["reason"]!="reflex_paused")return Stop(b,"the key "+Json.Encode(did));
+                if(!b.Until(()=>b.Owner.Mode==ControlMode.Pilot,9000) || (string)b.Status()["state"]!="paused")return Stop(b,"goes on without a picture");
+                b.Client.Panel.Hand(700,300);
+                if(!b.Until(()=>b.Owner.Mode==ControlMode.Paused,4000))return Stop(b,"holds the input under the hand");
+                Thread.Sleep(500);
+                if((string)b.Status()["state"]!="paused" || Pauses(b)!=1)return Stop(b,"messages "+Pauses(b));
+                b.Client.CaptureMs=60;
+                return Stop(b,Goes(b,9000) && b.Sent==0 && Pauses(b)==1?null:"never goes on");
+            }
+        }
+        // He left before the lock. Watching again, but a click was made.
+        static string Later(){
+            using(var b=Bench()){
+                b.Client.LockMs=4000;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Comes(ShowClient.Red);
+                if(!Has(b,"click",6000))return Stop(b,"no click");
+                b.Client.Leave(f);
+                if(!Has(b,"left",5000) || !Waits(b,"nobody"))return Stop(b,"not told");
+                b.Client.Panel.Hand(1100,420);
+                return b.Stopped(1000) && (string)b.Status()["reason"]=="operator_mouse"?b.Quiet():Stop(b,"goes on");
+            }
+        }
+        static string Launches(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var did=b.Call("press_key",new Map{{"key","Shift+F"},{"operationId","k1"}});
+                if(b.Sent==0)return Stop(b,"no key "+Json.Encode(did));
+                b.Client.Panel.Hand(1100,420);
+                return b.Stopped(1000) && (string)b.Status()["reason"]=="operator_mouse"?b.Quiet():Stop(b,"goes on");
+            }
+        }
+        static string Resized(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Panel.LoseFocus=true;
+                return b.Stopped(1000) && (string)b.Status()["reason"]=="focus_lost"?b.Quiet():Stop(b,"goes on "+Json.Encode(b.Status()));
+            }
+        }
+        // Each way to end it for good while it rests. Nothing goes on after that.
+        static string Over(string why,Action<PilotBench> end){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Panel.Hand(1100,420);
+                if(!Paused(b,1000))return Stop(b,"no pause");
+                Thread.Sleep(700);
+                b.Client.Stands(ShowClient.Red,9000);
+                end(b);
+                if(!b.Stopped(1000))return Stop(b,"still "+Json.Encode(b.Status()));
+                var s=b.Status();
+                Console.WriteLine("  "+s["reason"]+", owner "+b.Owner.Mode+" "+b.Owner.Reason);
+                if((string)s["reason"]!=why || b.Owner.Mode==ControlMode.Pilot)return "ended "+s["reason"];
+                Thread.Sleep(6500);
+                return b.Sent==0 && (string)b.Status()["state"]=="stopped"?b.Quiet():"went on";
+            }
+        }
+        // Fifteen seconds stay fifteen, whatever the operator does.
+        static string Spent(){
+            using(var b=Bench()){
+                string bad=Start(b,15);
+                if(bad!=null)return Stop(b,bad);
+                var t=Stopwatch.StartNew();
+                for(int i=0;t.ElapsedMilliseconds<25000 && (string)b.Status()["state"]!="stopped";Thread.Sleep(50))
+                    if(t.ElapsedMilliseconds/2000>=i)b.Client.Panel.Hand(700+20*(i++%2),400);
+                Console.WriteLine("  "+t.ElapsedMilliseconds+" ms, "+b.Status()["reason"]);
+                return (string)b.Status()["reason"]=="time_over" && t.ElapsedMilliseconds<16000 && Pauses(b)==1 && b.Sent==0?b.Quiet():Json.Encode(b.Status());
             }
         }
         // The table is sorted anew between the frame and the button.
@@ -526,6 +768,28 @@ namespace EveOS
             run("28 the launchers work already",Busy);
             run("29 the key does nothing",Dud);
             run("30 the mouse was left on the launchers",Rest);
+            run("31 the mouse pauses it",()=>Rests("operator_mouse",0));
+            run("32 a button is held",()=>Rests("operator_button",7000));
+            run("33 Esc is held",()=>Rests("operator_key",7000));
+            run("34 another window for a minute",()=>Rests("focus_lost",60000));
+            run("35 a hand every three seconds for a minute",Restless);
+            run("36 he arrives in the pause",Arrives);
+            run("37 the hand while a strike is prepared",Race);
+            run("38 the hand under our own Ctrl",()=>Under("key"));
+            run("39 the hand before the frame for the click",()=>Under("frame"));
+            run("40 nothing was clicked, so it pauses again",()=>Unclicked(false));
+            run("41 after a click the hand is final",Later);
+            run("42 after a key of the pilot the hand is final",Launches);
+            run("43 another size of the window is final",Resized);
+            run("44 stop in the pause",()=>Over("pilot_stop",b=>b.Fight("stop")));
+            run("45 Ctrl+Shift+F12 in the pause",()=>Over("panic",b=>{b.Client.Panel.Chord=true;Thread.Sleep(150);b.Client.Panel.Chord=false;}));
+            run("46 the owner locks in the pause",()=>Over("panic",b=>b.Owner.Panic()));
+            run("47 the server of the pilot closes in the pause",()=>Over("pilot_exit",b=>typeof(Server).GetMethod("FightStop",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(b.Server,new object[]{"eof"})));
+            run("48 the time runs on in the pause",Spent);
+            run("49 nothing was clicked, but the pilot has pressed a key",()=>Unclicked(true));
+            run("50 the mouse is left on the table",()=>Left(false));
+            run("51 the hand while the mouse is taken away",()=>Left(true));
+            run("52 the hand before the first picture",Slow);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

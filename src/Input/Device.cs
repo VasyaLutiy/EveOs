@@ -261,6 +261,8 @@ namespace EveOS
         // The operator's mouse on every host. Bypasses Emit, so it is never our
         // input. A press comes before the move, a release after it.
         volatile int hand;
+        // Ctrl+Shift+F12 in the operator's hand.
+        internal bool Chord {get;set;}
         internal void Hand(int px,int py,int button=0){
             if(button!=0)hand=button;
             x=px;y=py;
@@ -334,6 +336,7 @@ namespace EveOS
         public override bool Held(int code) {
 #if AUTHORITY_TESTS
             if(code!=0 && code==hand)return true;
+            if(Chord && (code==16 || code==17 || code==123))return true;
 #endif
             return held.Contains(code);
         }
