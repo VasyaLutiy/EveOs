@@ -36,8 +36,16 @@ namespace EveOS
         }
         static PilotRow[] Table(Bitmap panel){
             HugeOverview.Header layout;
-            return HugePanelReader.PilotRows(panel,out layout);
+            var rows=HugePanelReader.PilotRows(panel,out layout);
+#if BLUEPRINT_TESTS
+            if(Rows!=null && rows!=null)Rows(rows);
+#endif
+            return rows;
         }
+#if BLUEPRINT_TESTS
+        // The simulator has no pictures of every speed.
+        internal static Action<PilotRow[]> Rows {get;set;}
+#endif
         // Between two full pictures. True when the loop has nothing else to do.
         bool Lurk(long at){
             if(!Watching || !Report.Began || order!=null || lookedAt<0 || at-lookedAt>=WatchMs)return false;

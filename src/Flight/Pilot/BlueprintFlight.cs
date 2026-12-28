@@ -477,6 +477,11 @@ namespace EveOS
             internal ChaseSight.Reading Read;
             public void Dispose(){foreach(var b in new[]{Cards,Panel,Ship})if(b!=null)b.Dispose();}
         }
+#if BLUEPRINT_TESTS
+        // A machine that reads slower, and the moment before the click of an order.
+        internal static int ReadingMs;
+        internal static Action Clicking {get;set;}
+#endif
         // The picture that is judged is the very one the gesture refers to.
         bool Capture(Shot s,bool read=true){
             s.At=clock.ElapsedMilliseconds;s.Utc=DateTime.UtcNow;
@@ -492,6 +497,9 @@ namespace EveOS
                 s.Cards=part(HugePanelReader.CardArea);s.Panel=part(ChaseSight.PanelArea);s.Ship=part(HugePanelReader.ShipArea);
             }
             if(read)s.Read=ChaseSight.Read(s.Cards,s.Panel,s.Ship,s.At);
+#if BLUEPRINT_TESTS
+            if(read)Thread.Sleep(ReadingMs);
+#endif
             return true;
         }
         // For a call of the pilot. The frame it saw is older than ours by now.
@@ -527,6 +535,9 @@ namespace EveOS
         // The click of the order. The cards and the mouse on one picture of its own,
         // see CardManeuver: a full one is too old by the time it is read.
         bool Click(){
+#if BLUEPRINT_TESTS
+            if(Clicking!=null)Clicking();
+#endif
             using(var s=new Shot()){
                 if(!Capture(s,false))return false;
                 var now=HugePanelReader.ReadCardArea(s.Cards);
