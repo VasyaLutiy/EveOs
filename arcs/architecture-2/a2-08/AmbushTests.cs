@@ -347,6 +347,8 @@ namespace EveOS
                 if(!Has(b,"active",9000))return Stop(b,"not taken after the pause");
                 Console.WriteLine("  click "+(b.Client.At("Ctrl+pilot 1")[0]-at)+" ms after the hand, "+String.Join(" ",Steps(b)));
                 var steps=Log(b).Where(x=>(string)x["type"]=="ambush").ToArray();
+                // The first one ever seen, though two were there before the pause.
+                if(!Equals(steps.First(x=>(string)x["step"]=="click")["pilot"],1))return Stop(b,"counts on from before");
                 if(!steps.Any(x=>(string)x["step"]=="out_of_warp" && (string)x["detail"]=="already_here") || (string)steps.First(x=>(string)x["step"]=="click")["detail"]!="here")return Stop(b,"remembers him");
                 return Stop(b,Clicks(b)==1 && b.Client.At("Ctrl+pilot 1")[0]-at>=4900?null:"clicks "+b.Client.Sent);
             }
@@ -495,7 +497,7 @@ namespace EveOS
                 if(!b.Stopped(1000))return Stop(b,"still "+Json.Encode(b.Status()));
                 var s=b.Status();
                 Console.WriteLine("  "+s["reason"]+", owner "+b.Owner.Mode+" "+b.Owner.Reason);
-                if((string)s["reason"]!=why || b.Owner.Mode==ControlMode.Pilot)return "ended "+s["reason"];
+                if((string)s["reason"]!=why || b.Owner.Mode!=(why=="panic"?ControlMode.Locked:ControlMode.Paused))return "ended "+s["reason"];
                 Thread.Sleep(6500);
                 return b.Sent==0 && (string)b.Status()["state"]=="stopped"?b.Quiet():"went on";
             }
@@ -506,7 +508,9 @@ namespace EveOS
                 string bad=Start(b,15);
                 if(bad!=null)return Stop(b,bad);
                 var t=Stopwatch.StartNew();
-                for(int i=0;t.ElapsedMilliseconds<25000 && (string)b.Status()["state"]!="stopped";Thread.Sleep(50))
+                // The pause begins late, so it cannot have a limit of its own.
+                Thread.Sleep(6000);
+                for(int i=3;t.ElapsedMilliseconds<25000 && (string)b.Status()["state"]!="stopped";Thread.Sleep(50))
                     if(t.ElapsedMilliseconds/2000>=i)b.Client.Panel.Hand(700+20*(i++%2),400);
                 Console.WriteLine("  "+t.ElapsedMilliseconds+" ms, "+b.Status()["reason"]);
                 return (string)b.Status()["reason"]=="time_over" && t.ElapsedMilliseconds<16000 && Pauses(b)==1 && b.Sent==0?b.Quiet():Json.Encode(b.Status());
