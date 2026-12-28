@@ -17,14 +17,21 @@ namespace EveOS
         // The normal Mouse lease must be closed before acquiring exclusive desktop control.
         sealed class DirectHost : IDisposable
         {
-            InputHost shared=new InputHost(false,false);
-            internal void Resume(){shared=new InputHost(false,false);}
+#if WAKE_TESTS
+            const bool Simulated=true;
+#else
+            const bool Simulated=false;
+#endif
+            InputHost shared=new InputHost(Simulated,false);
+            internal void Resume(){shared=new InputHost(Simulated,false);}
             public void Dispose(){if(shared!=null)shared.Dispose();shared=null;}
         }
         DirectHost directHost;
         string directOrder;
         Guid directGrant;
         int directUsed;
+        // The old reflex is looking at the screen, called or in the background.
+        volatile bool directFlying;
         // MCP may restart inside the same Codex conversation. Never renew a consumed order.
         internal static bool Consume(string root,Guid grant)
         {
@@ -158,6 +165,7 @@ namespace EveOS
             // deviceGate excludes background calls. Keep passive timers and warp guards armed.
             session.InvalidateScanSource();
             directHost.Dispose();
+            directFlying=true;
             try {
                 using(var owner=InputAuthority.Desktop(true)){
                     var run="direct-"+Guid.NewGuid().ToString("N");
@@ -173,6 +181,7 @@ namespace EveOS
                     cause=session.ControlLossReason,recovery=session.StateRecovery},true);
                 return Session.Report(new {status="stopped",reason="direct_mission_failed",freshFullFrameRequired=true},true);
             } finally {
+                directFlying=false;
                 try {directHost.Resume();}
                 catch(Exception){session.StopScanFault(false);}
             }
