@@ -532,6 +532,72 @@ namespace EveOS
             });
             if(failures!=0)throw new Exception("soft pause: "+failures+" failed");
         }
+        // #150: which program was in front when the input stopped, and which key was held.
+        static void TestForeground(){
+            Func<Map,Map> fact=m=>m.Get("foreground")==null?null:m["foreground"].AsMap();
+            Func<Map[]> log=()=>Directory.GetFiles(LogFiles.DirectoryPath,"guard-*.jsonl").SelectMany(File.ReadAllLines)
+                .Select(l=>Json.Parse(l).AsMap()).ToArray();
+            Func<SoftRig,Map[]> of=r=>log().Where(l=>Equals(l["sessionId"],r.S.Id)).Select(l=>l["failure"].AsMap()).ToArray();
+            using(var me=System.Diagnostics.Process.GetCurrentProcess())
+                Check(Foreground.NameOf(me.Id)==me.ProcessName && new Foreground(me.Id).Process==me.ProcessName,"process named without path");
+            Check(Foreground.NameOf(0)=="unknown" && Foreground.NameOf(Int32.MaxValue)=="unknown" &&
+                new Foreground(()=>{throw new Exception("private-title");}).Process=="unknown","inaccessible process is unknown");
+
+            var a=new SoftRig();
+            a.D.InBackground=true;
+            var no=a.Call("screenshot",new Map());
+            var line=of(a).Single();
+            Check(no.Str("reason")=="wrong_foreground_client" && fact(no).Str("process")=="rival" && line.Str("outcome")=="pause" &&
+                Json.Encode(line["foreground"])==Json.Encode(no["foreground"]) && fact(no).Count==2 &&
+                Json.Encode(fact(a.Window()))==Json.Encode(fact(no)),"screenshot, window and log tell the same program and time");
+            a.D.Rival=()=>"second";
+            no=a.Call("shortcut",new Map{{"command","private-command"}});
+            line=of(a).Last();
+            Check(no.Str("reason")=="focus_paused" && fact(no).Str("process")=="second" && of(a).Length==2 && line.Str("outcome")=="refused" &&
+                line["command"]==null && line.Str("cause")=="wrong_foreground_client" && fact(line).Str("process")=="second" &&
+                fact(a.Window()).Str("process")=="rival","refusal names who is there now, window who began the pause");
+            a.D.InBackground=false;
+            Check(a.Call("click",new Map()).Get("foreground")==null && of(a).Length==2 && a.S.FocusPaused,"paused with EVE in front names nobody");
+            Check(Equals(a.Focus().Get("focusResumed"),true) && a.Window()["foreground"]==null,"return clears the name");
+
+            foreach(string kind in new[]{"missing","slow"}){
+                var r=new SoftRig();
+                var gate=new ManualResetEvent(false);
+                r.D.Rival=()=>{if(kind=="slow")gate.WaitOne(5000);throw new Exception("private-title");};
+                var order=Evade(r.S,(int)r.Call("screenshot",new Map())["frameId"]);
+                long lost=0,released=-1;
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                r.Then=(what,code)=>{
+                    if(what=="key.down"){lost=clock.ElapsedMilliseconds;r.D.InBackground=true;}
+                    if(what=="key.up")released=clock.ElapsedMilliseconds;
+                };
+                var cut=r.Call("shortcut",order);
+                long whole=clock.ElapsedMilliseconds-lost;
+                gate.Set();
+                Check(r.S.LostControl && !r.S.FocusPaused && !r.Held() && released>=0 && released-lost<100 && whole<1000 &&
+                    Equals(cut["releaseSucceeded"],true) && r.Clicks()==0 && fact(cut).Str("process")=="unknown" &&
+                    of(r).Single().Str("outcome")=="control_lost" && !Json.Encode(cut).Contains("private-title"),
+                    "key released at once, "+kind+" name is unknown ("+(released-lost)+" ms)");
+            }
+
+            var hand=new SoftRig();
+            var old=hand.Click();
+            Moved(hand);
+            Check(hand.Call("click",old).Str("reason")=="pointer_moved" && hand.Window()["foreground"]==null &&
+                of(hand).Single()["foreground"]==null,"a moved mouse names no program");
+
+            foreach(var held in new[]{new{Keys=new[]{17},Name="Ctrl"},new{Keys=new[]{16},Name="Shift"},new{Keys=new[]{18},Name="Alt"},
+                new{Keys=new[]{92},Name="Win"},new{Keys=new[]{17,16},Name="Ctrl+Shift"}}){
+                var r=new SoftRig();
+                var click=r.Click();
+                // The operator holds the right one, ours is the left.
+                foreach(int k in held.Keys){r.D.Key(k,true);if(k!=92)r.D.Key(k==16?161:k==17?163:165,true);}
+                var m=r.Call("click",click);
+                line=of(r).Single();
+                Check(m.Str("reason")=="modifier_held" && m.Str("heldModifier")==held.Name && line.Str("heldModifier")==held.Name &&
+                    line.Str("reason")=="modifier_held" && line.Str("outcome")=="refused" && !r.S.LostControl && r.Clicks()==0,"held "+held.Name);
+            }
+        }
         static void TestFocusReturn(){
             var token=CancellationToken.None;
             var d=new Demo();
@@ -552,6 +618,7 @@ namespace EveOS
             server.HudTick(server.hudTimer,200,ref scheduled);
             var paused=call("get_window",new Map());
             Check(s.FocusPaused && Equals(paused["focusPaused"],true) && Equals(paused["controlLost"],false) &&
+                paused["foreground"].AsMap().Str("process")=="rival" &&
                 server.hudTimer==null && server.hudPause=="focus_or_geometry_changed" && s.DirectFrame==0 &&
                 d.InBackground,"HUD tick pauses without stealing focus");
             Check(server.scanTimer==null && server.droneTimer==null && server.dronePause!=null,
@@ -622,7 +689,7 @@ namespace EveOS
                 var outer=new Session("mouse",new Demo{InBackground=true},true,RolePolicy.Keys(),true);
                 var parent=new Server("mouse",outer);
                 parent.InheritControlLoss(permit);
-                Check(outer.FocusPaused && owner.Effects==0,"passive combat focus loss reaches parent as pause");
+                Check(outer.Front==null && outer.FocusPaused && owner.Effects==0,"passive combat focus loss reaches parent as pause");
                 var back=Metadata(parent.DirectCall("focus_game",new Map(),token,null));
                 Check(Equals(back.Get("focusResumed"),true) && !outer.LostControl && owner.Mode==ControlMode.Paused,
                     "focus returns to pilot without reopening combat lease");
@@ -692,6 +759,7 @@ namespace EveOS
             TestHoverContract();
             TestDirectGuard();
             TestSoftPause();
+            TestForeground();
             TestFocusReturn();
             var keys=RolePolicy.Keys();
             var s=new Session("mouse",new Demo(),true,keys,true);

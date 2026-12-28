@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
@@ -153,9 +154,10 @@ namespace EveOS
                 device.Held(4) || device.Held(5) || device.Held(6))
                 throw new InvalidOperationException("mouse_button_held");
             // SendInput uses the left modifier. The opposite side remains an operator input.
-            if (device.Held(ownModifier==16 || ownKey==16?161:16) || device.Held(ownModifier==17 || ownKey==17?163:17) ||
-                device.Held(ownModifier==18 || ownKey==18?165:18) || device.Held(91) || device.Held(92))
-                throw new InvalidOperationException("modifier_held");
+            bool shift=device.Held(ownModifier==16 || ownKey==16?161:16),ctrl=device.Held(ownModifier==17 || ownKey==17?163:17),
+                alt=device.Held(ownModifier==18 || ownKey==18?165:18),win=device.Held(91) || device.Held(92);
+            if (shift || ctrl || alt || win)
+                throw new ModifierHeld(String.Join("+",new[]{ctrl?"Ctrl":null,shift?"Shift":null,alt?"Alt":null,win?"Win":null}.Where(k=>k!=null)));
         }
         Map ReadAt(int x,int y,string stage)
         {

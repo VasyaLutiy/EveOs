@@ -63,7 +63,7 @@ namespace EveOS {
                 return;
             }
             SuspendDrones(reason);
-            session.NoteGuardFailure(reason,passiveFocus);
+            session.NoteGuardFailure(reason,passiveFocus,source:"drone");
         }
         void SuspendDrones(string reason){
             if(droneTimer!=null) droneTimer.Dispose();
@@ -227,7 +227,7 @@ namespace EveOS {
                         }
                     };
                     name="press_key";
-                }catch(Exception ex){session.NoteGuardFailure(ex.Message);return DroneFail(ex.Message,trace);}
+                }catch(Exception ex){session.NoteGuardFailure(ex.Message,source:"drone");return DroneFail(ex.Message,trace);}
             }
             if(droneGuard && (name=="shortcut" && Equals(args.Get("command"),"warp") ||
                 (name=="press_key" || name=="click") && session.Bindings.Combat.Commands.Contains("warp") &&

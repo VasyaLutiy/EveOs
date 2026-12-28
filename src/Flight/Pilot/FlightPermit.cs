@@ -16,6 +16,7 @@ namespace EveOS
         internal string ControlLossReason { get { lock(gate) return channel==null?null:channel.ControlLossReason; } }
         internal bool FocusPaused { get { lock(gate) return channel!=null && channel.FocusPaused; } }
         internal bool PausedAfterInput { get { lock(gate) return channel!=null && channel.PausedAfterInput; } }
+        internal Foreground Front { get { lock(gate) return channel==null?null:channel.Front; } }
 #endif
         internal readonly InputAuthority Owner;
         internal volatile bool Revoked,Used,Manual;

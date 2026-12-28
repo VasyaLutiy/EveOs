@@ -44,7 +44,8 @@ namespace EveOS
         internal string ControlLossReason { get { return session.ControlLossReason; } }
         internal bool FocusPaused { get { return session.FocusPaused && !Failed; } }
         internal bool PausedAfterInput { get { return session.PausedAfterInput && !Failed; } }
-        internal void NoteFocusLoss(){session.NoteGuardFailure("focus_lost",true);}
+        internal void NoteFocusLoss(){session.NoteGuardFailure("focus_lost",true,source:"combat_reflex",front:session.LookInFront());}
+        internal Foreground Front { get { return session.Front; } }
 #endif
         internal bool Monitoring { get { return executor.Monitoring; } }
         internal bool InFlight { get { return executor.InFlight; } }

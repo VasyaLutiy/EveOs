@@ -178,6 +178,14 @@ namespace EveOS
                 if(next==null && !b.Call("screenshot",new Map()).ContainsKey("frameId"))return "no fresh frame after it";
                 var press=b.Call("press_key",new Map{{"key","F"}});
                 if(next!=null && (string)press["reason"]!=next)return "after it "+Json.Encode(press);
+                if(want=="focus_lost"){
+                    // Who took the focus: for the pilot, and in the log.
+                    var taker=b.Call("get_window",new Map()).Get("foreground").AsMap();
+                    if(!Equals(taker["process"],"another"))return "not named "+Json.Encode(taker);
+                    var lines=Directory.GetFiles(LogFiles.DirectoryPath,"guard-*.jsonl").SelectMany(File.ReadAllLines).Where(x=>x.Contains("\"another\"")).ToArray();
+                    foreach(string line in lines)Console.WriteLine("  "+line);
+                    if(!lines.Any(x=>x.Contains("\"pause\"")) || !lines.Any(x=>x.Contains("\"press_key\"") && x.Contains("\"refused\"")))return "not in the log";
+                }
                 return end.Get("note")==null?"no note":null;
             }
         }
@@ -344,6 +352,8 @@ namespace EveOS
         }
         static int Main(string[] args){
             Console.OutputEncoding=new UTF8Encoding(false);
+            // The guard log of the operator is not for the simulator.
+            Environment.SetEnvironmentVariable("LOCALAPPDATA",Path.GetTempPath());
             record=args[0];plan=args[1];ship=args[2];
             string only=args.Length>3 && args[3]!="-"?args[3]:"";
             if(args.Length>5 && args[4]!="-"){keepPlan=args[4];keepShip=args[5];}
@@ -356,7 +366,7 @@ namespace EveOS
                 if(t.ElapsedMilliseconds>600)throw new Exception("stop took "+t.ElapsedMilliseconds);
             },100,null));
             run("3 the operator takes the mouse",()=>Ends("operator_mouse",b=>b.Client.Panel.Hand(1100,420),250,"focus_paused"));
-            run("4 another window",()=>Ends("focus_lost",b=>b.Client.Panel.InBackground=true,250,"focus_paused"));
+            run("4 another window",()=>Ends("focus_lost",b=>{b.Client.Panel.Rival=()=>"another";b.Client.Panel.InBackground=true;},250,"focus_paused"));
             run("5 the gate is closed",()=>{
                 using(var b=Bench(false)){
                     var list=b.Fight("list").Items("blueprints",9);

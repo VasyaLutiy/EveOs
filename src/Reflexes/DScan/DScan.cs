@@ -98,7 +98,7 @@ namespace EveOS
                     return ControlScan(args,token);
                 }
                 catch(Exception ex) {
-                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable);
+                    session.NoteGuardFailure(ex.Message,ex is FocusUnavailable,source:"dscan");
                     if(trace!=null) trace.Fail(ex.Message,ex,session.Halted,session.ReleaseFailed);
                     return Session.Report(new {status="rejected",reason=ex.Message,running=scanTimer!=null},true);
                 }
@@ -361,7 +361,7 @@ namespace EveOS
                     bool pressed=press!=null && press.Attempted;
                     bool whole=!pressed || (press.InputCompleted && !press.ReleaseFailed);
                     session.NoteGuardFailure(ex.Message,whole && (ex is FocusUnavailable ||
-                        ex is PointerFault || ex.Message=="cursor_outside_client"));
+                        ex is PointerFault || ex.Message=="cursor_outside_client"),source:"dscan_tick");
                     bool release=press!=null && press.ReleaseFailed;
 #if DIRECT_PILOT
                     var fault=ex as PointerFault;
