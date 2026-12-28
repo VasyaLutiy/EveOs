@@ -1,5 +1,7 @@
 # Compiles every csc target of every .cmd, about half a minute. Runs none of them, leaves bin alone.
 # A shared source with a new dependency breaks the lists nobody builds daily.
+# build-pilot.cmd also builds the Shadow with a list borrowed from test-execution.cmd. That is
+# compiled too where the OCR package is, else SKIP. Other scripts that borrow a list are not covered.
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -16,6 +18,13 @@ try {
             if($LASTEXITCODE){$failed++;"FAIL $($target.Entry):$($target.Line)";$said | Select-Object -First 3}
         } finally {Pop-Location}
     }
+    $shadow='SKIP the Shadow build, no OCR package in bin\motion-ocr'
+    if((Test-Path "$root\bin\motion-ocr\package\lib\net48\Tesseract.dll") -and (Test-Path "$root\bin\motion-ocr\best\eng.traineddata")){
+        $shadow='PASS the Shadow build compiles'
+        try {& "$PSScriptRoot\a2-08\ar-00\huge-hud\run.ps1" -BuildShadow -CompileTo $out}
+        catch {$failed++;$shadow="FAIL the Shadow build: $_"}
+    }
+    $shadow
 } finally {Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue}
-if($failed){throw "$failed of $($targets.Count) targets do not compile"}
+if($failed){throw "$failed builds do not compile"}
 "PASS $($targets.Count) targets compile"
