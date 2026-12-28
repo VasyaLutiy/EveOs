@@ -23,12 +23,14 @@ namespace EveOS
         internal readonly string Root=Path.Combine(Path.GetTempPath(),"pilot-blueprint-"+Guid.NewGuid().ToString("N"));
         readonly List<InputAuthority> owners=new List<InputAuthority>();
 
-        internal PilotBench(string record,string plan,string ship,bool open,params double[] ranges){
+        internal PilotBench(string record,string plan,string ship,bool open,params double[] ranges):this(record,File.ReadAllText(plan),ship,open,null,ranges){}
+        // crops: the tab Targets instead of a group, see ShowClient.
+        internal PilotBench(string record,string plan,string ship,bool open,string crops,double[] ranges){
             Client=new ShowClient(record,null);
-            Client.Group(ranges);
+            if(crops!=null)Client.Targets(crops);else Client.Group(ranges);
             Directory.CreateDirectory(Path.Combine(Root,"blueprints"));
             Directory.CreateDirectory(Path.Combine(Root,"ships"));
-            File.Copy(plan,Path.Combine(Root,"blueprints","group.json"));
+            File.WriteAllText(Path.Combine(Root,"blueprints","group.json"),plan);
             File.Copy(ship,Path.Combine(Root,"ships","current.json"));
             File.WriteAllText(Path.Combine(Root,"blueprints","broken.json"),"{}");
             int turn=0;

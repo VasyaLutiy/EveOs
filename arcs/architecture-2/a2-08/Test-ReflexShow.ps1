@@ -61,6 +61,17 @@ try {
         if($code -ne 3 -or "$said" -notmatch 'max_enemies'){throw "A group blueprint was not refused, exit $code"}
     } finally {Remove-Item -LiteralPath $many -ErrorAction SilentlyContinue}
     'PASS a blueprint for a group stays on the bench'
+    # The same for an ambush (#141): only the pilot's tool may lock anybody.
+    $trap="bin\ShowAmbush-$PID.json"
+    try {
+        [IO.File]::WriteAllText("$PWD\$trap",([regex]'"version"').Replace($plan,'"ambush": {"within_m": 9000, "why": "test"}, "version"',1))
+        $ErrorActionPreference='Continue'
+        'SHOW' | & .\bin\EveOS.ReflexShow.exe --ship docs\blueprints\astero.ship.json --blueprint $trap 2>&1 | Out-String -OutVariable said | Out-Null
+        $code=$LASTEXITCODE
+        $ErrorActionPreference='Stop'
+        if($code -ne 3 -or "$said" -notmatch 'ambush'){throw "An ambush was not refused, exit $code"}
+    } finally {Remove-Item -LiteralPath $trap -ErrorAction SilentlyContinue}
+    'PASS a blueprint for an ambush stays on the bench'
 
     if(!$Record){'SKIP the flight on the simulator: give -Record';return}
     $test=$show | Where-Object {$_ -notmatch '^/(main|out):'}
