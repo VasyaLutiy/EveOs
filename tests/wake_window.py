@@ -9,7 +9,7 @@ Then the real Codex runs with them in a console of this script, with its own hom
 a local model and the tools of the pilot on the virtual client. No game, no
 desktop input, no account, no network. About four minutes.
 """
-import ctypes, glob, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import ctypes, glob, http.server, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time
 from ctypes import wintypes as w
 
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -290,7 +290,18 @@ class Bench:
                     subprocess.run(['taskkill', '/f', '/pid', str(pid)], capture_output=True)
         self.model.server.shutdown()
         # The last tools let go of their files a little later.
-        until(lambda: shutil.rmtree(self.dir, True) or not os.path.exists(self.dir), 10)
+        # Codex keeps read-only files in its home.
+        def force(do, path, _):
+            os.chmod(path, stat.S_IWRITE)
+            do(path)
+
+        def gone():
+            try:
+                shutil.rmtree(self.dir, onerror=force)
+            except OSError:
+                pass
+            return not os.path.exists(self.dir)
+        until(gone, 10)
 
 
 def named(tools, prefix=''):
