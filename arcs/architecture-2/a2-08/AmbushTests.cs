@@ -168,13 +168,108 @@ namespace EveOS
                 return Stop(b,Clicks(b)==1 && b.Client.Log.Count==1?null:"pressed "+b.Client.Sent);
             }
         }
-        // The client locks nobody. No second click without a reason, three at most.
+        // Only the decision (#160): the pictures of one pilot every 400 ms and what
+        // the client draws around his icon. Null: his table is hidden.
+        static string Try(string what,string expect,Func<long,OurLock?> mark,Func<long,int> cards=null,bool lands=true,Func<long,double> range=null,int until=40000){
+            var a=new Ambush(Blueprint.Parse(Trap()),AttackProfile.Current);
+            var name=Enumerable.Range(0,72*13).Select(i=>(double)(i*37%101)).ToArray();
+            var red=AttackProfile.Current.Colours[0];
+            var clicks=new List<long>();
+            var steps=new List<string>();
+            int before=0;
+            for(long at=0;at<until;at+=400){
+                bool warp=lands && at<1200;
+                var m=mark(at);
+                int metres=(int)(range==null?9000:range(at));
+                var rows=m==null?null:new[]{new PilotRow{Colour=red,Enemy=true,Name=name,Lock=m.Value,SpeedAtLeast=warp?90000:(int?)null,Closer=warp,
+                    Contact=new OverviewContact{Row=224,Hostile=true,Distance=warp?900000-(int)at*100:metres,Velocity=warp?(int?)null:0}}};
+                var now=Enumerable.Range(0,cards==null?0:cards(at)).Select(i=>new TargetCard{Slot=i,Active=i==0,Distance=metres}).ToArray();
+                a.Observe(rows,at);a.See(now,at);
+                if(a.Now==Ambush.Phase.Watch || a.Again(at)){
+                    var p=a.Aim(null,at);
+                    if(p!=null && a.Room(now,before)){a.Clicked(p,now.Length,at);clicks.Add(at);}
+                }
+                before=now.Length;
+                while(a.Steps.Count>0){var s=a.Steps.Dequeue();if(s.What!="in_warp" && s.What!="out_of_warp")steps.Add(s.What+(s.What=="click"?":"+s.Detail:""));}
+            }
+            string got=String.Join(" ",clicks)+" | "+String.Join(" ",steps.Where(s=>s!="click:again"));
+            Console.WriteLine("  "+what+": "+got);
+            return System.Text.RegularExpressions.Regex.IsMatch(got,"^"+expect+"$")?null:what+", expected "+expect;
+        }
+        static string Tried(){
+            OurLock? none=OurLock.None,begun=OurLock.Begun,done=OurLock.Done,odd=OurLock.Unread;
+            // He is out of warp at 1200. A picture every 400 ms, so a click every 1600.
+            return Try("never a mark","1200( \\d+){8} \\| click:landed no_card",t=>none)
+                ??Try("the mark of a refused click","1200 2800 4400( \\d+){6} \\| click:landed no_card",t=>t<14600 && (t-1200)%1600==400?begun:none)
+                ??Try("a lock on its way","1200 \\| click:landed card active",t=>t<1600?none:t<8000?begun:done,t=>t<8000?0:1)
+                ??Try("a lock of 20 s","1200 \\| click:landed card active",t=>t<1600?none:t<21200?begun:done,t=>t<21200?0:1)
+                ??Try("refused twice, then locked","1200 2800 4400 \\| click:landed card active",t=>t<4800?none:t<9000?begun:done,t=>t<9000?0:1)
+                ??Try("a mark that never goes away","1200 \\| click:landed no_card",t=>t<1600?none:begun,null,true,null,50000)
+                ??Try("nothing is known about the mark","1200 11200 \\| click:landed no_card click:protected no_card",t=>odd)
+                ??Try("one bare picture now and then","1200 \\| click:landed card active",t=>t<1600?none:t<9000?(t%1200==0?none:begun):done,t=>t<9000?0:1)
+                ??Try("the table is hidden after the click","1200 .*",t=>t<1600?none:t<2800?null:begun,null,true,null,2700)
+                ??Try("he stood here before","0( \\d+){7,8} \\| click:here no_card",t=>none,null,false)
+                ??Try("he is out of reach","1200 \\| click:landed no_card.*",t=>none,null,true,t=>t<1600?9000:30000)
+                ??Try("he comes near later","20000 \\| click:here no_card",t=>none,null,false,t=>t<20000?30000:9000)
+                ??Try("the lock is done, another card went","1200 \\| click:landed no_card.*",t=>t<1600?none:t<4000?begun:done,t=>1);
+        }
+        // He lands and is protected for shield ms. The client locks in lockMs.
+        static string Shielded(int shield,int lockMs){
+            using(var b=Bench()){
+                b.Client.LockMs=lockMs;
+                string bad=Start(b,120);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Comes(ShowClient.Red);
+                f.ShieldMs=shield;
+                if(!Has(b,"active",shield+lockMs+12000))return Stop(b,"never locked");
+                long free=f.Comes+2000+shield;
+                var clicks=b.Client.At("Ctrl+pilot 0");
+                Console.WriteLine("  clicks after the end of the protection, ms: "+String.Join(" ",clicks.Select(t=>t-free))+"; "+String.Join(" ",Steps(b)));
+                if(f.Breaks!=0)return Stop(b,"clicked while the client was locking");
+                // The client takes a click on its next picture, a moment after it was made.
+                if(clicks.Count(t=>t>free)>1 || clicks.Last()-free>3000 || clicks.Last()<free-500)return Stop(b,"late");
+                if(clicks.Length>1+Ambush.Repeats || clicks.Zip(clicks.Skip(1),(x,y)=>y-x).Any(x=>x<1400))return Stop(b,"too many clicks");
+                return Stop(b,b.Until(()=>b.Client.At("Alt+F4").Length>0,20000)?null:"no fight");
+            }
+        }
+        static string Escapes(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Comes(ShowClient.Red);
+                f.ShieldMs=60000;
+                if(!b.Until(()=>Clicks(b)==2,9000))return Stop(b,"no second click");
+                b.Client.Leave(f);
+                if(!Has(b,"left",5000))return Stop(b,"not told");
+                Thread.Sleep(4000);
+                return Stop(b,Clicks(b)<=3 && b.Client.Log.Count==Clicks(b) && Waits(b,"nobody")?null:"pressed "+b.Client.Sent);
+            }
+        }
+        // The client never locks him. The clicks end soon after the protection could.
+        static string Never(){
+            using(var b=Bench()){
+                string bad=Start(b,120);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Comes(ShowClient.Red);
+                f.Refuses=true;
+                if(!Has(b,"no_card",40000))return Stop(b,"never gives up");
+                Thread.Sleep(5000);
+                var at=b.Client.At("Ctrl+pilot 0").Select(t=>t-f.Comes-2000).ToArray();
+                Console.WriteLine("  clicks after his warp, ms: "+String.Join(" ",at));
+                return Stop(b,at.Length>=4 && at.Length<=1+Ambush.Repeats && at.Last()<16000 && Steps(b).Count(s=>s=="no_card")==1?null:"clicks");
+            }
+        }
+        // The client locks nobody, and he is out of warp for long. No second click
+        // without a reason, three at most.
         static string Refused(){
             using(var b=Bench()){
                 string bad=Start(b,120);
                 if(bad!=null)return Stop(b,bad);
-                var f=b.Client.Stands(ShowClient.Red,15000);
+                var f=b.Client.Stands(ShowClient.Red,25000);
                 f.Refuses=true;
+                if(!Waits(b,"too_far"))return Stop(b,"not too far");
+                Thread.Sleep(Ambush.ShieldMs+4000);
+                f.RangeM=15000;
                 if(!b.Until(()=>Steps(b).Count(x=>x=="no_card")==1,16000))return Stop(b,"never gives up");
                 if(!Waits(b,"tried"))return Stop(b,"the reason");
                 Thread.Sleep(3000);
@@ -804,7 +899,7 @@ namespace EveOS
                     var prey=ambush.Aim(over?"cursor_over_table":null,e.At);
                     if(prey!=null && ambush.Room(cards,before)){
                         clicks++;
-                        Console.WriteLine("#"+e.N+" CLICK on the row at y "+prey.Row.Contact.Row+", "+prey.Row.Contact.Distance+" m, "+prey.Row.Contact.Velocity+" m/s");
+                        Console.WriteLine("#"+e.N+" CLICK, his mark "+prey.Row.Lock+", on the row at y "+prey.Row.Contact.Row+", "+prey.Row.Contact.Distance+" m, "+prey.Row.Contact.Velocity+" m/s");
                         ambush.Clicked(prey,cards.Length,e.At);
                     }
                     before=cards==null?(int?)null:cards.Length;
@@ -886,6 +981,13 @@ namespace EveOS
             }
             run("65 the ship is lost behind a window, nobody there",()=>Lost(1,"nobody there",true));
             run("66 the ship is lost behind a window, in the fight",()=>Lost(1,"F1 pilot 0",true));
+            run("100 when a lock is tried again",Tried);
+            run("101 he cannot be locked for 10 s after his warp",()=>Shielded(10000,1500));
+            run("102 his protection ends early",()=>Shielded(3000,1500));
+            run("103 the client locks slowly",()=>Shielded(0,12000));
+            run("104 protection, then a slow lock",()=>Shielded(4000,6000));
+            run("105 he leaves between two clicks",Escapes);
+            run("106 never locked, though in sight",Never);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }
