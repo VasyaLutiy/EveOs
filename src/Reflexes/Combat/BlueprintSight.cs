@@ -23,6 +23,8 @@ namespace EveOS
             internal double[] Ring;
             internal int?[] MaximumHp;
             internal bool Capsule;
+            // The ambush knows that the last target is gone, whoever comes next.
+            internal bool Released {get;set;}
         }
         // The signals and what a person wants to know beside them.
         internal sealed class View {
@@ -129,7 +131,7 @@ namespace EveOS
             var seen=o.Seen;
             long at=seen.At;
             who.Observe(seen);
-            if(plan.Group && seen.Rows!=null){
+            if(plan.Many && seen.Rows!=null){
                 had.Add(new KeyValuePair<long,int>(at,seen.Rows.Length));
                 had.RemoveAll(x=>x.Key<looked-LossMs);
             }
@@ -139,6 +141,7 @@ namespace EveOS
             foreach(var s in Blueprint.Signals)r.Values[s.Name]=null;
             Action<Blueprint.Signal,double?> set=(s,x)=>r.Values[s.Name]=x;
 
+            if(o.Released && target.HasValue)Lose(v);
             var card=FollowTarget(seen,at,v);
             var row=enemy.HasValue && v.Issue==null?who.Known.FirstOrDefault(t=>t.Ref==enemy):null;
             bool now=row!=null && row.ReadAt==at;
@@ -209,7 +212,7 @@ namespace EveOS
             target=++Assignments;enemy=null;lastM=null;orderedAt=null;v.Assigned=by;otherBefore=false;
             given=null;unsureAt=null;kin=null;placed=false;endedAt=null;Settled();
             // After a lull too the screen may still tell of the last one.
-            if(!plan.Group || by=="start" && Assignments==1)return;
+            if(!plan.Many || by=="start" && Assignments==1)return;
             leftOrder=true;offs=0;
             // The drive works on the ship itself, the others on a target.
             foreach(Module m in Enum.GetValues(typeof(Module)))if(m!=Module.Propulsion)leftOn[m]=0;
@@ -271,7 +274,7 @@ namespace EveOS
             }
             emptyAt=null;
             bool less=target.HasValue && o.Cards.Length<count;
-            if(!plan.Group)fewer|=less;
+            if(!plan.Many)fewer|=less;
             else if(less)oddAt=oddAt??at;
             var card=o.Cards.FirstOrDefault(c=>c.Active==true);
             if(card==null){
@@ -282,7 +285,7 @@ namespace EveOS
             }
             var track=who.Locked.FirstOrDefault(t=>t.Card.Slot==card.Slot);
             if(!target.HasValue)Assign("start",v);
-            else if(plan.Group && (less || card.Slot!=slot)){
+            else if(plan.Many && (less || card.Slot!=slot)){
                 oddAt=oddAt??at;
                 string fate=Fate(o,card,track,at);
                 if(fate==null){v.Issue="target_unproven";return null;}
@@ -299,19 +302,19 @@ namespace EveOS
                 // One card and one enemy, before and now, need no distance. Nor does
                 // a group with as many cards as before and the same place active:
                 // a loss takes a card away.
-                bool only=plan.Group?o.Cards.Length==count:o.Cards.Length==1 && count==1 && o.Rows!=null && o.Rows.Length==1 && alone;
-                if(!card.Distance.HasValue && !(plan.Group && only)){v.Issue="card_distance_unread";return null;}
+                bool only=plan.Many?o.Cards.Length==count:o.Cards.Length==1 && count==1 && o.Rows!=null && o.Rows.Length==1 && alone;
+                if(!card.Distance.HasValue && !(plan.Many && only)){v.Issue="card_distance_unread";return null;}
                 if(at-placeAt>PauseMs || !only && (!lastM.HasValue || Math.Abs(card.Distance.Value-lastM.Value)>CardTracker.StepM))Assign("unclear",v);
             }
             if(o.Rows!=null)alone=o.Rows.Length==1;
             // One card more on a single picture is none.
             more=o.Cards.Length>count?more+1:0;
-            if(!plan.Group || v.Assigned!=null || more!=1)count=o.Cards.Length;
+            if(!plan.Many || v.Assigned!=null || more!=1)count=o.Cards.Length;
             slot=card.Slot;placeAt=at;fewer=false;oddAt=null;
             // A row that was found stays the enemy's while it can be followed.
             var linked=track==null?null:Row(track,o);
             // In a group a row that is not read may be the one.
-            if(plan.Group && linked!=enemy && (o.Rows==null || o.Rows.Any(r=>!r.Distance.HasValue)))linked=null;
+            if(plan.Many && linked!=enemy && (o.Rows==null || o.Rows.Any(r=>!r.Distance.HasValue)))linked=null;
             var old=who.Known.FirstOrDefault(t=>t.Ref==enemy);
             if(linked.HasValue)enemy=linked;
             else if(old==null || card.Distance.HasValue && at-old.ReadAt<=GapMs && !who.Fitting(card.Distance.Value).Contains(old.Ref))enemy=null;
@@ -352,7 +355,7 @@ namespace EveOS
                 if(placed){placed=false;endedAt=at;}
             }
             double? active=null;
-            if(ours && target.HasValue && (row!=null || plan.Group)){
+            if(ours && target.HasValue && (row!=null || plan.Many)){
                 bool read=o.Rows!=null && row!=null,named=read && row.Row.InCaption==true && o.Rows.Count(r=>r.InCaption!=false)==1;
                 bool off=read && row.Row.InCaption==false;
                 v.OrderOn=leftOrder?"unknown":given.HasValue?off?"other":"target":row==null?"unknown":
@@ -363,7 +366,7 @@ namespace EveOS
                 if(other && !otherBefore)v.OrderOn="unknown";
                 active=v.OrderOn=="other"?0:v.OrderOn!="target" || !v.OrderRangeM.HasValue?(double?)null:Fits(v.OrderRangeM.Value)?1:0;
                 // In a group an order that nobody can place is given anew.
-                if(!plan.Group || v.OrderOn!="unknown" || other)unsureAt=null;
+                if(!plan.Many || v.OrderOn!="unknown" || other)unsureAt=null;
                 else if(at-(unsureAt=unsureAt??at)>=LossMs)active=0;
             }
             else if(!ours && target.HasValue && v.Order!=null)active=0;

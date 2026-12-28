@@ -89,6 +89,7 @@ namespace EveOS
             yield return "Корабль: "+b.Ship+". Манёвр: "+Maneuver(b.Maneuver,b.ClientRangeM)+". Коридор: "+km(b.MinM)+" – "+km(b.MaxM)+".";
             yield return "Почему: "+b.Why;
             yield return "Врагов в Overview: не больше "+b.MaxEnemies+(b.Group?". Захваченные цели по очереди.":".");
+            if(b.Ambush!=null)yield return "Засада: сам захватывает врагов на вкладке Targets не дальше "+km(b.Ambush.WithinM)+". Почему: "+b.Ambush.Why;
             foreach(var n in BlueprintCheck.Notes(b,ship))yield return "Заметка. "+Refuse(n);
             yield return "До вылета:";
             foreach(var s in b.Preflight)yield return s.Setting.HasValue?"- УСТАВКА КЛИЕНТА: "+Maneuver(s.Setting.Value,s.Metres.Value)+". "+s.Value:"- "+s.What+": "+s.Value;

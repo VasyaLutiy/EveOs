@@ -24,6 +24,8 @@ namespace EveOS
             if(ship.Name!=null && !String.Equals(ship.Name,b.Ship,StringComparison.OrdinalIgnoreCase))
                 no.Add(new Blueprint.Refusal("other_ship","ship",b.Ship+" / "+ship.Name));
             Corridor(b,ship,no);
+            if(b.Ambush!=null && ship.LockRangeM.HasValue && b.Ambush.WithinM>ship.LockRangeM)
+                no.Add(new Blueprint.Refusal("target_beyond_lock","ambush.within_m",M(b.Ambush.WithinM)+" / "+M(ship.LockRangeM.Value)));
             foreach(var r in b.Rules)CheckRule(r,ship,no);
             // The circle of a rule that is wrong by itself says nothing.
             if(no.Count==0){

@@ -20,7 +20,7 @@ namespace EveOS
     // eyes and the rules are those of the observer, the hands are CardManeuver and
     // press_key behind InputAuthority. What is added here is only when to begin
     // and when to stop.
-    sealed class BlueprintFlight
+    sealed partial class BlueprintFlight
     {
         internal const int StillMs=2000,JitterPx=5;
         // The minute of the show.
@@ -125,6 +125,7 @@ namespace EveOS
             plan=b;ship=passport;eyes=guard;owner=authority;grant=open;files=writer;say=tell;sound=beep;
             sight=new BlueprintSight(b,passport,long.MaxValue,true);table=b.Table();danger=Danger(b);
             Report=new ShowReport(b,passport);
+            Lay();
         }
 
         // Any thread. After this no gesture can begin, and one that has begun is
@@ -167,12 +168,14 @@ namespace EveOS
                     // after that. Wait for it, else its mode is still the old one.
                     owner.Pause();
                     end=Quit??end;
-                    if(Quit!=null || Gestures>0 || !Early(end) || owner.Mode!=ControlMode.Paused)break;
+                    // An ambush may wait for minutes. The hand of the operator ends it
+                    // there as well, it must not lie in wait again behind their back.
+                    if(Quit!=null || Gestures>0 || ambush!=null && Report.Began || !Early(end) || owner.Mode!=ControlMode.Paused)break;
                     // Nothing was sent yet: the operator only moved the mouse, or
                     // the picture is not what it was. Begin anew, any time.
                     if(Report.Began)sound(false);
                     Report.Forget();
-                    channel=null;rest=null;order=null;ordering=null;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();
+                    channel=null;rest=null;order=null;ordering=null;orderFor=null;again=false;firstAt=-1;state=new RuleTable.State();Lay();
                     lock(gate){halt=null;halted.Reset();}
                     say("Ещё ничего не нажато, начну заново. Причина: "+ShowWords.End(end)+".");
                 }
@@ -282,6 +285,7 @@ namespace EveOS
                     if(end!=null)return end;
                     Volatile.Write(ref workAt,clock.ElapsedMilliseconds);
                 }
+                if(Lurk(at))continue;
                 using(var shot=new Shot()){
                     if(!Capture(shot)){
                         end=Ended()??(!Piloted || ++failed>=Failures?"capture_failed":null);
@@ -297,7 +301,9 @@ namespace EveOS
                     foreign=other==null?0:foreign+1;
                     if(foreign>=Twice){Alarm=other;Halt("other_ship");return "other_ship";}
                     var seen=shot.Read.Seen;
-                    var view=sight.Observe(BlueprintEyes.Read(shot.Read,shot.Ship,ship));
+                    var look=BlueprintEyes.Read(shot.Read,shot.Ship,ship);
+                    if(ambush!=null)look.Seen=Ambushed(shot,look);
+                    var view=sight.Observe(look);
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
                     // The row is known to be this card's.
                     if(active!=null && !active.Distance.HasValue)active.Distance=(int?)view[Blueprint.Distance];
@@ -312,13 +318,19 @@ namespace EveOS
                     range=view.Readings.Blocked!=null?range+1:0;
                     // Blind to the shield the hands pause, they do not give up.
                     string wait=foreign>0?"other_ship":crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??view.Readings.NoHands;
+                    // An ambush waits until the others are gone. A fight does not.
+                    bool many=crowd>=Twice && !(ambush!=null && ambush.Now!=Ambush.Phase.Held);
+                    if(ambush!=null){
+                        calm=foreign>0?"other_ship":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop;
+                        if(wait=="no_target" || wait=="active_card_unread")wait=ambush.Waits??wait;
+                    }
                     gone=view.Readings.Stop!=null?gone+1:0;
                     if(low>=Twice && Alarm==null)Alarm=danger.Where(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))).Select(r=>r.Text).FirstOrDefault()??"щит так низко, что не читается";
                     Latest=new Moment{View=view,At=shot.At,Wait=wait,Passport=sight.Passport,ClientM=sight.SettingM};
                     // Of a group the client makes the next locked one active itself.
                     bool next=Piloted?view.Assigned!=null:plan.Group && (view.Assigned=="after_loss" || view.Assigned=="again");
                     if(Report.Began){
-                        if(Piloted)end=gone>=Twice?view.Readings.Stop:crowd>=Twice?"more_enemies":low>=Twice?"shield_low":null;
+                        if(Piloted)end=gone>=Twice?view.Readings.Stop:many?"more_enemies":low>=Twice?"shield_low":null;
                         else end=view.Readings.Stop??(crowd>=Twice?"more_enemies":low>=Twice?"shield_low":range>=Twice?"wrong_setting":view.Lost!=null?"target_lost":
                             view.Assigned!=null && !next?plan.Group && view.Assigned=="unclear"?"target_unclear":"target_changed":null);
                         if(end!=null){
@@ -336,7 +348,7 @@ namespace EveOS
                             Report.Next(clock.ElapsedMilliseconds,view,news);
                         }
                         else if(view.Lost!=null){
-                            say("Захваченной цели больше нет, жду следующую.");
+                            if(ambush==null)say("Захваченной цели больше нет, жду следующую.");
                             files.Line(new {type="target",utc=ChaseWriter.Stamp(DateTime.UtcNow),target=(int?)null,by="lost"});
                         }
                         // Meant for the last target, and nothing was sent yet.
@@ -345,7 +357,7 @@ namespace EveOS
                         // Whatever is missing now is waited for in the flight itself.
                         Report.Begin(clock.ElapsedMilliseconds,view);
                         Interlocked.CompareExchange(ref beganAt,clock.ElapsedMilliseconds,-1);
-                        say("Рефлекс ведёт корабль."+(view.Assigned!=null?" Цель "+view.Readings.Subject+".":""));
+                        say(ambush!=null?AmbushWords.Tell(plan,AttackProfile.Current)+".":"Рефлекс ведёт корабль."+(view.Assigned!=null?" Цель "+view.Readings.Subject+".":""));
                         if(view.Assigned!=null)files.Line(new {type="target",utc=ChaseWriter.Stamp(DateTime.UtcNow),target=view.Readings.Subject,by=view.Assigned});
                         Note(shot,view,null);
                         sound(true);
@@ -373,6 +385,10 @@ namespace EveOS
                     foreach(var o in made.Outcomes)Report.Outcome(o);
                     if(made.Rule!=null)Do((Rule)made.Rule,shot,view);
                     if(order!=null)Steer(shot,view);
+                    if(ambush!=null){
+                        if(made.Rule==null)Pick(shot);
+                        Told();
+                    }
                     Note(shot,view,made);
                 }
                 halted.WaitOne((int)Math.Max(0,PeriodMs-(clock.ElapsedMilliseconds-at)));
@@ -436,7 +452,7 @@ namespace EveOS
                 order=new CardManeuver(channel,"show-"+ ++requests,card.Ref,plan.Maneuver==Blueprint.Order.Orbit?"W":"E",
                     ()=>clock.ElapsedMilliseconds,()=>Why==null,null,
                     // The caption of the last target may still stand there.
-                    plan.Group && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"));
+                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"));
                 orderFor=view.Readings.Subject;again=order.Again;
             }
         }
@@ -454,7 +470,7 @@ namespace EveOS
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
                 Report.Act(ordering,Interlocked.Read(ref lastAt),view,order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail);
                 // The caption was another one before, so the next one is ours.
-                if(plan.Group && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
+                if(plan.Many && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
             }
             // The table looks for the order itself, no need to wait for more.
             else if(waiting && view[Blueprint.Ordered]==1)order.Revoke("order_seen");
@@ -528,19 +544,25 @@ namespace EveOS
                 if(first && !sent)Interlocked.CompareExchange(ref firstAt,-1,lastAt);
             }
         }
-        string Stamp(){long zero=Piloted?beganAt:firstAt;return zero<0?"+0,0 с":"+"+ShowWords.Seconds((Piloted?clock.ElapsedMilliseconds:lastAt)-zero);}
+        string Stamp(){return Stamp(Piloted?clock.ElapsedMilliseconds:lastAt);}
+        string Stamp(long at){long zero=Piloted?beganAt:firstAt;return zero<0?"+0,0 с":"+"+ShowWords.Seconds(Math.Max(0,at-zero));}
 
         // After the gesture, so that none waits for the disk.
         void Note(Shot s,View view,RuleTable.Decision made){
-            var f=new ChaseFrame{N=++frames,Utc=s.Utc,At=s.At,Cursor=Json.Encode(s.Cursor),Png=new[]{s.Cards,s.Panel,s.Ship}.Select(b=>{
-                using(var m=new MemoryStream()){b.Save(m,ImageFormat.Png);return m.ToArray();}}).ToArray()};
-            files.Frame(f);
-            files.Line(new {type="frame",n=f.N,utc=ChaseWriter.Stamp(f.Utc),atMs=f.At,ageMs=s.AgeMs,view=view.Report(),
+            // An ambush may wait for minutes, and most of its pictures are alike.
+            int n=Watching && frames%10!=0?++frames:Keep(s);
+            files.Line(new {type="frame",n,utc=ChaseWriter.Stamp(s.Utc),atMs=s.At,ageMs=s.AgeMs,view=view.Report(),
                 rows=s.Read.Seen.Rows==null?null:s.Read.Seen.Rows.Select(r=>new {distanceM=r.Distance,selected=r.Selected,inCaption=r.InCaption}).ToArray(),
                 cards=s.Read.Seen.Cards==null?null:s.Read.Seen.Cards.Select(c=>new {slot=c.Slot,active=c.Active,distanceM=c.Distance,covered=c.Covered}).ToArray(),
                 maneuver=order==null?null:order.Report(),
                 decision=made==null?null:new {rule=made.Rule==null?null:made.Rule.Id,reason=made.Reason,silent=made.Silent}});
             Report.Frame(s.AgeMs);
+        }
+        int Keep(Shot s){
+            int n=++frames;
+            files.Frame(new ChaseFrame{N=n,Utc=s.Utc,At=s.At,Cursor=Json.Encode(s.Cursor),Png=new[]{s.Cards,s.Panel,s.Ship}.Select(b=>{
+                using(var m=new MemoryStream()){b.Save(m,ImageFormat.Png);return m.ToArray();}}).ToArray()});
+            return n;
         }
     }
 
@@ -569,6 +591,8 @@ namespace EveOS
         internal void Pilot(long at,string what){lock(deeds)deeds.Add(new Deed{At=at,Text="Малая: "+what});}
         // A group: somebody is gone, the show goes on with the active card.
         internal void Next(long at,View v,string news){lock(deeds)if(Beside || deeds.Count>0)deeds.Add(new Deed{At=at,Text=news+BlueprintWords.Capital(Facts(v))});}
+        // One step of the ambush.
+        internal void Step(long at,string what){lock(deeds)deeds.Add(new Deed{At=at,Text=what.TrimEnd('.')});}
         internal void Frame(long age){ages.Add(age);}
         internal void Act(Rule r,long at,View v,string what){
             lock(deeds)deeds.Add(new Deed{Rule=r,At=at,Text=what+". Правило "+r.Id+": "+String.Join("; ",r.When.Select(BlueprintWords.Condition))+". Было: "+Facts(v)});

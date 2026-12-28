@@ -1,0 +1,294 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace EveOS {
+    // From a row of the table of pilots to his active card (#141). Decides whom
+    // to lock, when a click is due and which card is his. Holds no hands and no
+    // clock. The rules of the blueprint fly only on the card this class shows.
+    //
+    // One attempt needs one reason: he came out of warp, he came within the
+    // distance, he is a quarter nearer than last time, or the lock we had is
+    // gone. Without a new one nothing is clicked again, and three attempts in a
+    // row that brought no card end it for this pilot.
+    sealed class Ambush {
+        internal enum Phase {Watch,Locking,Held}
+        internal sealed class Step {
+            internal string What,Colour,Detail;
+            internal long At;
+            internal int Pilot;
+            internal int? DistanceM;
+        }
+        // The client locks a frigate in a few seconds and a slow ship later.
+        internal const int LockMs=10000;
+        internal const int Tries=3;
+        const int Misses=5;
+        // A row that is hidden for a moment is no sign that he left.
+        const int GoneMs=1500;
+        // The table and the card repaint at different moments. Another card must
+        // fit worse by NearerM, else nobody can tell them apart.
+        const int CardM=2500,NearerM=500;
+        // The card and the row of one ship are never so far apart.
+        const int ApartM=6000;
+        const int SeekMs=10000,ClickMs=1500,Clicks=2;
+        internal const int Places=6;
+
+        readonly Blueprint.Trap plan;
+        readonly int most;
+        readonly HashSet<RowColour> prey;
+        readonly PilotTracks pilots=new PilotTracks();
+        sealed class Tried {
+            internal int Count,Missed,Entered;
+            internal long FreeAt;
+            internal int? M;
+            internal bool Lost;
+        }
+        sealed class Border {internal bool Inside;internal int Entered;}
+        readonly Dictionary<int,Tried> tried=new Dictionary<int,Tried>();
+        readonly Dictionary<int,Border> borders=new Dictionary<int,Border>();
+        readonly HashSet<int> warping=new HashSet<int>(),free=new HashSet<int>();
+
+        internal Phase Now {get;private set;}
+        // Why nothing is pressed. Null while the rules may fly.
+        internal string Waits {get;private set;}
+        internal PilotTracks.Pilot Prey {get;private set;}
+        internal readonly Queue<Step> Steps=new Queue<Step>();
+        // The last target is gone for good. Whoever comes next is another one.
+        internal bool Released {get;private set;}
+        int cards,slot,idle,clicks,fewer,more,odd,fits,fitting;
+        int? seen;
+        long lockedAt,clickedAt,seekAt=-1,cardAt;
+        int? cardM;
+        // Only this place is told to the rules, whatever stands in the others.
+        TargetCard card;
+        bool active,unread;
+
+        // Only colours the active profile attacks may be named, see Refuse.
+        internal Ambush(Blueprint b,AttackProfile profile){
+            plan=b.Ambush;most=b.MaxEnemies;Waits="nobody";
+            prey=new HashSet<RowColour>(profile.Colours.Where(c=>plan.Colours==null || plan.Colours.Contains(c.Name)));
+        }
+        // Null when the blueprint only narrows the profile of the operator.
+        internal static string Refuse(Blueprint b,AttackProfile profile){
+            if(b.Ambush==null)return null;
+            if(profile.Colours.Length==0)return "Засада: в pilot.yaml не указан "+AttackProfile.Active+", атаковать некого.";
+            var odd=(b.Ambush.Colours??new string[0]).Where(c=>profile.Colours.All(p=>p.Name!=c)).ToArray();
+            return odd.Length==0?null:"Засада: чертёж называет "+String.Join(", ",odd)+", а в профиле атаки «"+profile.Name+"» только "+
+                String.Join(", ",profile.Colours.Select(c=>c.Name))+". Чертёж может сузить профиль, но не расширить.";
+        }
+        static string Told(PilotTracks.Pilot p){return p.Row.Colour==null?null:p.Row.Colour.Told;}
+        void Tell(string what,PilotTracks.Pilot p,long at,string detail=null){
+            Steps.Enqueue(new Step{What=what,At=at,Pilot=p.Ref,Colour=Told(p),DistanceM=p.Row.Contact.Distance??p.LastM,Detail=detail});
+        }
+        bool Wanted(PilotTracks.Pilot p){return p.Row.Enemy && prey.Contains(p.Row.Colour);}
+
+        // Every look at the table. Null rows: it was not read.
+        internal void Observe(PilotRow[] rows,long at){
+            pilots.Observe(rows,at);
+            if(Prey!=null && !pilots.All.Contains(Prey)){
+                // The table was covered for long. The same name is the same pilot.
+                var again=pilots.All.OrderByDescending(p=>HugePanelReader.NameAlike(p.Row.Name,Prey.Row.Name)).FirstOrDefault(p=>HugePanelReader.NameAlike(p.Row.Name,Prey.Row.Name)>=PilotTracks.SameName);
+                if(again!=null){
+                    Tried t;
+                    if(tried.TryGetValue(Prey.Ref,out t))tried[again.Ref]=t;
+                    Prey=again;
+                }
+            }
+            seen=rows==null?(int?)null:rows.Count(r=>r.Enemy);
+            unread=rows==null;
+            foreach(var p in pilots.All.Where(p=>p.SeenAt==at)){
+                Border b;
+                if(!borders.TryGetValue(p.Ref,out b))borders[p.Ref]=b=new Border();
+                int? m=p.Row.Contact.Distance;
+                if(b.Inside && m>plan.WithinM*1.1)b.Inside=false;
+                else if(!b.Inside && m<=plan.WithinM){b.Inside=true;b.Entered++;}
+                if(!Wanted(p))continue;
+                if(p.Flight==PilotTracks.Flight.Inbound){free.Remove(p.Ref);if(warping.Add(p.Ref))Tell("in_warp",p,at);}
+                else if(p.Free){if(free.Add(p.Ref))Tell("out_of_warp",p,at,warping.Contains(p.Ref)?null:"already_here");}
+                else if(p.Flight==PilotTracks.Flight.Leaving){if(free.Remove(p.Ref) | warping.Remove(p.Ref))Tell("leaves",p,at);}
+            }
+        }
+        // Why he may be locked now, null when there is no new reason.
+        string Reason(PilotTracks.Pilot p){
+            Tried t;
+            if(!tried.TryGetValue(p.Ref,out t))return p.Flight==PilotTracks.Flight.Landed?"landed":"here";
+            return t.Count>=Tries?null:t.Missed>0?"not_clicked":t.Lost?"lock_lost":p.FreeAt!=t.FreeAt?"landed":
+                borders[p.Ref].Entered!=t.Entered?"came_near":p.Row.Contact.Distance<=t.M*.75?"nearer":null;
+        }
+        // Whom to click on this very look, else null and Waits tells why.
+        internal PilotTracks.Pilot Aim(string blind,long at){
+            if(Now!=Phase.Watch)return null;
+            var here=pilots.All.Where(p=>p.SeenAt==at && Wanted(p)).ToArray();
+            var near=here.Where(p=>p.Row.Contact.Distance<=plan.WithinM).ToArray();
+            var ready=near.Where(p=>p.Free && Reason(p)!=null).OrderBy(p=>p.Row.Contact.Distance).ToArray();
+            Waits=blind??(unread?"table_unread":seen>most?"more_enemies":here.Length==0?"nobody":ready.Length>0?null:
+                near.Any(p=>p.Free)?"tried":
+                near.Length>0?near.Any(p=>p.Row.SpeedAtLeast.HasValue)?"in_warp":near.All(p=>!p.Row.Contact.Velocity.HasValue)?"speed_unread":"maybe_in_warp":
+                here.Any(p=>p.Flight==PilotTracks.Flight.Inbound)?"in_warp":here.All(p=>!p.Row.Contact.Distance.HasValue)?"distance_unread":"too_far");
+            return Waits==null?ready[0]:null;
+        }
+        // The cards on the frame of the click. before: on the picture before it.
+        internal bool Room(TargetCard[] now,int? before){
+            Waits=now==null || now.Any(c=>c.Covered)?"cards_unread":now.Length>=Places?"no_free_place":now.Length!=before?"cards_changing":null;
+            return Waits==null;
+        }
+        // The button went down on his row.
+        internal void Clicked(PilotTracks.Pilot p,int count,long at){
+            string why=Reason(p);
+            Tried t;
+            if(!tried.TryGetValue(p.Ref,out t))tried[p.Ref]=t=new Tried();
+            t.Count++;t.Missed=0;t.Lost=false;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
+            Prey=p;cards=count;fewer=0;lockedAt=at;Now=Phase.Locking;Waits="locking";Released=false;
+            Tell("click",p,at,why);
+        }
+        // Nothing was clicked: his row had moved, or the gesture was cut short.
+        internal void Missed(PilotTracks.Pilot p,string why,long at){
+            Tried t;
+            if(!tried.TryGetValue(p.Ref,out t))tried[p.Ref]=t=new Tried{FreeAt=p.FreeAt,Entered=borders[p.Ref].Entered,M=p.Row.Contact.Distance};
+            Waits="not_clicked";
+            // So often is no chance any more. It counts as an attempt.
+            if(++t.Missed>=Misses){t.Missed=0;t.Count++;}
+            Tell("not_clicked",p,at,why);
+        }
+        void Give(string what,long at,string detail=null){
+            Tell(what,Prey,at,detail);
+            if(Now==Phase.Held){Tried t;if(tried.TryGetValue(Prey.Ref,out t))t.Lost=true;Released=true;}
+            Now=Phase.Watch;Prey=null;card=null;Waits="nobody";seekAt=-1;
+        }
+        // He is not on the table any more, or flies away from it in warp.
+        bool Away(long at){return Prey.Flight==PilotTracks.Flight.Leaving || !unread && at-Prey.SeenAt>=GoneMs;}
+        int? RowM(long at){return at-Prey.SeenAt<=GoneMs?Prey.Row.Contact.Distance??Prey.LastM:null;}
+
+        // Every full picture after Observe. Null cards: they were not read.
+        internal void See(TargetCard[] now,long at){
+            if(Now==Phase.Watch)return;
+            // A window hides the table and the cards together.
+            bool hidden=now==null || now.Length==0 && unread;
+            if(Now==Phase.Locking){Await(now,hidden,at);return;}
+            Hold(now,hidden,at);
+        }
+        void Await(TargetCard[] now,bool hidden,long at){
+            if(Away(at)){Give("left",at);return;}
+            if(at-lockedAt>=LockMs){Give("no_card",at);return;}
+            if(hidden)return;
+            // One of the old ones is gone, the others moved up.
+            fewer=now.Length<cards?fewer+1:0;
+            if(fewer>=2){cards=now.Length;fewer=0;}
+            int? m=RowM(at);
+            if(now.Length<=cards || !m.HasValue)return;
+            var fresh=now.Skip(cards).ToArray();
+            // A card without its distance may be his. The next picture will tell.
+            if(fresh.Any(c=>c.Covered || !c.Distance.HasValue))return;
+            var his=fresh.Where(c=>Math.Abs(c.Distance.Value-m.Value)<=CardM).ToArray();
+            if(his.Length!=1)return;
+            tried[Prey.Ref].Count=0;
+            Now=Phase.Held;cards=now.Length;active=false;odd=0;seekAt=-1;
+            Take(his[0],at);
+            Tell("card",Prey,at);
+            Judge(at);
+        }
+        void Take(TargetCard c,long at){
+            slot=c.Slot;card=c;clicks=0;idle=0;clickedAt=0;cardM=c.Distance??cardM;cardAt=at;
+        }
+        void Hold(TargetCard[] now,bool hidden,long at){
+            card=null;
+            if(hidden){Waits="cards_unread";return;}
+            if(now.Length==0){
+                // One picture may be misread.
+                Waits="cards_unread";
+                if(++odd>=2)Give("lost",at,"card_gone");
+                return;
+            }
+            fewer=now.Length<cards?fewer+1:0;
+            more=now.Length>cards?more+1:0;
+            if(more>=2){cards=now.Length;more=0;}
+            if(seekAt<0){
+                if(now.Length<cards){Waits="target_unproven";if(fewer>=2)Seek(at);return;}
+                var c=now[slot];
+                int? row=RowM(at);
+                // Cards keep their places while their number does not change. The
+                // distances must not speak against it on two pictures in a row.
+                bool jumps=c.Distance.HasValue && cardM.HasValue && at-cardAt<=GoneMs && Math.Abs(c.Distance.Value-cardM.Value)>CardTracker.StepM,
+                    apart=c.Distance.HasValue && row.HasValue && Math.Abs(c.Distance.Value-row.Value)>ApartM,gone=!unread && at-Prey.SeenAt>=GoneMs;
+                odd=jumps || apart || gone?odd+1:0;
+                if(odd>=2){Seek(at);return;}
+                card=c;
+                if(odd==0 && c.Distance.HasValue){cardM=c.Distance;cardAt=at;}
+                Judge(at);
+                return;
+            }
+            Waits="target_unproven";
+            if(Away(at)){Give("lost",at,"he_left");return;}
+            if(at-seekAt>=SeekMs){Give("lost",at,"unproven");return;}
+            int? m=RowM(at);
+            var order=!m.HasValue || now.Any(c=>!c.Distance.HasValue)?new TargetCard[0]:now.OrderBy(c=>Math.Abs(c.Distance.Value-m.Value)).ToArray();
+            Func<TargetCard,int> off=c=>Math.Abs(c.Distance.Value-m.Value);
+            if(order.Length==0 || off(order[0])>CardM || order.Length>1 && off(order[1])-off(order[0])<NearerM){fits=0;return;}
+            fits=order[0].Slot==fitting?fits+1:1;fitting=order[0].Slot;
+            if(fits<2)return;
+            seekAt=-1;odd=0;cards=now.Length;fewer=more=0;
+            Take(order[0],at);
+            Tell("same",Prey,at);
+            Judge(at);
+        }
+        void Seek(long at){seekAt=at;fits=0;odd=0;fewer=0;active=false;cardM=null;}
+        void Judge(long at){
+            if(card.Active==true){
+                Waits=null;idle=0;
+                if(!active)Tell("active",Prey,at,clicks>0?"by_click":"by_itself");
+                active=true;
+                return;
+            }
+            Waits=card.Active==false?"card_not_active":"active_card_unread";
+            idle=card.Active==false?idle+1:0;
+        }
+        // His card, when it is another one that the client has active. The rules
+        // may not fly on that one, so one click on his makes it active. Twice at
+        // most, and only while the pictures show that it is not.
+        internal TargetCard Pick(long at){
+            return Now==Phase.Held && card!=null && idle>=2 && !card.Covered && clicks<Clicks && (clicks==0 || at-clickedAt>=ClickMs)?card:null;
+        }
+        internal void Picked(long at){clicks++;clickedAt=at;idle=0;Tell("pick",Prey,at);}
+        // What the rules may see: his card alone, or none.
+        internal TargetCard[] Shown(){
+            if(Now!=Phase.Held)return new TargetCard[0];
+            bool mine=Waits==null && card!=null;
+            return new[]{new TargetCard{Slot=0,Portrait=card==null?default(System.Drawing.Point):card.Portrait,Active=mine?true:(bool?)null,Distance=mine?card.Distance:null}};
+        }
+        internal object Report(){
+            var p=Prey;
+            return new {state=Now==Phase.Watch?"watching":Now==Phase.Locking?"locking":"held",waitingFor=Waits==null?null:AmbushWords.Wait(Waits),code=Waits,
+                pilot=p==null?null:(object)new {colour=p.Row.Colour==null?null:p.Row.Colour.Name,distanceM=p.Row.Contact.Distance??p.LastM},enemies=seen};
+        }
+    }
+
+    static class AmbushWords {
+        static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
+            {"nobody","врага атакуемого цвета на вкладке нет"},{"in_warp","враг ещё в варпе, клиент его не захватит"},{"maybe_in_warp","не видно, вышел ли враг из варпа"},
+            {"too_far","враг дальше, чем разрешает засада"},{"distance_unread","дистанция врага не читается"},{"speed_unread","скорость врага не читается, вышел ли он из варпа, неизвестно"},
+            {"tried","захват не подтвердился, для новой попытки нужен новый повод"},{"more_enemies","врагов больше, чем разрешает чертёж"},
+            {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок или поверх стоит окно"},{"cursor_over_table","мышь стоит над Overview, убери её на космос"},
+            {"cards_unread","карточки целей не читаются"},{"no_free_place","все места для карточек заняты"},{"cards_changing","карточки целей меняются"},{"late_frame","кадр устарел, беру новый"},
+            {"capture_failed","кадр не получен"},{"locking","захват нажат, жду карточку"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
+            {"active_card_unread","не видно, какая карточка активна"},{"target_unproven","карточки сдвинулись, ищу его карточку"}};
+        internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:BlueprintWords.Why(code);}
+        static readonly Dictionary<string,string> steps=new Dictionary<string,string>{
+            {"in_warp","в варпе, приближается"},{"out_of_warp","вышел из варпа"},{"leaves","уходит в варп"},{"click","Ctrl и клик по его строке"},{"not_clicked","клик по строке не сделан"},
+            {"card","карточка появилась, захвачен"},{"pick","клик по его карточке"},{"active","его карточка активна, бой веду по чертежу"},{"no_card","карточки нет, захват не подтверждён, вслепую не повторяю"},
+            {"left","ушёл до захвата"},{"lost","захвата больше нет, жду дальше"},{"same","нашёл его карточку на новом месте"}};
+        static readonly Dictionary<string,string> details=new Dictionary<string,string>{
+            {"already_here","уже был здесь"},{"landed","повод: вышел из варпа"},{"here","повод: он здесь"},{"came_near","повод: подошёл снова"},{"nearer","повод: стал ближе"},{"lock_lost","повод: прежний захват пропал"},
+            {"row_changed","строка сменила место"},{"by_itself","сделал клиент"},{"by_click","после клика"},{"card_gone","карточка пропала"},{"he_left","его нет на вкладке"},{"unproven","не видно, какая карточка его"}};
+        internal static string Say(Ambush.Step s){
+            string detail;
+            return "Засада, пилот "+s.Pilot+(s.Colour==null?"":" ("+s.Colour+")")+(s.DistanceM.HasValue?", "+BlueprintWords.Number(Blueprint.Distance,s.DistanceM.Value):"")+": "+steps[s.What]+
+                (s.Detail==null?"":", "+(details.TryGetValue(s.Detail,out detail)?detail:s.Detail))+".";
+        }
+        internal static string Tell(Blueprint b,AttackProfile profile){
+            var only=b.Ambush.Colours;
+            return "Засада на вкладке Targets: сам захватываю пилотов ("+AttackProfile.Tell(profile.Colours.Where(c=>only==null || only.Contains(c.Name)))+") не дальше "+
+                BlueprintWords.Number(Blueprint.Distance,b.Ambush.WithinM)+", врагов не больше "+b.MaxEnemies.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+}

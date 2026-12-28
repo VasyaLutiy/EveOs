@@ -110,6 +110,13 @@ namespace EveOS
         internal const int MostEnemies=5;
         internal int MaxEnemies=1;
         internal bool Group {get{return MaxEnemies>1;}}
+        // With this section the reflex takes its targets from the table of pilots
+        // by itself (#141). Whom it may attack is the profile of the operator, the
+        // blueprint only narrows it. Null: every target is locked by somebody else.
+        internal sealed class Trap {internal int WithinM;internal string[] Colours;internal string Why;}
+        internal Trap Ambush;
+        // One target after another, so what the last one left on the screen may lie.
+        internal bool Many {get{return Group || Ambush!=null;}}
         internal Rule[] Rules;
         internal string[] Missing,WeakPoints;
         internal bool Inside(int m){return m>=MinM && m<=MaxM;}
@@ -126,8 +133,9 @@ namespace EveOS
         }
 
         // Every field is required, one that is not known is an error: a typing
-        // mistake must not pass for a rule that never fires. Only the number of
-        // enemies may be missing, then it is one, as before that field existed.
+        // mistake must not pass for a rule that never fires. The number of enemies
+        // may be missing, then it is one, as before that field existed. So may the
+        // ambush, and the colours in it: then they are those of the profile.
         internal static Blueprint Parse(string json){
             object data;
             try{data=Json.Parse(json);}
@@ -137,9 +145,10 @@ namespace EveOS
             // Before anything else: another version may have other fields.
             if(!m.ContainsKey("version"))throw new FormatError("missing_field","version");
             if(!(m["version"] is int) || (int)m["version"]!=Version)throw new FormatError("unknown_version","version",Convert.ToString(m["version"],CultureInfo.InvariantCulture));
-            const string crowd="max_enemies";
+            const string crowd="max_enemies",trap="ambush",colours="colours";
             var fields=new List<string>{"version","ship","preflight","maneuver","rules","missing","weak_points"};
             if(m.ContainsKey(crowd))fields.Add(crowd);
+            if(m.ContainsKey(trap))fields.Add(trap);
             Exactly(m,"",fields.ToArray());
             var move=Object(m,"maneuver","maneuver");
             Exactly(move,"maneuver.","kind","client_range_m","corridor_min_m","corridor_max_m","why");
@@ -160,6 +169,16 @@ namespace EveOS
                 double most=Number(m,crowd,"");
                 if(most!=Math.Floor(most) || most<1 || most>MostEnemies)throw new FormatError("bad_enemies",crowd,"1–"+MostEnemies);
                 b.MaxEnemies=(int)most;
+            }
+            if(m.ContainsKey(trap)){
+                var a=Object(m,trap,trap);
+                bool narrow=a.ContainsKey(colours);
+                Exactly(a,"ambush.",narrow?new[]{"within_m","why",colours}:new[]{"within_m","why"});
+                b.Ambush=new Trap{WithinM=Metres(a,"within_m","ambush.").Value,Why=Text(a,"why","ambush.",2000)};
+                if(narrow && a[colours]!=null){
+                    b.Ambush.Colours=Texts(a,colours,"ambush.");
+                    if(b.Ambush.Colours.Length==0)throw new FormatError("empty","ambush.colours");
+                }
             }
             if(b.Rules.Length==0)throw new FormatError("empty","rules");
             var twice=b.Rules.GroupBy(r=>r.Id).FirstOrDefault(g=>g.Count()>1);
@@ -209,9 +228,9 @@ namespace EveOS
             if(v.Length>most)throw new FormatError("too_many",at+field,most.ToString(CultureInfo.InvariantCulture));
             return v.Cast<Map>().ToArray();
         }
-        static string[] Texts(Map m,string field){
+        static string[] Texts(Map m,string field,string at=""){
             var v=m[field] as object[];
-            if(v==null || v.Any(x=>!(x is string)))throw new FormatError("wrong_type",field,"list of texts");
+            if(v==null || v.Any(x=>!(x is string)))throw new FormatError("wrong_type",at+field,"list of texts");
             return v.Cast<string>().ToArray();
         }
         static string Text(Map m,string field,string at,int most){
