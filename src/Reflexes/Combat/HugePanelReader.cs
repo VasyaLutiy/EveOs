@@ -1013,6 +1013,11 @@ namespace EveOS {
                 }
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
+                // Only for callers that never press by the older rules.
+                if(result.Contacts==null && observer){
+                    result.Contacts=PilotContacts(panel,out result.Layout);
+                    if(result.Contacts!=null)result.SelectedKm=ReadInteger(Selected(new Raster(panel),0,result.Layout.Row));
+                }
                 if((result.Mode=="E" || result.Mode=="W") && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;

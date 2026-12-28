@@ -47,6 +47,9 @@ namespace EveOS
         sealed class Letter {internal WakeRule.Event Event;internal string Id,Thread;internal long At;internal DateTime Utc;}
         // The end of a warp is worth a closer look than a quiet flight.
         const int QuietMs=1000,CloseMs=350;
+        // The end of somebody else's warp: he may be gone 4 s later. This is
+        // from the start of one look to the next, so a core is not kept busy.
+        const int HuntMs=120;
         readonly WakeLink link;
         readonly Func<Shot> eyes;
         readonly Func<bool> busy;
@@ -112,7 +115,7 @@ namespace EveOS
                         catch(Exception e){Blind(e.GetType().Name);}
                     }
                     if(rule.Close && close)continue;
-                    long rest=(close?CloseMs:QuietMs)-(clock.ElapsedMilliseconds-began);
+                    long rest=(close?rule.Hunting?HuntMs:CloseMs:QuietMs)-(clock.ElapsedMilliseconds-began);
                     if(stop.Token.WaitHandle.WaitOne((int)Math.Max(20,rest)))break;
                 }
             }catch(Exception e){WakeLog.Write("watch_failed",new Map{{"reason",e.GetType().Name+" "+PilotRpc.Safe(e.Message)}});}
@@ -137,20 +140,32 @@ namespace EveOS
             if(e!=null){
                 var facts=Facts(o);
                 var letter=new Letter{Event=e,Id="eveos-"+Guid.NewGuid().ToString("N"),Thread=thread,At=at,Utc=utc};
-                facts["event"]=letter.Id;facts["kind"]=e.Kind.ToString();facts["capturedUtc"]=ChaseWriter.Stamp(utc);facts["exitS"]=e.ExitS;facts["list"]=e.Kind==WakeRule.Kind.WarpEnd?e.List.ToString():null;
+                facts["event"]=letter.Id;facts["kind"]=e.Kind.ToString();facts["capturedUtc"]=ChaseWriter.Stamp(utc);facts["exitS"]=e.ExitS;facts["rows"]=e.Rows;facts["eventM"]=e.NearestM;facts["pilotMps"]=e.SpeedMps;facts["list"]=e.Kind==WakeRule.Kind.WarpEnd?e.List.ToString():null;
                 WakeLog.Write("detected",facts);
                 letters.Add(letter);
             }
-            return rule.Close || rule.Warping || o.Speed.Unit==WarpSpeed.Scale.Kilometres || o.Speed.Unit==WarpSpeed.Scale.Au;
+            return rule.Close || rule.Hunting || rule.Warping || o.Speed.Unit==WarpSpeed.Scale.Kilometres || o.Speed.Unit==WarpSpeed.Scale.Au;
         }
         internal static WakeRule.Look Read(Shot s,long at,WakeTabs tabs){
             Rectangle? table;
-            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table));
+            PilotRow[] pilots;
+            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots));
             string tab=HugePanelReader.OpenTab(s.Panel,table);
-            return new WakeRule.Look{At=at,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+            var o=new WakeRule.Look{At=at,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+            if(pilots!=null)Count(o);
+            return o;
         }
+        // Of the pilots only enemies count. Without one, those of an unknown side.
+        internal static void Count(WakeRule.Look o){
+            var rows=Side(o.Pilots,PilotSide.Enemy);
+            if(o.Unsure=rows.Length==0 && o.Pilots.Any(p=>p.Side==PilotSide.Unknown))rows=Side(o.Pilots,PilotSide.Unknown);
+            o.Enemies=ChaseRule.Presence.Of(rows);
+        }
+        static OverviewContact[] Side(PilotRow[] pilots,PilotSide side){return pilots.Where(p=>p.Side==side).Select(p=>p.Contact).ToArray();}
         static Map Facts(WakeRule.Look o){
-            return new Map{{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
+            // How many of each side. The picture of a name stays in memory.
+            var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Side).ToDictionary(g=>g.Key.ToString(),g=>(object)g.Count());
+            return new Map{{"pilots",pilots},{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
                 {"tabKnown",o.Tab==null?null:(object)o.TabShows},{"unit",o.Speed.Unit.ToString()},{"mps",o.Speed.Mps}};
         }
         void WriteLoop(){

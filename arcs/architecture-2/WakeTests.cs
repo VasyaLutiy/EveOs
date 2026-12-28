@@ -81,6 +81,84 @@ namespace EveOS
                 // More of them, fewer of them: still the same arrival.
                 Expect(new Story().Look(0,5).Look(1,5).Look(4,5).Look(2,5),Enemy1);
         }
+        // One pilot after another: speed, the end of a cut one, the sign of Radial.
+        sealed class Contact {
+            internal readonly WakeRule Rule=new WakeRule();
+            internal readonly List<string> Said=new List<string>();
+            internal long At;
+            static double[] Name(int who){var r=new Random(who);return Enumerable.Range(0,72*14).Select(i=>r.Next(3)==0?200.0:0).ToArray();}
+            internal static PilotRow Row(int m,int? speed,bool? closer=null,int who=1,PilotSide side=PilotSide.Enemy){
+                bool whole=speed<10000;
+                return new PilotRow{Side=side,Name=Name(who),Closer=closer,SpeedAtLeast=whole?null:speed,
+                    Contact=new OverviewContact{Distance=m<0?(int?)null:m,Velocity=whole?speed:null,Hostile=side==PilotSide.Enemy}};
+            }
+            internal Contact Look(int stepMs,params PilotRow[] rows){
+                At+=stepMs;
+                var o=new WakeRule.Look{At=At,Tab="A",TabShows=true,Pilots=rows,Speed=new WarpSpeed{Unit=WarpSpeed.Scale.Metres,Mps=0}};
+                WakeWatch.Count(o);
+                var e=Rule.Observe(o);
+                if(e!=null)Said.Add(WakeWords.Say(e,0).Substring(WakeWords.Mark.Length));
+                return this;
+            }
+            internal Contact Empty(int times=1){for(int i=0;i<times;i++)Look(1000);return this;}
+            internal string Expect(params string[] said){return Said.SequenceEqual(said)?null:"said ["+String.Join(" | ",Said)+"]";}
+        }
+        const string Comes="Вражеский пилот в варпе, приближается: 653 км.",Lands="Вражеский пилот вышел из варпа: 12 км, скорость 98 м/с.";
+        static string Pilots(){
+            Func<int,int?,bool?,PilotRow> r=(m,v,c)=>Contact.Row(m,v,c);
+            Func<Contact> comes=()=>new Contact().Empty(3).Look(1000,r(900000,1000000,true)).Look(120,r(653000,1000000,true));
+            // Comes, lands, flies, leaves. Also when the second picture shows no sign.
+            string wrong=comes().Look(120,r(13000,6699,true)).Look(120,r(12000,98,false)).Look(120,r(14000,224,false)).Look(120,r(14000,299,false))
+                .Look(120,r(22000,51000,false)).Look(120,r(-1,1000000,false)).Look(120,r(-1,1000000,null)).Empty(9).Expect(Comes,Lands);
+            if(wrong!=null)return wrong;
+            // The speed stays unread for a moment, the row is hidden for one.
+            wrong=comes().Look(120,r(40000,null,null)).Look(120).Look(120,r(12000,98,null)).Expect(Comes,Lands);
+            if(wrong!=null)return "gap: "+wrong;
+            // The picture at 100 m/s was missed: faster again, or no slower a repaint later.
+            wrong=comes().Look(120,r(13000,400,true)).Look(120,r(13000,430,true)).Look(120,r(13000,900,true)).Expect(Comes,"Вражеский пилот вышел из варпа: 13 км, скорость 430 м/с.")??
+                comes().Look(120,r(13000,400,true)).Look(120,r(13000,400,true)).Look(120,r(13000,400,true)).Expect(Comes)??
+                comes().Look(120,r(13000,400,true)).Look(350,r(14000,400,true)).Look(350,r(14000,400,true)).Expect(Comes,"Вражеский пилот вышел из варпа: 14 км, скорость 400 м/с.")??
+                // A list that is not repainted.
+                comes().Look(120,r(13000,6699,true)).Empty(4).Look(120,r(13000,6699,true)).Look(1000,r(13000,6699,true)).Look(1000,r(13000,6699,true)).Expect(Comes);
+            if(wrong!=null)return "missed: "+wrong;
+            // Was here when we came, warps off, and one who only passes by.
+            wrong=new Contact().Look(1000,r(12000,300,false)).Look(1000,r(12000,300,false)).Look(350,r(30000,51000,false)).Look(120,r(-1,1000000,false)).Look(120,r(-1,90,false)).Empty(9).Expect()??
+                comes().Look(120,r(-1,1000000,false)).Look(120,r(-1,98,false)).Empty(9).Expect(Comes);
+            if(wrong!=null)return "leaves: "+wrong;
+            // One picture alone, a fast drive, and a warp to nowhere in particular.
+            wrong=new Contact().Empty(3).Look(1000,r(653000,1000000,true)).Empty(9).Expect()??
+                new Contact().Empty(3).Look(1000,r(21000,9000,true)).Look(120,r(19000,11000,true)).Look(120,r(17000,90,true)).Expect("В Overview враг: 1 строка, ближайший 19 км.");
+            if(wrong!=null)return "no warp: "+wrong;
+            // Comes a second time.
+            wrong=comes().Look(120,r(12000,98,null)).Look(120,r(22000,51000,false)).Empty(9).Look(1000,r(653000,1000000,true)).Look(120,r(653000,1000000,true)).Look(120,r(12000,98,null)).Expect(Comes,Lands,Comes,Lands);
+            return wrong==null?null:"again: "+wrong;
+        }
+        static string Sides(){
+            Func<int,int,int?,bool?,PilotSide,PilotRow> r=(who,m,v,c,side)=>Contact.Row(m,v,c,who,side);
+            // Ours and strangers of a known colour come and go without a word.
+            foreach(var side in new[]{PilotSide.Ally,PilotSide.Neutral}){
+                string no=new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,side)).Look(120,r(1,600000,1000000,true,side)).Look(120,r(1,12000,98,null,side)).Look(1000,r(1,12000,98,null,side)).Expect();
+                if(no!=null)return side+": "+no;
+            }
+            var u=PilotSide.Unknown;var e=PilotSide.Enemy;
+            string wrong=new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,u)).Look(120,r(1,653000,1000000,true,u)).Look(120,r(1,12000,98,null,u))
+                .Expect("Пилот, сторона не распознана, в варпе, приближается: 653 км.","Пилот, сторона не распознана, вышел из варпа: 12 км, скорость 98 м/с.")??
+                // Not in warp. An enemy beside him is news.
+                new Contact().Empty(3).Look(1000,r(1,30000,200,null,u)).Look(350,r(1,30000,200,null,u)).Look(1000,r(1,30000,200,null,u),r(2,40000,200,null,e)).Look(350,r(1,30000,200,null,u),r(2,40000,200,null,e))
+                .Expect("В Overview пилот, сторона не распознана: 1 строка, ближайший 30 км.","В Overview враг: 1 строка, ближайший 40 км.");
+            if(wrong!=null)return wrong;
+            // Two enemies and an ally between them. The rows change places.
+            return new Contact().Empty(3).Look(1000,r(1,653000,1000000,true,e),r(2,700000,1000000,true,e)).Look(120,r(1,653000,1000000,true,e),r(3,660000,1000000,true,PilotSide.Ally),r(2,700000,1000000,true,e))
+                .Look(120,r(3,9000,50,null,PilotSide.Ally),r(2,12000,98,null,e),r(1,13000,1400,true,e)).Look(120,r(3,9000,50,null,PilotSide.Ally),r(1,12000,98,null,e),r(2,12000,150,null,e))
+                .Expect("Вражеские пилоты в варпе, приближаются: 2, ближайший 653 км.",Lands,Lands)??
+                (WakeWords.Say(new WakeRule.Event{Kind=WakeRule.Kind.Landed,Rows=2,Unread=1,NearestM=9870,SpeedMps=1200},0)=="[EveOS] Вражеские пилоты вышли из варпа: 2, ближайший из прочитанных 9,9 км, его скорость 1 200 м/с."?null:"words of two");
+        }
+        static string Colours(){
+            Func<int,int,int,PilotSide> side=(red,green,blue)=>HugePanelReader.Side(Color.FromArgb(red,green,blue));
+            return side(102,6,5)==PilotSide.Enemy && side(109,20,22)==PilotSide.Enemy && side(31,69,132)==PilotSide.Ally && side(95,97,96)==PilotSide.Neutral &&
+                // Background, a chosen row, orange, green, violet, a red one fading out.
+                new[]{side(10,11,13),side(26,40,46),side(110,55,5),side(20,100,30),side(90,30,120),side(32,11,10)}.All(x=>x==PilotSide.Unknown)?null:"colours";
+        }
         static string Hidden(){
             // Short gaps, an unread list and a tab that never shows enemies.
             var s=new Story().Look(0,3).Look(1,5);
@@ -302,6 +380,8 @@ namespace EveOS
             // Quiet space, then the end of the first warp of this recording.
             var quiet=files.First(f=>f.N==20);
             var play=files.Where(f=>f.N>=20 && f.N<=30).ToArray();
+            // Other tests write to the same log.
+            int sent=Count("accepted"),known=Count("bound");
             using(var s=new StandIn()){
                 long? from=null;
                 bool reflex=false;
@@ -353,7 +433,7 @@ namespace EveOS
                 if(log.Contains(s.Token))return "the token is in the log";
                 foreach(string step in new[]{"bound","detected","sending","accepted","thread_ignored","reflex_has_the_ship","awake"})
                     if(!log.Contains("\""+step+"\""))return "not in the log: "+step;
-                return Count("accepted")==1 && Count("bound")==1?null:"accepted "+Count("accepted")+" bound "+Count("bound");
+                return Count("accepted")==sent+1 && Count("bound")==known+1?null:"accepted "+Count("accepted")+" bound "+Count("bound");
             }
         }
         static bool Whole(ChaseSight.Entry f){
@@ -385,6 +465,167 @@ namespace EveOS
             }
             Console.WriteLine("  "+frames+" frames, reading "+(clock.ElapsedMilliseconds/Math.Max(1,frames))+" ms each");
             return expected<0 || said==expected?null:said+" messages, expected "+expected;
+        }
+
+        // The only enemy player of the first flight, 28 December, from the pictures
+        // the pilot saw in her chat. That is weak evidence: JPEG crops, one single
+        // picture every few seconds, put back to their place on the screen. The
+        // files are private. Here: seconds, file, place, and what a person reads.
+        sealed class Crop {
+            internal readonly int AtMs,X,Y;
+            internal readonly string File;
+            internal readonly PilotSide? Side;
+            internal readonly int? Metres,Mps;
+            // -1: a cut number, too fast for any drive.
+            internal Crop(int s,string file,int x,int y,PilotSide? side=null,int? m=null,int? mps=null){AtMs=s*1000;File=file;X=x;Y=y;Side=side;Metres=m;Mps=mps;}
+        }
+        static readonly Crop[] contact={
+            new Crop(0,"121138-669",1382,12),new Crop(4,"121142-673",1382,205,PilotSide.Enemy,653000,-1),new Crop(7,"121145-676",1382,12,PilotSide.Enemy,13000,6699),
+            new Crop(9,"121147-678",1382,12,PilotSide.Enemy,12000,98),new Crop(12,"121151-681",1382,12,PilotSide.Enemy,14000,224),new Crop(13,"121151-684",1382,12,PilotSide.Enemy,14000,299),
+            // The distance of the last one is cut as well and has lost its unit.
+            new Crop(16,"121154-686",1170,0,PilotSide.Enemy,22000,-1),new Crop(18,"121156-688",1382,12,PilotSide.Enemy,null,-1),new Crop(23,"121201-691",1382,12)};
+        static readonly Crop[] others={
+            new Crop(0,"115835-329",1382,12,PilotSide.Ally,15000,359),new Crop(0,"120442-555",1382,12,PilotSide.Enemy,3354,75),
+            new Crop(0,"120858-567",1382,12,PilotSide.Enemy,21000,0)};
+        // A crop without the heading lies over the picture before it.
+        static Bitmap Paste(string folder,params Crop[] crops){
+            var panel=new Bitmap(WakeWatch.PanelArea.Width,WakeWatch.PanelArea.Height,PixelFormat.Format32bppRgb);
+            using(var g=Graphics.FromImage(panel)){
+                g.Clear(Color.FromArgb(10,11,12));
+                foreach(var c in crops)using(var b=new Bitmap(Path.Combine(folder,c.File+".jpg")))
+                    g.DrawImage(b,new Rectangle(c.X-WakeWatch.PanelArea.X,c.Y,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+            }
+            return panel;
+        }
+        static Bitmap Panel(string folder,Crop c){return c.Y>150?Paste(folder,contact[0],c):Paste(folder,c);}
+        static string Read(string folder){
+            foreach(var c in contact.Concat(others))using(var p=Panel(folder,c)){
+                Rectangle? table;
+                PilotRow[] rows;
+                if(HugePanelReader.WakeRows(p,out table,out rows)!=null || rows==null || !table.HasValue)return c.File+" not read";
+                if(rows.Length!=(c.Side.HasValue?1:0))return c.File+" rows "+rows.Length;
+                if(!c.Side.HasValue)continue;
+                var r=rows[0];
+                bool speed=c.Mps==-1?!r.Contact.Velocity.HasValue && r.SpeedAtLeast>=20000:r.Contact.Velocity==c.Mps;
+                if(r.Side!=c.Side || r.Contact.Distance!=c.Metres || !speed)return c.File+" "+r.Side+" "+r.Contact.Distance+" m "+r.Contact.Velocity+" m/s, not below "+r.SpeedAtLeast;
+            }
+            // Other places: Militia before Type, everything after Name 12 px further.
+            using(var p=Panel(folder,contact[3]))using(var q=new Bitmap(p)){
+                using(var g=Graphics.FromImage(q)){
+                    Action<int,int,int> move=(from,to,width)=>g.DrawImage(p,new Rectangle(to,190,width,60),from,190,width,60,GraphicsUnit.Pixel);
+                    move(292,304,240);move(231,200,63);move(188,261,43);move(184,188,4);move(184,192,4);move(184,196,4);
+                }
+                Rectangle? table;PilotRow[] rows;
+                HugePanelReader.WakeRows(q,out table,out rows);
+                if(rows==null || rows.Length!=1 || rows[0].Side!=PilotSide.Enemy || rows[0].Contact.Distance!=12000 || rows[0].Contact.Velocity!=98 || rows[0].Contact.Radial!=529)return "moved columns";
+            }
+            // Two neutral ones, and tabs of the same evening that are no tables of pilots.
+            using(var p=Paste(folder,new Crop(0,"115651-264",1377,141))){
+                Rectangle? table;PilotRow[] rows;
+                HugePanelReader.WakeRows(p,out table,out rows);
+                if(rows==null || rows.Length!=2 || rows.Any(r=>r.Side!=PilotSide.Neutral))return "neutral";
+            }
+            foreach(var c in new[]{new Crop(0,"120043-383",1382,12),new Crop(0,"121025-613",1382,12),new Crop(0,"121536-744",1380,12),new Crop(0,"115551-239",1376,140)})using(var p=Paste(folder,c)){
+                HugeOverview.Header h;
+                if(HugePanelReader.PilotRows(p,out h)!=null)return c.File+" taken for pilots";
+            }
+            return null;
+        }
+        // Every picture stays on the screen until the next one, and the rule looks
+        // at its own pace. What is between two pictures nobody knows.
+        static string Flown(string folder){
+            var rule=new WakeRule();
+            var tabs=new WakeTabs(Path.Combine(Temp,Guid.NewGuid().ToString("N")+".json"));
+            var said=new List<string>();
+            using(var ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
+                long at=0;
+                foreach(var c in contact)using(var p=Panel(folder,c)){
+                    long end=c==contact.Last()?c.AtMs+10000:contact.First(x=>x.AtMs>c.AtMs).AtMs;
+                    for(;at<end;at+=rule.Close || rule.Hunting?120:1000){
+                        var e=rule.Observe(WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},at,tabs));
+                        if(e==null)continue;
+                        said.Add(c.File.Substring(7)+" "+WakeWords.Say(e,0));
+                        Console.WriteLine("  "+(at/1000.0).ToString("0.0")+" s, picture "+said.Last());
+                    }
+                }
+            }
+            return said.SequenceEqual(new[]{"673 "+WakeWords.Mark+Comes,"678 "+WakeWords.Mark+Lands})?null:"said otherwise";
+        }
+        // The real loop and the line to the stand-in. From the moment the picture
+        // changes on the screen, not from the capture.
+        static string Latency(string folder){
+            var play=contact.Take(6).ToArray();
+            var panels=play.Select(c=>Panel(folder,c)).ToArray();
+            var delays=new List<long>[]{new List<long>(),new List<long>()};
+            for(int round=0;round<3;round++)using(var s=new StandIn()){
+                // The end of the warp must not fall on the same moment of the loop.
+                var starts=new[]{0,2500+130*round,4000+170*round,5500+190*round,7000,7500};
+                Stopwatch t=null;
+                Func<WakeWatch.Shot> eyes=()=>{
+                    int i=0;
+                    if(t!=null)while(i+1<starts.Length && t.ElapsedMilliseconds>=starts[i+1])i++;
+                    lock(panels)return new WakeWatch.Shot{Panel=new Bitmap(panels[i]),Ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)};
+                };
+                string own=Guid.NewGuid().ToString();
+                s.Own=own;
+                using(var w=new WakeWatch(new WakeLink(s.Port,s.Token),eyes,()=>false,Path.Combine(Temp,"contact.json"))){
+                    w.Bind(Meta(own));
+                    Thread.Sleep(1500);
+                    t=Stopwatch.StartNew();
+                    for(int n=0;n<2;n++){
+                        if(!Until(()=>s.Taken.Count>n,9000))return "message "+n+" missing";
+                        delays[n].Add(t.ElapsedMilliseconds-starts[n==0?1:3]);
+                        string text=s.Taken[n].Items("input",9)[0].AsMap().Str("text");
+                        if(text!=WakeWords.Mark+(n==0?Comes:Lands))return text;
+                    }
+                    Thread.Sleep(2000);
+                    if(s.Taken.Count!=2)return "messages "+s.Taken.Count;
+                }
+            }
+            foreach(var p in panels)p.Dispose();
+            Console.WriteLine("  from the change of the picture to the message taken: in warp "+String.Join(", ",delays[0])+" ms, out of warp "+String.Join(", ",delays[1])+" ms");
+            return delays[1].Max()<1000?null:"late";
+        }
+        // What the reflex reads on the same pictures. The card is made up, there
+        // was none: this proves the reading, not a fight.
+        static string Reflex(string folder){
+            string plan=Path.Combine(".local","blueprints","astero-show-1-group.json"),ship=Path.Combine(".local","ships","astero.json");
+            if(!File.Exists(plan) || !File.Exists(ship)){Console.WriteLine("  SKIP the signals, no local blueprint");plan=null;}
+            using(var cards=new Bitmap(580,140))using(var hud=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
+                foreach(var c in contact.Concat(others))using(var p=Panel(folder,c)){
+                    var seen=ChaseSight.Read(cards,p,hud,0).Seen;
+                    int enemies=c.Side==PilotSide.Enemy?1:0;
+                    if(seen.Rows==null || seen.Rows.Length!=enemies)return c.File+" enemies "+(seen.Rows==null?"unread":seen.Rows.Length.ToString());
+                    if(enemies==0)continue;
+                    var row=seen.Rows[0];
+                    if(row.Distance!=c.Metres || row.Velocity!=(c.Mps==-1?null:c.Mps))return c.File+" "+row.Distance+" "+row.Velocity;
+                    if(plan==null || !c.Metres.HasValue)continue;
+                    var passport=ShipPassport.Parse(File.ReadAllText(ship));
+                    var sight=new BlueprintSight(Blueprint.Parse(File.ReadAllText(plan)),passport);
+                    seen.Cards=new[]{new TargetCard{Slot=0,Active=true,Distance=c.Metres}};
+                    var v=sight.Observe(new BlueprintSight.Look{Seen=seen});
+                    if(v[Blueprint.Enemies]!=1 || v[Blueprint.Distance]!=c.Metres || v.DistanceFrom!="overview" || v[Blueprint.Velocity]!=(c.Mps==-1?null:c.Mps))
+                        return c.File+" signals "+v[Blueprint.Enemies]+" "+v[Blueprint.Distance]+" "+v.DistanceFrom+" "+v[Blueprint.Velocity];
+                }
+                // A hidden heading: unread, never "no enemies". The same for a row
+                // that nobody painted, as long as no red one is there.
+                using(var p=Panel(folder,contact[3])){
+                    using(var g=Graphics.FromImage(p))g.FillRectangle(Brushes.Black,290,196,60,16);
+                    if(ChaseSight.Read(cards,p,hud,0).Seen.Rows!=null)return "a hidden heading is not unread";
+                }
+                using(var p=Panel(folder,contact[3])){
+                    for(int y=215;y<234;y++)for(int x=0;x<p.Width;x++){
+                        var q=p.GetPixel(x,y);
+                        // Violet: nobody has told what it means.
+                        p.SetPixel(x,y,Color.FromArgb(q.R,q.G,Math.Min(255,q.B+70)));
+                    }
+                    if(ChaseSight.Read(cards,p,hud,0).Seen.Rows!=null)return "an unknown side is not unread";
+                    var tabs=new WakeTabs(Path.Combine(Temp,"none.json"));
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=hud},0,tabs);
+                    if(!o.Unsure || o.Enemies.Seen!=1)return "an unknown side is not told";
+                }
+            }
+            return null;
         }
 
         static int Off(Color a,Color b){return Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));}
@@ -450,6 +691,9 @@ namespace EveOS
             WakeLog.Folder=Path.Combine(Temp,"Logs");
             Directory.CreateDirectory(WakeLog.Folder);
             Run("an enemy appears",Appears);
+            Run("a pilot comes, lands and leaves",Pilots);
+            Run("enemy, ally, neutral, not told",Sides);
+            Run("colours of a row",Colours);
             Run("hidden rows, another tab",Hidden);
             Run("end of a warp",WarpOut);
             Run("what the tab can tell",WarpWords);
@@ -460,12 +704,21 @@ namespace EveOS
             Run("two areas of a picture",Areas);
             Run("arguments of the launcher",Arguments);
             foreach(string one in args){
+                if(one.StartsWith("contact:",StringComparison.Ordinal)){
+                    string crops=one.Substring(8);
+                    if(!HugePanelReader.Ready){Console.WriteLine("SKIP the contact, no local references");continue;}
+                    Run("pilots on pictures of the flight",()=>Read(crops));
+                    Run("the contact, picture by picture",()=>Flown(crops));
+                    Run("the contact in the real loop",()=>Latency(crops));
+                    Run("the same pictures for the reflex",()=>Reflex(crops));
+                    continue;
+                }
                 // folder=messages. The first one also feeds the real loop.
                 int at=one.LastIndexOf('=');
                 string folder=at<0?one:one.Substring(0,at);
                 int expected=at<0?-1:int.Parse(one.Substring(at+1));
                 if(!HugePanelReader.Ready){Console.WriteLine("SKIP recordings, no local references");break;}
-                if(one==args[0])Run("the watch on real pictures",()=>Watching(folder));
+                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal)))Run("the watch on real pictures",()=>Watching(folder));
                 Run("replay "+Path.GetFileName(folder),()=>Replay(folder,expected));
             }
             try{Directory.Delete(Temp,true);}catch(IOException){}
