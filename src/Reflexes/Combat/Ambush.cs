@@ -279,7 +279,7 @@ namespace EveOS {
             {"tried","захват не подтвердился, для новой попытки нужен новый повод"},{"more_enemies","врагов больше, чем разрешает чертёж"},
             {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок или поверх стоит окно"},{"cursor_over_table","мышь стоит над Overview, убери её на космос"},
             {"cards_unread","карточки целей не читаются"},{"no_free_place","все места для карточек заняты"},{"cards_changing","карточки целей меняются"},{"late_frame","кадр устарел, беру новый"},
-            {"capture_failed","кадр не получен"},{"locking","захват нажат, жду карточку"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
+            {"capture_failed","кадр не получен"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно"},{"locking","захват нажат, жду карточку"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
             {"active_card_unread","не видно, какая карточка активна"},{"target_unproven","карточки сдвинулись, ищу его карточку"}};
         // What the operator may do while nobody is there. It only pauses the ambush.
         static readonly Dictionary<string,string> hands=new Dictionary<string,string>{

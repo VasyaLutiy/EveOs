@@ -101,6 +101,10 @@ namespace EveOS
         internal static Rule[] Danger(Blueprint b){
             return b.Rules.Where(r=>r.Act==Act.Alert && r.When.All(c=>c.Signal==Blueprint.Shield.Name || c.Signal==Blueprint.ShieldLeft.Name)).ToArray();
         }
+        // Whether a shield that is low, or not read, takes the hands away (#155).
+        // Beside a pilot only the blueprint says so. Without such a rule it fights
+        // on, and what depends on the shield simply stays unknown.
+        bool Yields {get{return !Piloted || danger.Length>0;}}
         // Null when the keyboard can do what the blueprint wants, else why not.
         internal static string Keys(Blueprint b,ShipPassport ship,KeyBindings keys){
             foreach(var m in b.Rules.Where(r=>r.Module.HasValue).Select(r=>r.Module.Value).Distinct()){
@@ -129,6 +133,7 @@ namespace EveOS
             return null;
         }
         readonly ModuleIcon[] icons=HudProfile.Load().Icons;
+        OwnShip vessel;
 
         internal BlueprintFlight(Blueprint b,ShipPassport passport,Device guard,InputAuthority authority,Func<PilotChannel> open,
             ChaseWriter writer,Action<string> tell,Action<bool> beep){
@@ -142,6 +147,7 @@ namespace EveOS
         void Blank(){
             sight=new BlueprintSight(plan,ship,long.MaxValue,true){NoOrderYet=true,AnySetting=Piloted};
             cards=new CardTracker();
+            vessel=new OwnShip(ship,icons);
         }
 
         // Any thread. After this no gesture can begin, and one that has begun is
@@ -295,7 +301,7 @@ namespace EveOS
 
         // The frames of one grant, until something ends it.
         string Fly(int patienceMs,ref string told){
-            int ready=0,crowd=0,low=0,range=0,gone=0,failed=0,foreign=0;
+            int ready=0,crowd=0,low=0,faint=0,range=0,gone=0,failed=0,foreign=0;
             long shieldAt=clock.ElapsedMilliseconds;
             while(true){
                 string end=Ended();
@@ -332,6 +338,12 @@ namespace EveOS
                     if(foreign>=Twice){Alarm=other;Halt("other_ship");return "other_ship";}
                     var seen=shot.Read.Seen;
                     var look=BlueprintEyes.Read(shot.Read,shot.Ship,ship);
+                    bool unseen=false;
+                    if(Piloted){
+                        unseen=!vessel.Look(shot.Ship);
+                        // Its full shield is not that of the ship.
+                        if(vessel.Gone){look.Capsule=true;look.ShieldPct=look.CapacitorPct=null;look.ShieldIssue=look.CapacitorIssue="capsule";}
+                    }
                     if(ambush!=null)look.Seen=Ambushed(shot,look);
                     var view=sight.Observe(look);
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
@@ -341,17 +353,19 @@ namespace EveOS
                     shot.AgeMs=clock.ElapsedMilliseconds-shot.At;
                     if(seen.Rows!=null)crowd=seen.Rows.Length>plan.MaxEnemies?crowd+1:0;
                     // Below the reader's floor the blueprint cannot count any more.
-                    if(view[Blueprint.Shield].HasValue)low=view.AtMost.Contains(Blueprint.Shield.Name) ||
-                        danger.Any(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal))))?low+1:0;
-                    if(view[Blueprint.Shield].HasValue)shieldAt=shot.At;
+                    bool floor=view.AtMost.Contains(Blueprint.Shield.Name);
+                    if(view[Blueprint.Shield].HasValue)low=Yields && (floor || danger.Any(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))))?low+1:0;
+                    if(view[Blueprint.Shield].HasValue || !Yields)shieldAt=shot.At;
+                    if(view[Blueprint.Shield].HasValue)faint=floor?faint+1:0;
+                    if(faint>=Twice && !Yields)Faint();
                     // The client orbits where it is told to in its own settings.
                     range=view.Readings.Blocked!=null?range+1:0;
                     // Blind to the shield the hands pause, they do not give up.
-                    string wait=foreign>0?"other_ship":crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??view.Readings.NoHands;
+                    string wait=foreign>0?"other_ship":crowd>0?"more_enemies":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??(unseen?"ship_unseen":view.Readings.NoHands);
                     // An ambush waits until the others are gone. A fight does not.
                     bool many=crowd>=Twice && !(ambush!=null && ambush.Now!=Ambush.Phase.Held);
                     if(ambush!=null){
-                        calm=foreign>0?"other_ship":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop;
+                        calm=foreign>0?"other_ship":low>0?"shield_low":shot.At-shieldAt>BlindMs?"shield_unread":view.Readings.Stop??(unseen?"ship_unseen":null);
                         if(wait=="no_target" || wait=="active_card_unread")wait=ambush.Waits??wait;
                     }
                     gone=view.Readings.Stop!=null?gone+1:0;
@@ -421,7 +435,9 @@ namespace EveOS
                     if(view[Blueprint.Ordered]==1)orderSeen=true;
                     orderWhy=Unordered(made,view,wait);
                     if(made.Rule!=null)Do((Rule)made.Rule,shot,view);
-                    if(order!=null)Steer(shot,view);
+                    // The ship may be gone. One picture is enough to press nothing more.
+                    if(order!=null && view.Readings.Stop!=null){order.Revoke(view.Readings.Stop);Drop();}
+                    if(order!=null && !unseen)Steer(shot,view);
                     if(ambush!=null){
                         if(made.Rule==null)Pick(shot);
                         Told();
@@ -430,6 +446,17 @@ namespace EveOS
                 }
                 halted.WaitOne((int)Math.Max(0,PeriodMs-(clock.ElapsedMilliseconds-at)));
             }
+        }
+        // Once in a run. Whether to go on is the pilot's question, the reflex does.
+        bool faintTold;
+        void Faint(){
+            if(faintTold)return;
+            faintTold=true;
+            string text="Щит "+BlueprintWords.Number(Blueprint.Shield,Blueprint.Shield.Floor)+" или меньше, точнее не читается. В чертеже нет правила отдать корабль, рефлекс продолжает.";
+            say(Stamp()+"  "+text);
+            Report.Step(clock.ElapsedMilliseconds,text);
+            files.Line(new {type="shield",utc=ChaseWriter.Stamp(DateTime.UtcNow),atMost=Blueprint.Shield.Floor});
+            if(Wake!=null)Wake(text+" Забрать корабль — op=stop.");
         }
         // The owner of the input may notice the end before the guard does.
         string Ended(){
@@ -739,7 +766,7 @@ namespace EveOS
             {"not_active","окно EVE впереди"},{"mouse_outside","мышь внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
             {"operator_key","отпусти Esc"},{"still","мышь две секунды неподвижна"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","захваченная цель, её карточка активна"},
             {"no_enemy","враг в Overview"},{"more_enemies","врагов в Overview должно быть не больше, чем разрешает чертёж"},{"shield_low","щит выше порога чертежа"},
-            {"shield_unread","щит на HUD не читается, убери мышь и окна с приборов"}};
+            {"shield_unread","щит на HUD не читается, убери мышь и окна с приборов"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно. Убери окна с приборов"}};
         internal static string End(string code){string s;return code!=null && ends.TryGetValue(code,out s)?s:BlueprintWords.Why(code);}
         internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:End(code);}
     }

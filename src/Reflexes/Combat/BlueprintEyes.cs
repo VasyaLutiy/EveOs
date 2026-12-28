@@ -1,5 +1,6 @@
 #if DSCAN
 using System.Drawing;
+using System.Linq;
 
 namespace EveOS
 {
@@ -44,6 +45,40 @@ namespace EveOS
             bool? byMark=mark==HugeHud.Marker.Idle?false:mark==HugeHud.Marker.Cycle || mark==HugeHud.Marker.Countdown?true:(bool?)null;
             bool? byIcon=slot=="middle-1"?r.Seen.MwdOn:null;
             return byMark.HasValue && byIcon.HasValue && byMark!=byIcon?null:byMark??byIcon;
+        }
+    }
+    // Is this still the ship the hands began with (#155). The arcs of a capsule
+    // are not always the known ones: effects in space change them, and then HugeHud
+    // alone sees a healthy vessel. But a capsule has no modules, and the client takes
+    // them away with the ship. So the hands need the picture of a module on the very
+    // frame they act on, and the loss is told by what came instead of the ship.
+    sealed class OwnShip {
+        const int LiveDpi=120,PodSpokes=4;
+        // Two readings of the arcs of one vessel differ by less, see HugeRing.
+        const double Same=.6;
+        readonly string[] slots;
+        readonly ModuleIcon[] icons;
+        bool modules;
+        double[] arcs;
+        int spokes;
+        // On the last picture: the ship is seen, another vessel is seen instead.
+        internal bool Here {get;private set;}
+        internal bool Gone {get;private set;}
+        internal OwnShip(ShipPassport passport,ModuleIcon[] known){
+            icons=known;
+            slots=System.Enum.GetValues(typeof(Blueprint.Module)).Cast<Blueprint.Module>().Select(m=>BlueprintSight.Slot(passport,m)).Where(s=>s!=null).ToArray();
+        }
+        internal bool Look(Bitmap ship){
+            var hud=HugeHud.TryRead(ship,HugePanelReader.ShipArea,LiveDpi);
+            bool module=hud!=null && hud.Identified.Count>0 || slots.Any(s=>HugeHud.ModuleIn(ship,HugePanelReader.ShipArea,s,icons)!=null);
+            var ring=hud==null || hud.Ring==null || !hud.Ring.Whole?null:new[]{hud.Ring.Shield.Value,hud.Ring.Armor.Value,hud.Ring.Hull.Value};
+            modules|=module;
+            // A ship whose modules have no picture in the profile: only its wheel tells.
+            Here=module || !modules && hud!=null && hud.Vessel=="ship";
+            Gone=!module && hud!=null && (hud.Vessel=="capsule" ||
+                hud.Vessel==null && hud.Charge.Spokes==PodSpokes && ring!=null && (arcs!=null?ring.Zip(arcs,(a,b)=>System.Math.Abs(a-b)).Max()>Same:spokes>0 && spokes!=PodSpokes));
+            if(Here){arcs=ring??arcs;if(hud!=null && hud.Charge.Spokes>0)spokes=hud.Charge.Spokes;}
+            return Here;
         }
     }
 }
