@@ -218,6 +218,8 @@ namespace EveOS
                 hold=why;handAt=Now;
             }
         }
+        // Seen by a call of the pilot that was refused for it and sent nothing (#179).
+        internal void Handed(){lock(sync){hold="operator_mouse";handAt=Now;}}
         // Whether the hands may begin with the mouse right there: null, "still" while
         // that is not known yet, else what the operator does.
         internal string Rested(Point at){
@@ -394,6 +396,7 @@ namespace EveOS
             int pid=window==null?0:window.SelectedPid;
             duty=d=new BlueprintDuty(args,seconds,b,ship,()=>session.MouseSimulation?session.ScanDevice:new EveWindow(pid){PanicChord=true},
                 ()=>Volatile.Read(ref moving),()=>DutyLost()??(directJobs.Busy || directFlying?"other_reflex":null),DutyTake,Awaken);
+            session.HandSeen=()=>{var on=duty;if(on!=null)on.Handed();};
             duties.Add(id,d);
             return d.Receipt;
         }

@@ -129,6 +129,13 @@ namespace EveOS
             CheckAt(cx,cy,token);
         }
 #if DIRECT_PILOT
+        // Before a gesture that needs no focus_game. cut: the reflex wants the ship.
+        internal void AwaitRest(CancellationToken token,Action cut)
+        {
+            Action idle=delegate { CheckInput(0,0,0); token.ThrowIfCancellationRequested(); cut(); };
+            idle();
+            AwaitQuiet(token,idle);
+        }
         // Never longer than QuietMs. Any real movement ends it at once with a refusal.
         void AwaitQuiet(CancellationToken token,Action idle)
         {

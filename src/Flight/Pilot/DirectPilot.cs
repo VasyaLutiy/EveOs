@@ -171,6 +171,13 @@ namespace EveOS
                 }
                 return Denied("combat_scope");
             }
+            // Whoever only watches sends nothing.
+            if(!watching)try {session.AwaitRest(token);}
+            catch(OperationCanceledException e){
+                if(e.Message=="escape")session.StopScanFault(false);
+                return Denied(e.Message=="escape"?"stopped":"cancelled");
+            }
+            catch(InvalidOperationException e){return Denied(e.Message);}
             var window=session.ScanDevice as EveWindow;
             if(window==null || window.SelectedPid<=0 || token.IsCancellationRequested)return Denied("order_revoked");
             if(trial && Interlocked.Exchange(ref directUsed,1)!=0)return Denied("order_used");
