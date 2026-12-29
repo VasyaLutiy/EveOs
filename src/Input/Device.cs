@@ -863,7 +863,11 @@ namespace EveOS
         {
             var panel=WakeWatch.PanelArea;
             var hud=HugePanelReader.ShipArea;
-            var speed=ship?new Rectangle(0,hud.Y,hud.Right,hud.Height):new Rectangle(0,hud.Y+330,hud.X+140,60);
+            // Where a cut begins decides how well GDI+ keeps its place between the pixels.
+            // On the 2400x1261 of the client a cut from line 602, the first of the HUD, is
+            // off by up to 14 of 255 and some digits of the speed are not read. From two
+            // lines higher it is off by 1.
+            var speed=ship?new Rectangle(0,hud.Y-2,hud.Right,hud.Height+2):new Rectangle(0,hud.Y+330,hud.X+140,60);
             var s=new WakeWatch.Shot();
             try{
                 using(var part=ScaleRegion(native,1920,1008,new Rectangle(0,0,1920,panel.Height),false))
