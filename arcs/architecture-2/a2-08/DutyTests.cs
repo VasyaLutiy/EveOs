@@ -229,19 +229,25 @@ namespace EveOS
                 return Over(b,Clicks(b)==clicks && clicks<=1+Ambush.Repeats+1 && Heard(b,Took).Length==1 && b.Told.Count==2?null:"again");
             }
         }
-        // A click of the pilot is under way, or only its waiting.
+        // A click of the pilot is under way, or only its waiting. Another call of hers waits
+        // behind it and may not work once the reflex has the ship, nor after the fight.
         static string Running(){
             using(var b=Post()){
                 if(!Ready(b))return Over(b,"never watches");
                 Thread.Sleep(5000);
-                Map reply=null;
+                Map reply=null,second=null;
                 long done=0,down=0;
                 b.Client.Pressed=what=>{if(what=="+nothing")down=b.Client.Now;};
                 var f=b.Client.Comes(ShowClient.Red,900);
                 var call=Task.Run(()=>{reply=Click(b,3000,"c1");done=b.Client.Now;});
+                if(!b.Until(()=>down>0,3000))return Over(b,"no click of the pilot");
+                var behind=Task.Run(()=>{second=b.Call("hover",new Map{{"sessionId","late"},{"x",760},{"y",300}});});
                 if(!Takes(b,1,6000))return Over(b,"not taken");
                 long took=b.Client.Now;
                 if(!call.Wait(2500))return Over(b,"the waiting is not cut");
+                if(!behind.Wait(2500))return Over(b,"the call behind it still waits");
+                Console.WriteLine("  the call behind it: "+second.Get("reason"));
+                if((string)second.Get("reason")!="reflex_took_the_ship")return Over(b,"the call behind it "+Json.Encode(second));
                 Console.WriteLine("  pressed "+down+", taken "+took+", reply "+done+": "+reply.Get("status")+" "+reply.Get("waitCut"));
                 if(down==0 || down>took)return Over(b,"the click was not under way");
                 if((string)reply.Get("status")!="captured" || (string)reply.Get("waitCut")!="reflex_took_the_ship")return Over(b,"the reply "+Json.Encode(reply));
