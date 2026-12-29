@@ -63,7 +63,7 @@ namespace EveOS
         // Text: the words are ready, from the reflex itself.
         sealed class Letter {internal WakeRule.Event Event;internal string Text;internal string Id,Thread;internal long At;internal DateTime Utc;}
         // The end of a warp is worth a closer look than a quiet flight.
-        const int QuietMs=1000,CloseMs=350;
+        const int QuietMs=1000,CloseMs=350,KeenMs=500;
         // The end of somebody else's warp: he may be gone 4 s later. This is
         // from the start of one look to the next, so a core is not kept busy.
         const int HuntMs=120;
@@ -77,6 +77,16 @@ namespace EveOS
         readonly Stopwatch clock=Stopwatch.StartNew();
         Thread looking,writing;
         volatile string thread;
+        // The standing ambush (#156) sees with these eyes. OnLook: true when the reflex
+        // took the ship on this look, then its own message replaces ours. OnShut: there
+        // is no picture. Keen: somebody is on duty.
+        internal Func<WakeRule.Look,Bitmap,WakeRule,bool> OnLook {get;set;}
+        internal Action<string> OnShut {get;set;}
+        internal Func<bool> Keen {get;set;}
+        internal bool Looks {get{return looking!=null;}}
+#if BLUEPRINT_TESTS
+        internal Action<string> Heard;
+#endif
         // The window shows another session. This one wakes up with its next call.
         volatile bool left;
         string blind;
@@ -135,16 +145,19 @@ namespace EveOS
                         // The reflex handles its enemies itself. Not one picture is taken from it.
                         if(!away)WakeLog.Write(left?"asleep":"reflex_has_the_ship");
                         away=true;
+                        if(left && OnShut!=null)OnShut(WakeLink.Left);
                     }else{
                         if(away){away=false;rule.Forget();WakeLog.Write("awake");}
                         try{close=Look(began);}
                         catch(OperationCanceledException){Blind("stop_key");}
-                        catch(InvalidOperationException e){Blind(e is FocusUnavailable?"eve_not_in_front":PilotRpc.Safe(e.Message));}
+                        catch(FocusUnavailable){Blind("eve_not_in_front");}
+                        catch(InvalidOperationException e){Blind(PilotRpc.Safe(e.Message));}
                         // One bad picture must not end the watch.
                         catch(Exception e){Blind(e.GetType().Name);}
+                        if(blind!=null && OnShut!=null)OnShut(blind);
                     }
                     if(rule.Close && close)continue;
-                    long rest=(close?rule.Hunting?HuntMs:CloseMs:QuietMs)-(clock.ElapsedMilliseconds-began);
+                    long rest=(close?rule.Hunting?HuntMs:CloseMs:Keen!=null && Keen()?KeenMs:QuietMs)-(clock.ElapsedMilliseconds-began);
                     if(stop.Token.WaitHandle.WaitOne((int)Math.Max(20,rest)))break;
                 }
             }catch(Exception e){WakeLog.Write("watch_failed",new Map{{"reason",e.GetType().Name+" "+PilotRpc.Safe(e.Message)}});}
@@ -154,21 +167,24 @@ namespace EveOS
             long at;
             DateTime utc;
             WakeRule.Look o;
+            WakeRule.Event e;
+            bool taken=false;
             using(var shot=eyes()){
                 at=clock.ElapsedMilliseconds;utc=DateTime.UtcNow;
                 o=Read(shot,at,tabs);
+                Blind(null);
+                Unread(o.Blank?null:o.Lost,at);
+                if(o.Blank!=blank && (blank=o.Blank))WakeLog.Write("tab_without_pilots",new Map{{"heading",o.Lost}});
+                // Nobody asked the reader for a frame that the reflex has meanwhile.
+                if(busy())return false;
+                e=rule.Observe(o);
+                if(OnLook!=null)taken=OnLook(o,shot.Ship,rule);
             }
-            Blind(null);
-            Unread(o.Blank?null:o.Lost,at);
-            if(o.Blank!=blank && (blank=o.Blank))WakeLog.Write("tab_without_pilots",new Map{{"heading",o.Lost}});
-            // Nobody asked the reader for a frame that the reflex has meanwhile.
-            if(busy())return false;
             looks++;lookMs+=clock.ElapsedMilliseconds-began;
             if(looks%600==0)WakeLog.Write("alive",new Map{{"looks",looks},{"meanMs",Math.Round(lookMs/looks)}});
-            var e=rule.Observe(o);
             if(rule.Present && o.Enemies!=null && o.Enemies.Seen>0 && !rule.Close && tabs.WasRead(o.Tab))tabs.Learn(o.Tab);
             foreach(string note in rule.Notes)WakeLog.Write(note,Facts(o));
-            if(e!=null){
+            if(e!=null && !taken){
                 var facts=Facts(o);
                 var letter=new Letter{Event=e,Id="eveos-"+Guid.NewGuid().ToString("N"),Thread=thread,At=at,Utc=utc};
                 facts["event"]=letter.Id;facts["kind"]=e.Kind.ToString();facts["capturedUtc"]=ChaseWriter.Stamp(utc);facts["exitS"]=e.ExitS;facts["rows"]=e.Rows;facts["eventM"]=e.NearestM;facts["pilotMps"]=e.SpeedMps;facts["list"]=e.Kind==WakeRule.Kind.WarpEnd?e.List.ToString():null;
@@ -214,6 +230,9 @@ namespace EveOS
                     long late=clock.ElapsedMilliseconds-x.At;
                     if(late>link.PatienceMs){WakeLog.Write("expired",new Map{{"event",x.Id},{"lateMs",late}});continue;}
                     string text=x.Text??WakeWords.Say(x.Event,late);
+#if BLUEPRINT_TESTS
+                    if(Heard!=null){Heard(text);continue;}
+#endif
                     WakeLog.Write("sending",new Map{{"event",x.Id},{"text",text},{"lateMs",late}});
                     var o=link.Deliver(x.Thread,text,x.Id,stop.Token);
                     if(o.Reason==WakeLink.Left)left=true;
@@ -256,15 +275,40 @@ namespace EveOS
                 try{
                     view.BeginFrame();
                     if(view.Width!=1920 || view.Height!=1008 || view.Dpi!=120)throw new InvalidOperationException("geometry");
-                    return view.CaptureWake();
+                    return view.CaptureWake(OnTheDuty());
                 }catch(InvalidOperationException){
                     // Another character has another title. Begin with a clean handle.
                     var old=view;view=null;old.Leave();
                     throw;
                 }finally{if(view!=null)view.Leave();}
             }),()=>directJobs.Busy || directFlying || ReflexFlies(),Path.Combine(Path.GetDirectoryName(LogFiles.DirectoryPath),"wake-tabs.json"));
+            WakeDuty(wake);
             WakeLog.Write("ready");
         }
+        void WakeDuty(WakeWatch w){
+#if REFLEX_PILOT
+            w.OnLook=(o,hud,seen)=>{var d=duty;return d!=null && d.Look(o,hud,seen);};
+            w.OnShut=why=>{var d=duty;if(d!=null)d.Shut(why);};
+            w.Keen=()=>OnDuty;
+#endif
+        }
+        bool OnTheDuty(){
+#if REFLEX_PILOT
+            return OnDuty;
+#else
+            return false;
+#endif
+        }
+#if BLUEPRINT_TESTS
+        // The same watcher with the eyes of the simulator. Its letters go nowhere.
+        internal void BenchWatch(Func<Bitmap> eyes,Action<string> letter,Map meta){
+            wake=new WakeWatch(new WakeLink(1,"bench"),()=>{using(var b=eyes())return EveWindow.WakeAreas(b,OnTheDuty());},
+                ()=>directJobs.Busy || directFlying || ReflexFlies(),Path.Combine(FightRoot,"wake-tabs.json")){Heard=letter};
+            WakeDuty(wake);
+            wake.Bind(meta);
+        }
+        internal void BenchWatchOff(){WakeClose();}
+#endif
         internal bool ReflexFlies(){
 #if REFLEX_PILOT
             return Fighting;

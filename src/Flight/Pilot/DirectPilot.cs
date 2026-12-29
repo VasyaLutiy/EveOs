@@ -107,7 +107,21 @@ namespace EveOS
                    !RolePolicy.Current.Pilot(name) || !RolePolicy.Keys().AllowsPilotTool(name))return Denied("combat_busy");
                 return directJobs.Current.Alongside(name,args);
             }
+#if REFLEX_PILOT
+            // The reflex on duty may take the ship while this call waits here (#156).
+            while(!Monitor.TryEnter(deviceGate,20))if(fight!=fighting)return DutyTook();
+            bool hands=!Quiet(name,args);
+            try{
+                if(fight!=fighting)return DutyTook();
+                if(hands)Interlocked.Increment(ref moving);
+                return DirectCall(name,args,token,trace,received);
+            }finally{
+                if(hands && (moving&1)!=0)Interlocked.Increment(ref moving);
+                Monitor.Exit(deviceGate);
+            }
+#else
             lock(deviceGate)return DirectCall(name,args,token,trace,received);
+#endif
         }
         object ControlLost(string tool,Map args,CallTrace trace=null)
         {
