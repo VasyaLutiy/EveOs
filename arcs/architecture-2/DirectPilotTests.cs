@@ -531,8 +531,9 @@ namespace EveOS
                 return m.Str("reason")=="drone_check_unavailable" && r.Keys()==0 && Equals(r.Window()["focusPaused"],true);
             });
             // #179: the pilot looks while the operator reads the chat.
-            Func<SoftRig,string,Map> look=(r,how)=>{
-                r.D.InBackground=true;
+            // changed: the client itself is another one, or has another size.
+            Func<SoftRig,string,bool,Map> looks=(r,how,changed)=>{
+                r.D.InBackground=!changed;r.D.LoseFocus=changed;
                 try{
                     if(how=="timer"){
                         var t=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
@@ -554,8 +555,9 @@ namespace EveOS
                     if(how=="ship_telemetry")args["action"]="sample";
                     if(how=="drone"){args["action"]="monitor";args["x"]=100;args["y"]=100;args["width"]=200;args["height"]=100;}
                     return r.Call(how,args);
-                }finally{r.D.InBackground=false;}
+                }finally{r.D.InBackground=r.D.LoseFocus=false;}
             };
+            Func<SoftRig,string,Map> look=(r,how)=>looks(r,how,false);
             Func<SoftRig,bool> free=r=>{
                 var w=r.Window();
                 return Equals(w["focusPaused"],false) && Equals(w["controlLost"],false) && w["foreground"]==null && r.S.RestDue && r.S.DirectFrame==0;
@@ -573,6 +575,25 @@ namespace EveOS
                     return r.Call("click",r.Click()).Str("status")=="captured" && r.Clicks()==1 && !r.S.RestDue;
                 });
             }
+            foreach(string kind in new[]{"screenshot","ship_telemetry","drone","timer","drone timer"}){
+                string how=kind;
+                run("another client under a look is a loss for good: "+how,()=>{
+                    var r=new SoftRig();
+                    r.Click();
+                    looks(r,how,true);
+                    return r.Hard(geometry) && !r.S.RestDue;
+                });
+            }
+            run("the stop keys after a refused look still stop",()=>{
+                var r=new SoftRig();
+                r.Click();
+                look(r,"screenshot");
+                var a=r.Click();
+                foreach(int k in new[]{17,16,123})r.D.Key(k,true);
+                var no=r.Call("click",a);
+                foreach(int k in new[]{123,16,17})r.D.Key(k,false);
+                return no.Str("reason")=="panic_stop" && r.S.Halted && r.Downs.Count==0 && r.Focus().Str("reason")=="stopped";
+            });
             run("a refused look keeps an older pause, only focus_game ends it",()=>{
                 var r=new SoftRig();
                 var a=r.Click();
