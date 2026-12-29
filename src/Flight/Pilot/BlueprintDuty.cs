@@ -291,9 +291,10 @@ namespace EveOS
             WakeLog.Write("duty_back",new Map{{"reason",end},{"on",!over}});
             return !over && On;
         }
-        // Everything else ends the duty as well.
+        // Everything else ends the duty as well. Another program that holds the input
+        // would refuse every take, and the duty would say that it watches.
         internal static bool Goes(string end){
-            return new[]{"nobody_left","more_enemies","time_over","operator_mouse","operator_button","operator_key","focus_lost","control_lost","capture_failed","waited_too_long","input_host_busy"}.Contains(end);
+            return new[]{"nobody_left","more_enemies","time_over","operator_mouse","operator_button","operator_key","focus_lost","control_lost","capture_failed","waited_too_long"}.Contains(end);
         }
         internal object Report(bool fighting){
             string control=lost();
