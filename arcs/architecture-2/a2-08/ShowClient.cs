@@ -100,7 +100,7 @@ namespace EveOS
         internal int LockMs=1500;
         // Another tab is open, the heading is hidden, a window stands over the rows.
         // Stuck: a click on another card changes nothing.
-        internal volatile bool Stuck,OtherTab,NoHeading,Window;
+        internal volatile bool Stuck,OtherTab,Bare,NoHeading,Window;
         Bitmap tab;
         Dictionary<string,Bitmap> strips;
         int firstRow;
@@ -175,16 +175,17 @@ namespace EveOS
             }
         }
         void Table(Graphics g){
-            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));return;}
+            // Bare: nothing stands on that tab. On the recorded one an NPC does.
+            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));if(Bare)g.FillRectangle(Brushes.Black,1376,215,544,395);return;}
             g.DrawImage(tab,1376,0,544,610);
             if(NoHeading)g.FillRectangle(Brushes.Black,1376+290,196,60,16);
             int i=0;
             foreach(var f in Shown){
                 string look=Now>=f.Goes?"686":Now<f.Comes+SwiftMs?"673":!Out(f)?"676":"678";
                 using(var row=(Bitmap)strips[look].Clone()){
-                    // Another name: the same letters in another order.
+                    // Another name: the same letters in another order, eight of them.
                     if(f.Who>0)using(var r=Graphics.FromImage(row))for(int part=0;part<4;part++)
-                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
+                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part*(f.Who/4%2==0?1:3)+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
                     int y=firstRow+(int)(i*19.185)-9;
                     Paint(g,row,new Rectangle(0,0,544,19),new Point(1376,y),row.GetPixel(300,1),f.Paint);
                     if(look=="678"){
@@ -333,12 +334,15 @@ namespace EveOS
         volatile string pod;
         internal long LostAt=-1;
         internal void Lose(string capsule){Next.Enqueue(()=>{pod=capsule;LostAt=Now;Slots.Clear();FiresAt=null;Target=Selected=null;mwd=scrambler=web=null;Ordered=false;});}
+        // A picture for somebody who looks beside the session.
+        readonly object world=new object();
+        internal Bitmap Peek(){if(CaptureMs>0)Thread.Sleep(CaptureMs);lock(world)return Draw();}
         // How long one capture takes. The live client is slower than this one.
         internal int CaptureMs;
         internal ShowClient(string folder,string[] other){
             root=folder;cards=other;
             Panel.Hand(1200,300);
-            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
+            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;lock(world)Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
             Panel.AfterEffect=Feel;
         }
         void Feel(string kind,int code){

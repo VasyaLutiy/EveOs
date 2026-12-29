@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
@@ -162,12 +161,10 @@ namespace EveOS
                 if(!hand)b.Fight("stop");
                 if(!b.Stopped(3000))return Stop(b,"never stops");
                 if((string)b.Status()["reason"]!=(hand?"operator_mouse":"pilot_stop"))return "ends otherwise "+Json.Encode(b.Status());
-                // The input of the flight that is over still hangs on the only panel of
-                // the simulator. In the game the pilot has a window of their own.
-                typeof(Device).GetField("dispatch",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(b.Client.Panel,null);
+                b.Freed();
                 int calls=0;
                 Func<Map> ask=()=>{
-                    if(hand)b.Until(()=>!b.Call("focus_game",new Map()).ContainsKey("reason"),2500);
+                    if(hand)b.Until(()=>b.Call("focus_game",new Map()).Get("reason")==null,2500);
                     var shot=b.Call("screenshot",new Map());
                     return b.Call("press_key",new Map{{"sessionId",shot["sessionId"]},{"sourceFrameId",shot["frameId"]},{"operationId","own-"+ ++calls},{"module","scrambler"},{"desired","active"},{"uiReady",true}});
                 };

@@ -854,15 +854,20 @@ namespace EveOS
 #if DIRECT_PILOT
         // Overview and the speed on the HUD, for WakeWatch. One print of the client,
         // then only the lines that are read. X stays 0, see CombatRegions.
-        internal WakeWatch.Shot CaptureWake()
+        internal WakeWatch.Shot CaptureWake(bool ship=false)
         {
-            using(var native=CaptureNative())return WakeAreas(native);
+            using(var native=CaptureNative())return WakeAreas(native,ship);
         }
-        internal static WakeWatch.Shot WakeAreas(Bitmap native)
+        // ship: the modules and the dial as well, else only the speed.
+        internal static WakeWatch.Shot WakeAreas(Bitmap native,bool ship=false)
         {
             var panel=WakeWatch.PanelArea;
             var hud=HugePanelReader.ShipArea;
-            var speed=new Rectangle(0,hud.Y+330,hud.X+140,60);
+            // Where a cut begins decides how well GDI+ keeps its place between the pixels.
+            // On the 2400x1261 of the client a cut from line 602, the first of the HUD, is
+            // off by up to 14 of 255 and some digits of the speed are not read. From two
+            // lines higher it is off by 1.
+            var speed=ship?new Rectangle(0,hud.Y-2,hud.Right,hud.Height+2):new Rectangle(0,hud.Y+330,hud.X+140,60);
             var s=new WakeWatch.Shot();
             try{
                 using(var part=ScaleRegion(native,1920,1008,new Rectangle(0,0,1920,panel.Height),false))
@@ -871,7 +876,7 @@ namespace EveOS
                 s.Ship=new Bitmap(hud.Width,hud.Height,PixelFormat.Format32bppRgb);
                 using(var part=ScaleRegion(native,1920,1008,speed,false))
                 using(var g=Graphics.FromImage(s.Ship))
-                    g.DrawImage(part,new Rectangle(0,330,140,60),new Rectangle(hud.X,0,140,60),GraphicsUnit.Pixel);
+                    g.DrawImage(part,new Rectangle(0,speed.Y-hud.Y,speed.Width-hud.X,speed.Height),new Rectangle(hud.X,0,speed.Width-hud.X,speed.Height),GraphicsUnit.Pixel);
                 return s;
             }catch{s.Dispose();throw;}
         }

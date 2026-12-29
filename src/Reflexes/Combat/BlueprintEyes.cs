@@ -68,6 +68,7 @@ namespace EveOS
             icons=known;
             slots=System.Enum.GetValues(typeof(Blueprint.Module)).Cast<Blueprint.Module>().Select(m=>BlueprintSight.Slot(passport,m)).Where(s=>s!=null).ToArray();
         }
+        internal OwnShip Copy(){return (OwnShip)MemberwiseClone();}
         internal bool Look(Bitmap ship){
             var hud=HugeHud.TryRead(ship,HugePanelReader.ShipArea,LiveDpi);
             bool module=hud!=null && hud.Identified.Count>0 || slots.Any(s=>HugeHud.ModuleIn(ship,HugePanelReader.ShipArea,s,icons)!=null);

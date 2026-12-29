@@ -56,6 +56,9 @@ namespace EveOS {
         internal const int BlindMs=10000;
         // Between two readings of the speed at the end of a warp.
         const int SpeedGapMs=10000;
+        // The end of a warp takes a few seconds in m/s. After this it is over, whatever
+        // the number says, and also when it cannot be read.
+        const int SlowMs=10000;
         // The end of a warp, by the client itself.
         internal const double ExitMps=PilotTracks.ExitMps;
         // No ship flies like this on its own drive.
@@ -72,7 +75,7 @@ namespace EveOS {
         internal readonly List<string> Notes=new List<string>();
         bool started,unsure,explained;
         int streak,empties,fast,steady;
-        long? emptyAt,blindAt,endedAt;
+        long? emptyAt,blindAt,endedAt,metresAt;
         long speedAt;
         string enemyTab;
         double? slowest;
@@ -84,7 +87,7 @@ namespace EveOS {
             pilots.Clear();
             Hunting=unsure=started=Warping=Present=Close=false;
             streak=empties=fast=steady=0;
-            emptyAt=blindAt=endedAt=null;slowest=null;enemyTab=null;
+            emptyAt=blindAt=endedAt=metresAt=null;slowest=null;enemyTab=null;
             speeds.Clear();
         }
         internal Event Observe(Look o){
@@ -143,6 +146,7 @@ namespace EveOS {
         }
         // He comes in warp, he is out of it. Two messages, and none when he goes.
         readonly PilotTracks pilots=new PilotTracks();
+        internal PilotTracks Tracks {get{return pilots;}}
         Event FollowPilots(Look o){
             pilots.Observe(o.Pilots,o.At);
             for(int i=0;i<pilots.Leaves;i++)Notes.Add("pilot_leaves");
@@ -165,9 +169,10 @@ namespace EveOS {
             if(Warping && o.At-speedAt>SpeedGapMs){
                 // It ended while nobody could look. That is no news any more.
                 if(metres){Warping=false;Notes.Add("warp_end_unseen");}
-                speeds.Clear();slowest=null;
+                speeds.Clear();slowest=null;metresAt=null;
             }
             speedAt=o.At;
+            metresAt=metres?metresAt??o.At:(long?)null;
             fast=s.Unit==WarpSpeed.Scale.Au || !metres && s.Mps>=WarpMps?fast+1:0;
             if(fast>=2 && !Warping){Warping=true;slowest=null;Notes.Add("warp");}
             if(!Warping)return false;
@@ -176,12 +181,15 @@ namespace EveOS {
                 speeds.Add(new KeyValuePair<long,double>(o.At,s.Mps.Value));
                 speeds.RemoveAll(x=>o.At-x.Key>FitMs);
             }
-            if(!metres || !s.Mps.HasValue)return false;
-            // At the end the speed only falls. When it does not on two pictures in
-            // a row, the ship is already under its own drive.
-            steady=slowest.HasValue && s.Mps>=slowest*.97?steady+1:0;
-            slowest=Math.Min(s.Mps.Value,slowest??double.MaxValue);
-            if(s.Mps>ExitMps && steady<2)return false;
+            if(!metres)return false;
+            if(o.At-metresAt<SlowMs){
+                if(!s.Mps.HasValue)return false;
+                // At the end the speed only falls. When it does not on two pictures in
+                // a row, the ship is already under its own drive.
+                steady=slowest.HasValue && s.Mps>=slowest*.97?steady+1:0;
+                slowest=Math.Min(s.Mps.Value,slowest??double.MaxValue);
+                if(s.Mps>ExitMps && steady<2)return false;
+            }
             Warping=false;slowest=null;steady=0;speeds.Clear();
             Notes.Add("warp_end");
             return true;
