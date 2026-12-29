@@ -36,7 +36,9 @@ namespace EveOS
         internal static void Borrow(ChaseRule.Observation o,int? selectedItemM){
             if(o.Cards==null || o.Rows==null || o.Cards.Length!=1 || o.Rows.Length!=1)return;
             var c=o.Cards[0];
-            if(c.Active==true && !c.Covered && !c.Distance.HasValue && o.Rows[0].Selected)c.Distance=o.Rows[0].Distance??selectedItemM;
+            if(c.Active==true && !c.Covered && !c.Distance.HasValue && o.Rows[0].Selected){
+                c.Distance=o.Rows[0].Distance??selectedItemM;c.Lent=c.Distance.HasValue;
+            }
         }
         // The marks around an icon are the same for every module. ChaseSight
         // knows the first place by its icon as well, and both must agree.

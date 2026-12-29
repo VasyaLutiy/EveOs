@@ -188,7 +188,9 @@ namespace EveOS
             // Another subject since then, so all of this is forgotten already.
             if(i<0 || after.Fired==null || !after.Fired[i].HasValue)return after;
             var s=after.Copy(rules.Length);
-            s.Fired[i]=null;s.BusyUntil=null;s.Sent.Remove(rule.Action);
+            // Another rule may have used the hands since then, that pause stays.
+            if(s.BusyUntil==s.Fired[i]+gestureMs)s.BusyUntil=null;
+            s.Fired[i]=null;s.Sent.Remove(rule.Action);
             int n=s.Vain[i]++;
             s.Until[i]=n==0?at:at+(long)Math.Min(rule.CooldownS*1000,VainMs*Math.Pow(2,Math.Min(n-1,10)));
             return s;

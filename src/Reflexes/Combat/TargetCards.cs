@@ -12,7 +12,12 @@ namespace EveOS {
         // Null means unknown. Covered means something hides the card itself.
         internal bool? Active;
         internal int? Distance;
+        // The card itself shows no distance that can be read. This one is from the
+        // row of the same ship, or on a quick picture of the cards there is none.
+        internal bool Lent {get;set;}
         internal bool Covered;
+        // The first line under the portrait, see CardName.
+        internal double[] Name;
     }
 
     // Cards fill fixed places from the right, so a new one appears on the left.
@@ -108,6 +113,17 @@ namespace EveOS {
             int number=int.Parse(text);
             return km?number*1000:number;
         }
+        // Every name begins on the same line, whether it takes one line or three. The
+        // corners that turn around the active card end above it.
+        const int CardLine=87,CardLineWidth=86;
+        static double[] CardName(Raster b,int cx){return NamePicture(b,cx-CardLineWidth/2,cx+CardLineWidth/2,CardLine,0,CardLineWidth);}
+        // Whether two pictures show the card of the same name. A line without
+        // letters on either is no proof.
+        internal static bool SameCard(TargetCard a,TargetCard b){
+            Func<TargetCard,bool> written=c=>c.Name!=null && c.Name.Max()>=CardInk;
+            return written(a) && written(b) && NameAlike(a.Name,b.Name)>=PilotTracks.SameName;
+        }
+        const int CardInk=110;
         // full is the 1920x1008 client. Null means the area cannot be read.
         internal static TargetCard[] ReadCards(Bitmap full){
             if(full.Width!=1920 || full.Height!=1008)return null;
@@ -129,6 +145,7 @@ namespace EveOS {
                 if(c.Covered)continue;
                 c.Active=rims[s]>=RimActive?true:rims[s]<=RimInactive?(bool?)false:null;
                 c.Distance=CardDistance(b,cx-CardArea.X);
+                c.Name=CardName(b,cx-CardArea.X);
             }
             // Exactly one card is active in the client. Anything else is unknown.
             if(cards.Count(c=>c.Active==true)!=1)foreach(var c in cards)c.Active=null;
