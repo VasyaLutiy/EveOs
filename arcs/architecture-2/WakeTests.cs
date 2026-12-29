@@ -701,7 +701,9 @@ namespace EveOS
                     }
                     if(paint.HasValue)for(int i=0;i<q.Width;i++)for(int j=y+10;j<y+29;j++){
                         var v=q.GetPixel(i,j);
-                        q.SetPixel(i,j,Color.FromArgb(Math.Min(255,v.G+paint.Value.R-fill),v.G,Math.Min(255,v.G+paint.Value.B-fill)));
+                        // As white letters on another ground.
+                        Func<int,int> on=x=>x+(int)((255-x)*Math.Max(0,v.G-fill)/(255.0-fill));
+                        q.SetPixel(i,j,Color.FromArgb(on(paint.Value.R),on(paint.Value.G),on(paint.Value.B)));
                     }
                     return q;
                 };
@@ -715,7 +717,7 @@ namespace EveOS
                     }
                     return null;
                 };
-                using(var same=two(false,null))using(var another=two(true,null))using(var covered=new Bitmap(p)){
+                using(var same=two(false,null))using(var ally=two(false,Color.FromArgb(31,69,132)))using(var another=two(true,null))using(var covered=new Bitmap(p)){
                     using(var g=Graphics.FromImage(covered))g.FillRectangle(Brushes.DimGray,left-2,y-9,w+8,19);
                     var third=new Rectangle(left+w/3,0,w/3,0);
                     string bad=look("his type",p,new[]{all},"his")
@@ -724,6 +726,7 @@ namespace EveOS
                         ??look("a name of his own",p,new[]{third,new Rectangle(left-1,0,w/3,0),third},"unclear")
                         ??look("a short one",p,new[]{tail},"unclear")
                         ??look("two of one type",same,new[]{all},"unclear unclear")
+                        ??look("an ally of the same type",ally,new[]{all},"unclear unclear")
                         ??look("two types",another,new[]{all},"his no")
                         ??look("the type is hidden",covered,new[]{all},"unclear");
                     if(bad!=null)return bad;

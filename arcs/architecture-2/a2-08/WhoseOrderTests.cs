@@ -72,12 +72,13 @@ namespace EveOS
         // The ship waits on an order of the very kind the blueprint gives. The caption
         // cannot tell the two apart. The first order may not wait for that, and there
         // is only one, however long the caption stays unclear.
-        static string Around(bool keep){
-            using(var b=Bench(Kind(keep,true))){
+        static string Around(bool keep,bool trap){
+            using(var b=Bench(Kind(keep,trap))){
                 b.Client.Around=keep?"E":"W";
                 string bad=Start(b);
                 if(bad!=null)return Stop(b,bad);
                 var f=b.Client.Stands(ShowClient.Red,14000);
+                if(!trap)b.Client.Next.Enqueue(()=>{b.Client.Slots.Add(f);b.Client.Target=b.Client.Selected=f;b.Client.RangeM=f.RangeM;});
                 if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
                 long at=b.Client.Now;
                 string key=keep?"E+card":"W+card";
