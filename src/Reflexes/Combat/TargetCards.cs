@@ -28,6 +28,7 @@ namespace EveOS {
     // Read only the lower rim and the last text line: the health ring changes
     // with damage and the portrait with the ship. No input capability.
     static partial class HugePanelReader {
+        internal static readonly Rectangle PanelArea=new Rectangle(1376,0,544,610);
         internal static readonly Rectangle CardArea=new Rectangle(940,0,580,140);
         const int CardRight=1469,CardY=38,CardPitch=88,CardSlots=6;
         const int CardRim=34;
@@ -128,8 +129,9 @@ namespace EveOS {
         // alike, so each of its lines counts. One without letters is no proof.
         internal static bool SameCard(double[][] a,double[][] b,int lines){
             Func<double[],bool> written=n=>n.Max()>=CardInk;
-            return a!=null && b!=null && Enumerable.Range(0,Math.Max(1,lines)).All(i=>written(a[i]) && written(b[i]) && NameAlike(a[i],b[i])>=PilotTracks.SameName);
+            return a!=null && b!=null && Enumerable.Range(0,Math.Max(1,lines)).All(i=>written(a[i]) && written(b[i]) && NameAlike(a[i],b[i])>=SameName);
         }
+        internal const double SameName=.8;
         const int CardInk=110;
         // Whether the only row that is or might be an enemy is there and selected, else
         // why not. A table that cannot be read is not one row.
@@ -137,7 +139,7 @@ namespace EveOS {
             int? km,dx;
             HugeOverview.Header layout;
             var rows=ShadowRows(panel,out km,out dx,MotionReaderVersion)??PilotContacts(panel,null,out layout);
-            return rows==null?"overview_unread":rows.Length!=1 || !rows[0].Selected || ChaseRule.Enemies(rows).Length!=1?"not_alone":null;
+            return rows==null?"overview_unread":rows.Length==1 && rows[0].Selected && (rows[0].Hostile || rows[0].Icon!=NpcIcon.Unknown)?null:"not_alone";
         }
         // full is the 1920x1008 client. Null means the area cannot be read.
         internal static TargetCard[] ReadCards(Bitmap full){

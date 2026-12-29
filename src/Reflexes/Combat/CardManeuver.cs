@@ -250,7 +250,7 @@ namespace EveOS
             hint=HugePanelReader.KeepHint(full);
             var cards=HugePanelReader.ReadCards(full);
             var c=cards==null || cards.Length!=count?null:cards[t.Card.Slot];
-            using(var panel=t.Sole?full.Clone(ChaseSight.PanelArea,full.PixelFormat):null)
+            using(var panel=t.Sole?full.Clone(HugePanelReader.PanelArea,full.PixelFormat):null)
                 refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?Unlike(c,t,panel):
                     Math.Abs(c.Distance.Value-t.Distance)>SameM && (Follows==null || !Follows(full,c))?"cards_changed":null;
             if(refused!=null)throw new InvalidOperationException(refused);

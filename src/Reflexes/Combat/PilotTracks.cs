@@ -35,7 +35,7 @@ namespace EveOS {
         const int RepaintMs=600;
         // No warp is watched on the list longer than this.
         const int FlightMs=30000;
-        internal const double SameName=.8;
+        internal const double SameName=HugePanelReader.SameName;
         internal readonly List<Pilot> All=new List<Pilot>();
         // On this very picture: out of the warp that brought him, and still in it.
         internal readonly List<Pilot> Landed=new List<Pilot>(),Coming=new List<Pilot>();
