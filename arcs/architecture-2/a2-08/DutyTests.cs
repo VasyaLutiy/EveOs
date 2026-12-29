@@ -402,6 +402,42 @@ namespace EveOS
                 return Over(b,Takes(b,1,4000)?null:"not taken afterwards");
             }
         }
+        // She jumps with another tab open and comes back to Targets, and there they
+        // stand: a camp at the gate, or a single one. Nobody has arrived, so the ship
+        // stays hers and she can leave at once.
+        static string Camp(int many){
+            using(var b=Post(Trap(null,20000,1))){
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Bare=b.Client.OtherTab=b.Client.HudHidden=true;
+                if(!Duty(b,"blind",13000))return Over(b,"never blind");
+                for(int i=0;i<many;i++)b.Client.Stands(i%2==0?ShowClient.Red:ShowClient.Orange,6000+1500*i);
+                Thread.Sleep(500);
+                b.Client.HudHidden=false;
+                lock(letters)letters.Clear();
+                Func<string[]> enemies=()=>{lock(letters)return letters.Where(t=>t.Contains("В Overview враг")).ToArray();};
+                long at=b.Client.Now;
+                b.Client.OtherTab=false;
+                long? told=null;
+                var ear=Task.Run(()=>{if(b.Until(()=>enemies().Length>0,9000))told=b.Client.Now-at;});
+                Thread.Sleep(100);
+                var click=Click(b,0,"away");
+                var shot=b.Call("screenshot",new Map());
+                var key=b.Call("press_key",new Map{{"sessionId",shot["sessionId"]},{"sourceFrameId",shot["frameId"]},{"operationId","run"},{"module","mwd"},{"desired","active"},{"uiReady",true}});
+                Console.WriteLine("  her click "+click.Get("status")+" "+click.Get("reason")+", her key "+key.Get("status")+" "+key.Get("reason")+", pressed "+String.Join(" ",b.Client.At("Alt+F1").Select(x=>x-at))+" ms after they are on the screen");
+                if((string)click.Get("status")!="captured" || (string)key.Get("status")!="confirmed")return Over(b,"her hands are tied");
+                ear.Wait();
+                if(!b.Until(()=>(string)Duty(b).Get("state")=="watching",3000))return Over(b,"never sees again");
+                Thread.Sleep(7000);
+                string code=(string)Duty(b).Get("code");
+                Console.WriteLine("  "+code+", told after "+told+" ms: "+String.Join(" | ",enemies()));
+                if(enemies().Length!=1 || !enemies()[0].Contains(": "+many+" "))return Over(b,"the message about them");
+                if(code!=(many>1?"more_enemies":"nobody"))return Over(b,"the reason");
+                b.Client.Comes(ShowClient.Red,100,9000);
+                Thread.Sleep(6000);
+                Console.WriteLine("  "+b.Client.Sent+"\r\n  "+String.Join("\r\n  ",letters));
+                return Over(b,Heard(b,Took).Length==0 && b.Client.Sent=="+nothing Alt+F1"?null:"taken, or a key of the reflex");
+            }
+        }
         // The ship is lost on duty, on the take or in the fight. Never a press on the capsule.
         static string Wrecked(int which,string when){
             if(which>=ShowClient.Capsules.Length)return "no picture of a capsule, see -Capsule";
@@ -531,6 +567,8 @@ namespace EveOS
             run("108 one stands there, another arrives",Bystander);
             run("109 the same, and the key of the pilot works",()=>Halfway(true));
             run("116 an orbit of the pilot runs on under the duty",Circles);
+            run("117 a camp of seven behind the gate",()=>Camp(7));
+            run("118 a single one behind the gate",()=>Camp(1));
         }
     }
 }

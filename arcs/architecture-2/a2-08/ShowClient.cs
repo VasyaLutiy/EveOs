@@ -100,7 +100,7 @@ namespace EveOS
         internal int LockMs=1500;
         // Another tab is open, the heading is hidden, a window stands over the rows.
         // Stuck: a click on another card changes nothing.
-        internal volatile bool Stuck,OtherTab,NoHeading,Window;
+        internal volatile bool Stuck,OtherTab,Bare,NoHeading,Window;
         Bitmap tab;
         Dictionary<string,Bitmap> strips;
         int firstRow;
@@ -175,7 +175,8 @@ namespace EveOS
             }
         }
         void Table(Graphics g){
-            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));return;}
+            // Bare: nothing stands on that tab. On the recorded one an NPC does.
+            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));if(Bare)g.FillRectangle(Brushes.Black,1376,215,544,395);return;}
             g.DrawImage(tab,1376,0,544,610);
             if(NoHeading)g.FillRectangle(Brushes.Black,1376+290,196,60,16);
             int i=0;
