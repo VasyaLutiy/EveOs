@@ -10,7 +10,7 @@ param([string]$Record,[string]$Contact,[string]$Replay,[int]$Enemies=2,[int]$Wit
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 Push-Location (Join-Path $PSScriptRoot '..\..\..')
-$old=$env:TEMP,$env:TMP
+$old=$env:TEMP,$env:TMP,$env:LOCALAPPDATA
 try {
     if(!$NoBuild){
         $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
@@ -26,9 +26,10 @@ try {
     if(!$Record -or !$Contact){throw 'Record and Contact are needed'}
     # The lock file and the logs of the simulator stay apart from other tests.
     $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Path (Join-Path $old[0] "ambush-$PID")).FullName
+    $env:LOCALAPPDATA=$env:TEMP
     & .\bin\AmbushTests.exe (Resolve-Path $Record).ProviderPath (Resolve-Path $Contact).ProviderPath ".local\blueprints\$Blueprint.json" ".local\ships\$Ship.json" $(if($Only){$Only}else{'-'}) @Capsule
     if($LASTEXITCODE){throw 'Ambush tests failed'}
 } finally {
     if($env:TEMP -ne $old[0]){Remove-Item -LiteralPath $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue}
-    $env:TEMP,$env:TMP=$old;Pop-Location
+    $env:TEMP,$env:TMP,$env:LOCALAPPDATA=$old;Pop-Location
 }
