@@ -1000,6 +1000,7 @@ namespace EveOS
             run("122 a distance kept from before the fight",()=>Around(true,true));
             run("123 the order is lost",Dropped);
             run("124 the same orbit, the pilot has locked him",()=>Around(false,false));
+            run("125 his type is seen once and never again",Glimpsed);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

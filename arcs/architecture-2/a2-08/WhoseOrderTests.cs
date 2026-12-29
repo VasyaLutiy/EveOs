@@ -93,6 +93,26 @@ namespace EveOS
                 return Stop(b,(string)b.Status()["orderOnTarget"]=="yes"?null:"not told as given");
             }
         }
+        // While the click is being proven the caption names his type, a second later
+        // a line of the grid runs through it and stays.
+        static string Glimpsed(){
+            try{using(var b=Bench(Kind(false,true))){
+                BlueprintFlight.Judged=seen=>{
+                    long[] at=b.Client.At("W+card");
+                    if(seen.Rows!=null && seen.Rows.Length==1 && at.Length>0 && b.Client.Now-at[0]<2500)seen.Rows[0].InCaption=true;
+                };
+                b.Client.Around="W";
+                string bad=Start(b);
+                if(bad!=null)return bad;
+                b.Client.Stands(ShowClient.Red,14000);
+                if(!b.Until(()=>b.Client.At("W+card").Length>0,12000))return Stop(b,"no order");
+                Thread.Sleep(9000);
+                var order=Log(b).First(x=>(string)x["type"]=="maneuver")["report"].AsMap();
+                Console.WriteLine("  "+order["status"]+" "+order["detail"]+", "+b.Client.Sent);
+                if((string)order["detail"]!="order_seen")return Stop(b,"not the case of this test");
+                return Stop(b,b.Client.At("W+card").Length==1?null:"ordered again");
+            }}finally{BlueprintFlight.Judged=null;}
+        }
         // It was given once and stands. Then the client drops it.
         static string Dropped(){
             using(var b=Bench(Kind(false,true))){

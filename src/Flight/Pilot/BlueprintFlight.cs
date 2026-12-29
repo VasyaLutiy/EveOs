@@ -499,6 +499,7 @@ namespace EveOS
             if(read)s.Read=ChaseSight.Read(s.Cards,s.Panel,s.Ship,s.At);
 #if BLUEPRINT_TESTS
             if(read)Thread.Sleep(ReadingMs);
+            if(read && Judged!=null)Judged(s.Read.Seen);
 #endif
             return true;
         }
