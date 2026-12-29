@@ -72,6 +72,12 @@
       "charges": true,
       "idle": "UFFQXV1aNjY2MzMzMzMzMzMzMzMzMzMzMjIyPj48PD0zS0xKMzMzMzMzMzMzMzMzMzMzMzMzMzMzOjs4ent5R0dHNjY2MzMzMzMzMzMzMzMzMzMzNDQ0RUZFenx7aWppNTU1MzMzMzMzMzMzMzMzMzMzVldVe358dHRzR0ZFOTg4NDQzMzMzMzMzMzMzOzs7UVBQn5yYmo2DZFlTQD07NDQ0Li4uHh4eGxsbKSclYl1VenNoXk9FRz45ODc2HBwcAQEBZ2dnOTk5Nzc3nZ2dDAwMEg8OPDg2HR0dDg4OqampLi4uKSkptra2EBAQCggIODUz",
       "glow": "eYWIhZWVjKy2jbG7jbK9ja+6iamzhKCoe5GXf5WaRktBh6Gmk7zJlL3KkrvHkLXBi6y2hJ6mjK64cIeLiI+Pn8bSlcDNlsPQk73Kj7XAiKewjrO9k7vHZXN2kZyej6KlmcbUlsHPkbnFi6y2j7XAlb/LjqiugIWEn7O3oMbSmsPQk7vHjK64jrO9lL3KkLbBlrW+sLSxvb+6qr7Cl7nDi6y2fpymV292T2VrVGZrZmFZfHZsb2dffoyOiqauR1VaDw8Pjo6OoaGhYmJio6OjXFxcIiQkhpugRVFVBQUFUFBQycnJkpKSqKiogYGBFBYWfY6S"
+    },
+    {
+      "module": "rocket_launcher",
+      "charges": true,
+      "idle": "UYySVJ6nOUVGMzMzMzMzMzMzMzMzMzMzMjIyOFNWUqOvYXx/NDY2MzMzMzMzMzMzMzMzMzMzMzc3OEZIcHNyVVdXOzs7MzMzMzMzMzMzMzMzMzMzMzQ0SElIf4CAd3h3Nzc3MzMzMzMzMzMzMzMzMzMzT09ObnBvbm9tU1BOPjw7NTU1MzMzMzMzMzMzODg4TUtLsKujtaWVeWlgRkE+NTQ0LCwsHh4eGxsbKigmZmBYf3x2aVlNTEI7Ojc2HBwcAQEBbGxsQEBANzc3nZ2dDAwMEg8OOzc1HR0dERERq6urTExMKysrtra2EBAQCQgINzQz",
+      "glow": "Z623Y7bCd6aye6Wye6azeqOwdpyocJGbZ4CIa6KuWrC9hLa+grPCg7TDgbHAfqq4eKCrb5CZeKOvbZqmeYKClb/Lgq+9hrrJgrTDfaq3dZqlfKi1grTCZ3yBho2OkKCkib7OhbjJgK+9eJ+sfaq3g7bFg6SteIGCl7C2lb7JjLvIgrLAeaKufKe0grPDhrfGkbzIuLewyMO3qri4iq+5eaCsaYyXTGhxRmBoTWFmaGRcgH53c2hfd4SGeZmiPk9VExMTkJCQoKCgXl5eoKCgW1tbHiEic4yTO0lOEBAQV1dXycnJR0dHfX19c3NzERQUaH2D"
     }
   ]
 }
