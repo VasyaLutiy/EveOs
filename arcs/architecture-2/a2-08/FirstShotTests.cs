@@ -193,6 +193,9 @@ namespace EveOS
                     b.Client.Swap(f,npc);
                 }
                 Thread.Sleep(6000);
+                // Without a distance nobody says that his card is gone, only his name does
+                // not come back. The attempt ends by its own time.
+                if(blind && !b.Until(()=>Log(b).Any(x=>(string)x["type"]=="maneuver"),9000))return Stop(b,"the attempt never ends");
                 string sent=b.Client.Sent;
                 Console.WriteLine("  "+sent+"; refused: "+String.Join(" ",Refusals(b)));
                 bad=Stop(b,shot && !Refusals(b).Contains("other_card_distance")?"the last look did not stop it":!shot && times<(blind?2:1)?"no order was tried":
