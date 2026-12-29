@@ -19,6 +19,8 @@ namespace EveOS
         readonly List<DutyArrival> known=new List<DutyArrival>();
         int crowd;
         long lastAt=-1;
+        bool begun;
+        readonly HashSet<int> stood=new HashSet<int>();
         internal DutyRule(Blueprint b,AttackProfile profile){within=b.Ambush.WithinM;most=b.MaxEnemies;prey=Ambush.Wants(b,profile);}
 
         // Why nobody is taken, null with a reason.
@@ -54,6 +56,11 @@ namespace EveOS
                 if(k!=null && inbound && !k.Inbound){known.Remove(k);k=null;}
                 if(k==null){
                     if(!inbound && p.Flight!=PilotTracks.Flight.Landed)continue;
+                    // The watcher saw him land before the duty was set: he stands there,
+                    // until he comes in warp once more.
+                    if(inbound)stood.Remove(p.Ref);
+                    else if(!begun)stood.Add(p.Ref);
+                    if(stood.Contains(p.Ref))continue;
                     known.Add(k=new DutyArrival());
                 }
                 k.Name=p.Row.Name;k.SeenAt=at;k.Inbound=inbound;
@@ -69,6 +76,7 @@ namespace EveOS
                 why=inbound?"inbound":p.Flight==PilotTracks.Flight.Landed && !k.Outside?"landed":"came_near";
                 About=p.Row;
             }
+            begun=true;
             known.RemoveAll(k=>at-k.SeenAt>PilotTracks.GoneMs);
             Waits=away?"own_warp":crowd>0?"more_enemies":why==null?"nobody":null;
             return Waits==null?why:null;

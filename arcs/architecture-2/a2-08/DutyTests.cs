@@ -50,6 +50,57 @@ namespace EveOS
         // Reflex_waiting: the reflex has the ship and has not begun, not even a picture.
         static bool Refused(Map reply){return new[]{"reflex_flying","reflex_waiting","reflex_took_the_ship"}.Contains(reply.Get("reason") as string);}
 
+        // Only the decision, a look every 500 ms. A letter for each pilot on the table:
+        // i in warp towards us, l slow and near, f slow and far, blue: any other colour.
+        static string Whom(){
+            var red=AttackProfile.Current.Colours[0];
+            Func<int,double[]> name=n=>Enumerable.Range(0,72*13).Select(i=>(double)(i*(n==0?37:n==1?61:83)%101)).ToArray();
+            Func<int,char,PilotRow> row=(who,how)=>new PilotRow{Colour=red,Enemy=true,Name=name(who),SpeedAtLeast=how=='i'?653000:(int?)null,Closer=how=='i'?true:(bool?)null,
+                Contact=new OverviewContact{Row=224+19*who,Hostile=true,Distance=how=='i'?(int?)null:how=='f'?26000:9000,Velocity=how=='i'?(int?)null:0}};
+            Func<string,string,int,string,string> check=(what,script,most,expect)=>{
+                var rule=new DutyRule(Blueprint.Parse(Trap(null,20000,most)),AttackProfile.Current);
+                var tracks=new PilotTracks();
+                long at=0;
+                string got="";
+                foreach(string look in script.Split(' ')){
+                    if(look=="set"){rule=new DutyRule(Blueprint.Parse(Trap(null,20000,most)),AttackProfile.Current);continue;}
+                    if(look=="back"){rule.Back(new DutyArrival[0],false);continue;}
+                    bool away=look.EndsWith("!");
+                    string all=look.TrimEnd('!');
+                    var rows=all=="?"?null:all.Select((c,i)=>new{c,i}).Where(x=>x.c!='.').Select(x=>row(x.i,x.c)).ToArray();
+                    tracks.Observe(rows,at+=500);
+                    string why=rule.Look(rows,tracks,at,away);
+                    if(why!=null)rule.Take();
+                    got+=(got==""?"":" ")+(why??rule.Waits);
+                }
+                Console.WriteLine("  "+what+": "+got);
+                return got==expect?null:what+", expected "+expect;
+            };
+            return check("he stands there","l l l",2,"nobody nobody nobody")
+                ??check("he comes, once","i i i l l",2,"nobody inbound nobody nobody nobody")
+                ??check("the own ship is in warp","i! i! i! i",2,"own_warp own_warp own_warp inbound")
+                ??check("lands far, comes near","i! i! i! f f l",2,"own_warp own_warp own_warp nobody nobody came_near")
+                ??check("set when he has just landed","i i l set l l",2,"nobody inbound nobody nobody nobody")
+                ??check("the same, far away, then near","i! i! f! set f l i i l",2,"own_warp own_warp own_warp nobody nobody nobody inbound nobody")
+                ??check("set when he is on his way","i! i! set i l",2,"own_warp own_warp inbound nobody")
+                ??check("one too many","li li l.",1,"more_enemies more_enemies more_enemies")
+                ??check("nobody is read","i ? i i",2,"nobody table_unread inbound nobody")
+                ??check("the next one after the first","i i l back l li li",2,"nobody inbound nobody nobody nobody inbound")
+                ??check("two for a blueprint of two","li li",2,"nobody inbound");
+        }
+        // Somebody stands nearer, another one arrives. Only that one is locked.
+        static string Bystander(){
+            using(var b=Post(Trap(null,20000,3))){
+                b.Client.Stands(ShowClient.Red,6000);
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Comes(ShowClient.Orange,100,9000);
+                if(!Takes(b,1,4000))return Over(b,"not taken");
+                if(!b.Until(()=>Clicks(b)>0,6000))return Over(b,"no click");
+                Thread.Sleep(3000);
+                Console.WriteLine("  "+b.Client.Sent);
+                return Over(b,b.Client.At("Ctrl+pilot 0").Length==0?null:"the one who stood there was locked");
+            }
+        }
         // He comes, is fought, leaves. The ship is the pilot's before and after.
         static string Posted(){
             using(var b=Post()){
@@ -73,6 +124,7 @@ namespace EveOS
                 Console.WriteLine("  "+String.Join("\r\n  ",b.Told)+"\r\n  "+Json.Encode(Duty(b)));
                 lock(letters)if(letters.Any(t=>!b.Told.Any(t.EndsWith)))return Over(b,"two messages for one event: "+String.Join(" | ",letters));
                 if(b.Told.Count!=3)return Over(b,"messages");
+                b.Freed();
                 own=Click(b,0,"c3");
                 if((string)own.Get("status")!="captured")return Over(b,"the pilot has no hands after it "+Json.Encode(own));
                 b.Client.Comes(ShowClient.Orange,100);
@@ -251,7 +303,8 @@ namespace EveOS
                 Thread.Sleep(7000);
                 Console.WriteLine("  "+Heard(b,Gave)[0]+"\r\n  "+Json.Encode(Duty(b)));
                 if((string)Duty(b)["state"]!="paused" || (string)Duty(b)["code"]!="focus_paused")return Over(b,"goes on without the pilot");
-                b.Call("focus_game",new Map());
+                b.Freed();
+                Console.WriteLine("  "+Json.Encode(b.Call("focus_game",new Map())));
                 return Over(b,b.Until(()=>(string)Duty(b)["state"]=="watching",7000)?null:"never goes on");
             }
         }
@@ -428,6 +481,8 @@ namespace EveOS
             run("97 a fight ordered beside it",Ordered);
             run("98 the server of the pilot closes",Shuts);
             run("99 a module key of the pilot is not proven yet",Halfway);
+            run("107 for whom the ship is taken",Whom);
+            run("108 one stands there, another arrives",Bystander);
         }
     }
 }

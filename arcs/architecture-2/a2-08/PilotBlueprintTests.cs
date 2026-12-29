@@ -47,10 +47,13 @@ namespace EveOS
             };
             Server.BenchWake=t=>{lock(Told)Told.Add(t);};
             Server.BenchGrant=o=>{
-                typeof(Device).GetField("dispatch",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Client.Panel,null);
+                Freed();
                 return o.Grant("demo",1,"pilot","turn-"+ ++turn,Client.Panel);
             };
         }
+        // The input of a flight stays on the only panel of the simulator when it is over.
+        // In the game the flight has a window of its own, and the pilot another.
+        internal void Freed(){typeof(Device).GetField("dispatch",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Client.Panel,null);}
         internal static Map Text(object raw){
             return Json.Parse((string)Json.Parse(Json.Encode(raw)).AsMap().Items("content",64)[0].AsMap()["text"]).AsMap();
         }
