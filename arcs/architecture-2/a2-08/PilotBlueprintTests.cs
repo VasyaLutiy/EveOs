@@ -340,6 +340,25 @@ namespace EveOS
                 return b.Stopped(5000)?b.Quiet():"never ended";
             }
         }
+        // His card never shows a distance, the only row does. Whatever comes to it on the
+        // very picture of the click ends that: nothing goes out until he is alone again.
+        static string Alone(string spoil){
+            try{using(var b=One(false)){
+                bool still=false;
+                int times=0;
+                b.Client.BlindCard=true;
+                BlueprintFlight.Clicking=()=>{times++;if(!still)b.Client.Spoil=spoil;};
+                b.Fight("start","requestId","one","blueprint","group","durationSec",90);
+                if(!b.Until(()=>times>=3,20000))return "no order was tried "+Json.Encode(b.Status());
+                if(b.Client.At(b.Order).Length>0)return "ordered with "+spoil+" "+b.Client.Sent;
+                still=true;
+                long at=b.Client.Now;
+                if(!b.Until(()=>b.Client.At(b.Order).Length>0,20000))return "no order when he is alone again "+Json.Encode(b.Status());
+                Console.WriteLine("  "+times+" looks, order "+(b.Client.At(b.Order)[0]-at)+" ms after he is alone");
+                b.Fight("stop");
+                return b.Stopped(5000)?b.Quiet():"never ended";
+            }}finally{BlueprintFlight.Clicking=null;}
+        }
         // The hand comes after the reflex has moved the mouse, and once at once,
         // while the call that moved it still waits for the tooltip to go.
         static string HandAfterMove(bool inside){
@@ -397,6 +416,9 @@ namespace EveOS
             run("B the first order is refused under the key, no hammering",()=>Refused(false));
             run("C the hand after the mouse was moved",()=>HandAfterMove(false));
             run("D the hand while the mouse is moved",()=>HandAfterMove(true));
+            run("I no distance on the card, a second enemy at the click",()=>Alone("crowd"));
+            run("J the same, a second card",()=>Alone("card"));
+            run("K the same, the table cannot be read",()=>Alone("table"));
             if(keepPlan==null)Console.WriteLine("SKIP Keep at Range: give -Keep");
             else{
                 run("E Keep at Range: the mouse rests on a launcher",()=>Tooltip(true));

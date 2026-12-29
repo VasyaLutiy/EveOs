@@ -36,7 +36,25 @@ namespace EveOS
                 ??check("none is made","0 100 600 1600 3600 7600 11600",t=>false,t=>1)
                 ??check("the first one is not","0 100 4100 8100 12100",t=>t>0,t=>1)
                 ??check("two are not, one is, then none","0 100 600 4600 4700 5200 6200 8200 12200",t=>t==600,t=>1)
-                ??check("another target","0 100 600 1600 2000 2100 2600 3600 5600 9600 13600",t=>false,t=>t<2000?1:2);
+                ??check("another target","0 100 600 1600 2000 2100 2600 3600 5600 9600 13600",t=>false,t=>t<2000?1:2)
+                ??Between();
+        }
+        // The first attempt fails while the key of the second rule is just down: the
+        // third one still waits until the hands are free, 300 ms after that key.
+        static string Between(){
+            var all=new[]{"a","b","c"}.Select(x=>new RuleTable.Rule{Id=x,Action=x,When=new[]{new RuleTable.Condition{Signal="near",Op=RuleTable.Op.Equal,Value=1}},CooldownS=9}).ToArray();
+            var table=new RuleTable(new[]{"near","on"},all.Select(x=>new RuleTable.Action(x.Id,"on",1)),all,300,2000,1000);
+            var s=new RuleTable.State();
+            string got="";
+            for(long at=0;at<=1500;at+=100){
+                var d=table.Step(new RuleTable.Readings{At=at,Subject=1,Values=new Dictionary<string,double?>{{"near",1},{"on",0}}},s);
+                s=d.Next;
+                if(d.Rule!=null)got+=d.Rule.Id+at+" ";
+                if(at==400)s=table.Unmade(s,all[0],at);
+            }
+            Console.WriteLine("  between two keys: "+got);
+            // Its next attempt after that waits for the same hands.
+            return got=="a0 b300 a600 c900 "?null:"between two keys";
         }
 
         // Only the decision. The numbers of the first fight: the row of the table, the
@@ -155,15 +173,18 @@ namespace EveOS
         }
         // He comes just as fast, and in that very moment another one has his place: as
         // many cards, active, only not where he can be.
-        static string Swapped(bool shot){
+        static string Swapped(bool shot,bool blind=false){
             try{using(var b=shot?Gun(true):Bench()){
                 string bad=Start(b);
                 if(bad!=null)return Stop(b,bad);
                 Fast(b);
-                var npc=new ShowClient.Foe{RangeM=26000};
+                var npc=new ShowClient.Foe{RangeM=26000,Renamed=true};
                 var f=b.Client.Stands(ShowClient.Red,15000);
                 int times=0;
-                if(!shot)BlueprintFlight.Clicking=()=>{if(times++==0){b.Client.Rush=3000;b.Client.Swap(f,npc);}};
+                if(!shot)BlueprintFlight.Clicking=()=>{
+                    if(blind)b.Client.BlindCard=true;
+                    if(times++==(blind?1:0)){b.Client.Rush=3000;b.Client.Swap(f,npc);}
+                };
                 if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
                 if(shot){
                     b.Client.Rush=3000;
@@ -172,14 +193,74 @@ namespace EveOS
                     b.Client.Swap(f,npc);
                 }
                 Thread.Sleep(6000);
+                // Without a distance nobody says that his card is gone, only his name does
+                // not come back. The attempt ends by its own time.
+                if(blind && !b.Until(()=>Log(b).Any(x=>(string)x["type"]=="maneuver"),9000))return Stop(b,"the attempt never ends");
                 string sent=b.Client.Sent;
                 Console.WriteLine("  "+sent+"; refused: "+String.Join(" ",Refusals(b)));
-                bad=Stop(b,shot && !Refusals(b).Contains("other_card_distance")?"the last look did not stop it":!shot && times==0?"no order was tried":
+                bad=Stop(b,shot && !Refusals(b).Contains("other_card_distance")?"the last look did not stop it":!shot && times<(blind?2:1)?"no order was tried":
                     sent!="Ctrl+pilot 0"?"used on another one":null);
                 string line=Report(b).Split('\n').FirstOrDefault(l=>l.Contains(shot?"не нажато: ":"не отдан: "));
                 Console.WriteLine("  "+(line??"").Trim());
                 return bad??(line==null || line.Substring(0,line.IndexOf(" Правило ")).Contains("_")?"the report does not say why":null);
             }}finally{BlueprintFlight.Clicking=null;BlueprintFlight.Rows=null;}
+        }
+        // His card never shows a distance, so nothing tells whose name stands on it.
+        static string Nameless(){
+            using(var b=Bench()){
+                b.Client.BlindCard=true;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Stands(ShowClient.Red,14000);
+                if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
+                Thread.Sleep(12000);
+                Console.WriteLine("  "+b.Client.Sent+" "+Json.Encode(State(b)));
+                return Stop(b,b.Client.At("W+card").Length==0?null:"ordered on a card nobody has proven");
+            }
+        }
+        // From the first click on his card shows no distance, his row does (#176).
+        static string Blank(){
+            try{using(var b=Gun()){
+                BlueprintFlight.Clicking=()=>b.Client.BlindCard=true;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Stands(ShowClient.Red,14000);
+                if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
+                long at=b.Client.Now;
+                if(!b.Until(()=>b.Client.At("W+card").Length>0,9000))return Stop(b,"no order");
+                if(!b.Until(()=>tackle.All(k=>b.Client.At(k).Length>0),20000))return Stop(b,"no fire or no tackle");
+                Thread.Sleep(5000);
+                Console.WriteLine("  locked → order "+(b.Client.At("W+card")[0]-at)+" ms, fire "+(b.Client.At(tackle[0])[0]-at)+" ms, "+b.Client.Sent);
+                return Stop(b,b.Client.At("W+card")[0]-at>2500?"the order waits":b.Client.At("W+card").Length!=1?"ordered again":null);
+            }}finally{BlueprintFlight.Clicking=null;}
+        }
+        // The cards are hidden on every picture of the click and on no other one, or
+        // from then on his card shows neither a distance nor a name. The order cannot
+        // be given, the modules do not wait for it. Then it goes out.
+        static string Vainly(bool nameless){
+            try{using(var b=Gun()){
+                int times=0;
+                bool hide=true;
+                BlueprintFlight.Clicking=()=>{if(hide){times++;if(nameless)b.Client.BlindCard=b.Client.NamelessCard=true;else b.Client.Spoil="cards";}};
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Stands(ShowClient.Red,7000);
+                if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
+                long at=b.Client.Now;
+                b.Until(()=>tackle.All(k=>b.Client.At(k).Length>0),20000);
+                string sent=b.Client.Sent;
+                if(!tackle.All(k=>b.Client.At(k).Length>0))return Stop(b,"the modules wait for the order");
+                long last=tackle.Max(k=>b.Client.At(k)[0])-at;
+                Console.WriteLine("  locked → the last of three modules "+last+" ms, "+times+" attempts, "+sent);
+                if(times<2 || b.Client.At("W+card").Length>0)return Stop(b,"not the case of this test");
+                if(last>8000)return Stop(b,"the modules wait for the order");
+                hide=b.Client.NamelessCard=false;
+                long free=b.Client.Now;
+                if(!b.Until(()=>b.Client.At("W+card").Length>0,20000))return Stop(b,"the order never comes");
+                Console.WriteLine("  the cards are back → order "+(b.Client.At("W+card")[0]-free)+" ms");
+                Thread.Sleep(3000);
+                return Stop(b,b.Client.At("W+card").Length==1 && tackle.All(k=>b.Client.At(k).Length==1)?null:"something twice");
+            }}finally{BlueprintFlight.Clicking=null;}
         }
     }
 }

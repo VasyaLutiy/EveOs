@@ -12,13 +12,23 @@ namespace EveOS {
         // Null means unknown. Covered means something hides the card itself.
         internal bool? Active;
         internal int? Distance;
+        // The card itself shows no distance that can be read. This one is from the
+        // row of the same ship, or on a quick picture of the cards there is none.
+        internal bool Lent {get;set;}
+        // Lent while this is the only card and that the only enemy.
+        internal bool Sole {get;set;}
         internal bool Covered;
+        // The three lines under the portrait, see CardName. The distance may be one of
+        // them: the name is above it, NameLines tells how many. 0 without a distance.
+        internal double[][] Name;
+        internal int NameLines;
     }
 
     // Cards fill fixed places from the right, so a new one appears on the left.
     // Read only the lower rim and the last text line: the health ring changes
     // with damage and the portrait with the ship. No input capability.
     static partial class HugePanelReader {
+        internal static readonly Rectangle PanelArea=new Rectangle(1376,0,544,610);
         internal static readonly Rectangle CardArea=new Rectangle(940,0,580,140);
         const int CardRight=1469,CardY=38,CardPitch=88,CardSlots=6;
         const int CardRim=34;
@@ -60,27 +70,29 @@ namespace EveOS {
             }
             return seen*4>=all*3;
         }
-        static int? CardDistance(Raster b,int cx){
+        static int? CardDistance(Raster b,int cx){int row;return CardDistance(b,cx,out row);}
+        static int? CardDistance(Raster b,int cx,out int row){
+            row=0;
             // The name takes one to three lines and the distance stands below it.
             // Anything may stand near it, a range of the tactical grid for one.
             // A line that is no distance says nothing about the others. Two
             // lines with different distances are a contradiction.
             int? found=null;
-            foreach(int row in new[]{131,116,102}){
+            foreach(int line in new[]{131,116,102}){
                 // Neighbouring digits touch at a low threshold. Above 80 the
                 // slashed zero erodes into an eight, so stop there. Require
                 // agreement and never pick between two numbers.
                 int? agreed=null;
                 int votes=0;
                 foreach(int threshold in new[]{50,55,60,65,70,75,80}){
-                    int? value=CardNumber(Split(b,cx-43,row-7,86,15,0,threshold),row);
+                    int? value=CardNumber(Split(b,cx-43,line-7,86,15,0,threshold),line);
                     if(!value.HasValue)continue;
                     if(agreed.HasValue && agreed!=value)return null;
                     agreed=value;votes++;
                 }
                 if(votes<2)continue;
                 if(found.HasValue && found!=agreed)return null;
-                found=agreed;
+                found=agreed;row=line;
             }
             return found;
         }
@@ -108,6 +120,27 @@ namespace EveOS {
             int number=int.Parse(text);
             return km?number*1000:number;
         }
+        // Every name begins on the same line, whether it takes one line or three. The
+        // corners that turn around the active card end above it.
+        static readonly int[] CardLines={87,102,116};
+        const int CardLineWidth=86;
+        static double[][] CardName(Raster b,int cx){return CardLines.Select(y=>NamePicture(b,cx-CardLineWidth/2,cx+CardLineWidth/2,y,0,CardLineWidth)).ToArray();}
+        // Whether two pictures show the card of the same name. Names of one kind begin
+        // alike, so each of its lines counts. One without letters is no proof.
+        internal static bool SameCard(double[][] a,double[][] b,int lines){
+            Func<double[],bool> written=n=>n.Max()>=CardInk;
+            return a!=null && b!=null && Enumerable.Range(0,Math.Max(1,lines)).All(i=>written(a[i]) && written(b[i]) && NameAlike(a[i],b[i])>=SameName);
+        }
+        internal const double SameName=.8;
+        const int CardInk=110;
+        // Whether the only row that is or might be an enemy is there and selected, else
+        // why not. A table that cannot be read is not one row.
+        internal static string Alone(Bitmap panel){
+            int? km,dx;
+            HugeOverview.Header layout;
+            var rows=ShadowRows(panel,out km,out dx,MotionReaderVersion)??PilotContacts(panel,null,out layout);
+            return rows==null?"overview_unread":rows.Length==1 && rows[0].Selected && (rows[0].Hostile || rows[0].Icon!=NpcIcon.Unknown)?null:"not_alone";
+        }
         // full is the 1920x1008 client. Null means the area cannot be read.
         internal static TargetCard[] ReadCards(Bitmap full){
             if(full.Width!=1920 || full.Height!=1008)return null;
@@ -128,7 +161,10 @@ namespace EveOS {
                 var c=cards[s]=new TargetCard{Slot=s,Portrait=new Point(cx,CardY),Covered=!rims[s].HasValue};
                 if(c.Covered)continue;
                 c.Active=rims[s]>=RimActive?true:rims[s]<=RimInactive?(bool?)false:null;
-                c.Distance=CardDistance(b,cx-CardArea.X);
+                int row;
+                c.Distance=CardDistance(b,cx-CardArea.X,out row);
+                c.NameLines=CardLines.Count(y=>y<row);
+                c.Name=CardName(b,cx-CardArea.X);
             }
             // Exactly one card is active in the client. Anything else is unknown.
             if(cards.Count(c=>c.Active==true)!=1)foreach(var c in cards)c.Active=null;

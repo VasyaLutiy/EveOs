@@ -12,7 +12,7 @@ namespace EveOS
     // Pixels in, numbers out. No capture and no input.
     static class ChaseSight
     {
-        internal static readonly Rectangle PanelArea=new Rectangle(1376,0,544,610);
+        internal static readonly Rectangle PanelArea=HugePanelReader.PanelArea;
         // What the recorded ship flies without MWD. The rule learns the speed of
         // another one from the screen.
         internal const int CruiseMps=423;

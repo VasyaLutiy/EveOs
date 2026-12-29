@@ -442,8 +442,8 @@ namespace EveOS {
             r.Value=!r.Any?null:r.Minus?-r.Value:r.Value;
             return r;
         }
-        static double[] NamePicture(Raster b,int left,int right,int row,int fill){
-            int width=Math.Min(NameWidth,Math.Max(NameParts,right-left));
+        static double[] NamePicture(Raster b,int left,int right,int row,int fill,int most=NameWidth){
+            int width=Math.Min(most,Math.Max(NameParts,right-left));
             var ink=new double[width*NameHeight];
             for(int i=0;i<ink.Length;i++)ink[i]=Math.Max(0,b.G(left+i%width,row-NameHeight/2+i/width)-fill);
             return ink;

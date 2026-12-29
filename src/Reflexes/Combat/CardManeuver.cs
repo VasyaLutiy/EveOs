@@ -189,7 +189,9 @@ namespace EveOS
         // The click of a swift order. cards, point: on this very picture. known: the
         // caller has proven whose card it is, else its distance must tell. One that
         // does not fit costs nothing, the next full picture begins anew.
-        internal string Click(int frame,long captured,TargetCard[] cards,CardTracker tracker,Point? point,bool known){
+        // A distance that already the full picture had to take from his row is not on
+        // this one either. Then the places and his name must tell, see Unlike (#176).
+        internal string Click(int frame,long captured,TargetCard[] cards,CardTracker tracker,Point? point,bool known,Bitmap panel=null){
             if(!Ready)return Status;
             InputMs=0;
             if(!current() || !pilot.Current){Revoke("control");return Status;}
@@ -197,14 +199,24 @@ namespace EveOS
             if(t==null)return Finish("lock_lost","card_gone");
             var c=cards==null || cards.Length!=tracker.Count?null:cards[t.Card.Slot];
             string no=now()-captured>FreshMs || captured<=lastCapture?"late_frame":!point.HasValue || point!=cursor?"mouse_moving":c==null?"cards_changed":
-                c.Covered?"card_covered":c.Active!=t.Card.Active?"active_unknown":!c.Distance.HasValue?"distance_unread":
+                c.Covered?"card_covered":c.Active!=t.Card.Active?"active_unknown":!c.Distance.HasValue?Unlike(c,t,panel):
                 !known && Math.Abs(c.Distance.Value-t.Distance)>SameM?"cards_changed":null;
             lastCapture=Math.Max(lastCapture,captured);
             if(no!=null){samples=0;return State("reacquire",no);}
-            return Order(frame,captured,tracker,new CardTracker.Track{Ref=t.Ref,Card=c,Distance=c.Distance.Value,ReadAt=captured});
+            c.Lent=!c.Distance.HasValue;
+            return Order(frame,captured,tracker,new CardTracker.Track{Ref=t.Ref,Card=c,Distance=c.Distance??t.Distance,ReadAt=c.Lent?t.ReadAt:captured,Sole=t.Sole,Name=c.Lent?t.Name:c.Name,NameLines=c.Lent?t.NameLines:c.NameLines});
+        }
+        // A card without a distance, in the place of the one before: why it is not
+        // proven to be the same. There are as many cards as before, that was looked at.
+        static string Unlike(TargetCard now,CardTracker.Track before,Bitmap panel){
+            if(!before.Card.Lent)return "distance_unread";
+            if(now.Active!=true)return "active_unknown";
+            if(!HugePanelReader.SameCard(now.Name,before.Name,before.NameLines))return "other_card_name";
+            // Only being alone has told whose card it is, so it still has to be.
+            return !before.Sole?null:panel==null?"overview_unread":HugePanelReader.Alone(panel);
         }
         string Order(int frame,long captured,CardTracker tracker,CardTracker.Track t){
-            before=t.Card.Distance;
+            before=t.Distance;
             long at=now();
             captureToGesture=(int)(at-captured);
             // Closed until the #9 bench and a separate operator decision. The one
@@ -238,8 +250,9 @@ namespace EveOS
             hint=HugePanelReader.KeepHint(full);
             var cards=HugePanelReader.ReadCards(full);
             var c=cards==null || cards.Length!=count?null:cards[t.Card.Slot];
-            refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?"distance_unread":
-                Math.Abs(c.Distance.Value-t.Distance)>SameM && (Follows==null || !Follows(full,c))?"cards_changed":null;
+            using(var panel=t.Sole?full.Clone(HugePanelReader.PanelArea,full.PixelFormat):null)
+                refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?Unlike(c,t,panel):
+                    Math.Abs(c.Distance.Value-t.Distance)>SameM && (Follows==null || !Follows(full,c))?"cards_changed":null;
             if(refused!=null)throw new InvalidOperationException(refused);
         }
 

@@ -48,6 +48,8 @@ namespace EveOS
             internal long Comes=long.MinValue,Goes=long.MaxValue/2;
             // The client takes the click and locks nobody.
             internal bool Refuses;
+            // Another name on his card.
+            internal bool Renamed;
             // Nobody can lock him so long after his warp (#160). Breaks: clicks that
             // came while his lock was under way. Marks: what is drawn around his icon.
             internal int ShieldMs,Breaks;
@@ -223,7 +225,7 @@ namespace EveOS
 
         // The world.
         internal double RangeM=31000,OwnMps,ClosingMps=217;
-        internal bool Ordered,Obeys=true,Escapes,Locked=true,OtherCard,Second,Falling,Empty,Orbit30,BlindCard;
+        internal bool Ordered,Obeys=true,Escapes,Locked=true,OtherCard,Second,Falling,Empty,Orbit30,BlindCard,NamelessCard;
         // The operator may move the Overview window down.
         internal int LowerPx;
         // A window over the cards and Overview.
@@ -312,7 +314,7 @@ namespace EveOS
         internal volatile string Around;
         internal void Elsewhere(){elsewhere=coasts=true;OwnMps=181;}
         internal string Dead="";
-        // One spoilt picture: "crowd", "blank" or "cards".
+        // One spoilt picture: "crowd", "card", "table", "blank" or "cards".
         internal string Spoil;
         long? mwd,scrambler,web,away,falling;
         int escapes;
@@ -511,6 +513,7 @@ namespace EveOS
                 if(HudHidden)g.FillRectangle(Brushes.DimGray,740,780,500,220);
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);
                 if(spoil=="blank")g.Clear(Color.Black);
+                if(spoil=="table")g.FillRectangle(Brushes.Black,1376,141,544,469);
                 if(spoil=="cards")g.FillRectangle(Brushes.Black,1376,0,170,130);
             }
             return board;
@@ -548,8 +551,11 @@ namespace EveOS
                 Put(g,Near(cardAt,OnCard(f)),2,CardText,-88*s);
                 if(f==Target && (web.HasValue || scrambler.HasValue))
                     Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16),-88*s);
+                if(f==Target && f.Renamed)g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*s,80,95,28),392,80,95,28,GraphicsUnit.Pixel);
+                if(f==Target && NamelessCard)g.FillRectangle(Brushes.Black,1420-88*s,80,95,28);
                 if(f==Target && BlindCard)g.FillRectangle(Brushes.Black,1420-88*s,108,95,32);
             }
+            if(spoil=="card")g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*Slots.Count,0,95,140),392,0,95,140,GraphicsUnit.Pixel);
         }
         Bitmap Strip(string name){
             Bitmap b;

@@ -366,11 +366,17 @@ namespace EveOS
                         if(vessel.Gone){look.Capsule=true;look.ShieldPct=look.CapacitorPct=null;look.ShieldIssue=look.CapacitorIssue="capsule";}
                     }
                     Settle(look,shot.At);
-                    if(ambush!=null)look.Seen=Ambushed(shot,look);
+                    if(ambush!=null){
+                        // More pilots may come any moment, being alone proves nothing.
+                        foreach(var c in seen.Cards??new TargetCard[0])c.Sole=false;
+                        look.Seen=Ambushed(shot,look);
+                    }
                     var view=sight.Observe(look);
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
                     // The row is known to be this card's.
-                    if(active!=null && !active.Distance.HasValue)active.Distance=(int?)view[Blueprint.Distance];
+                    if(active!=null && !active.Distance.HasValue){
+                        active.Distance=(int?)view[Blueprint.Distance];active.Lent=active.Distance.HasValue;
+                    }
                     cards.Observe(seen.Cards,shot.At,Known);
                     shot.AgeMs=clock.ElapsedMilliseconds-shot.At;
                     if(seen.Rows!=null)crowd=seen.Rows.Length>plan.MaxEnemies?crowd+1:0;
@@ -450,7 +456,9 @@ namespace EveOS
                         // The sound took longer than a picture stays fresh.
                         continue;
                     }
-                    view.Readings.NoHands=wait??(order!=null?"gesture_running":null);
+                    // An order that only looks for its picture yet holds nobody back,
+                    // it may look for seconds (#176).
+                    view.Readings.NoHands=wait??(order!=null && order.Gestures>0?"gesture_running":null);
                     Hold(view.Readings);
                     var made=table.Step(view.Readings,state);
                     state=made.Next;
@@ -460,7 +468,8 @@ namespace EveOS
                     if(made.Rule!=null)Do((Rule)made.Rule,shot,view);
                     // The ship may be gone. One picture is enough to press nothing more.
                     if(order!=null && view.Readings.Stop!=null){order.Revoke(view.Readings.Stop);Drop();}
-                    if(order!=null && !unseen)Steer(shot,view);
+                    // After a key this picture is too old for the order, the next one is not.
+                    if(order!=null && !unseen && (made.Rule==null || ((Rule)made.Rule).Module==null))Steer(shot,view);
                     if(ambush!=null){
                         if(made.Rule==null){Pick(shot);Again(shot);}
                         Told();
@@ -568,7 +577,7 @@ namespace EveOS
                 string no=Piloted && !vessel.Look(s.Ship)?"ship_unseen":ambush==null?null:ambush.Holds(now,()=>Table(s.Panel),s.At);
                 if(no!=null){order.Reacquire(no);Vain(no);return false;}
                 var at=Spot(s.Cursor);
-                bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
+                bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null,s.Panel),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
                 // The gesture takes a while. Counted from the picture before this one,
                 // the next would come too late to know the card again.
                 cards.Observe(now,s.At,Known);
@@ -678,9 +687,11 @@ namespace EveOS
         }
         // The key would undo what the first one has begun.
         void Hold(RuleTable.Readings r){
-            if(pressed.Count==0)return;
+            if(pressed.Count==0 && order==null)return;
             var no=r.Blocked==null?new Dictionary<string,string>():new Dictionary<string,string>(r.Blocked);
             foreach(var rule in plan.Rules.Where(x=>x.Module.HasValue && pressed.ContainsKey(x.Module.Value)))no[rule.Action]="press_open";
+            // One order at a time.
+            if(order!=null)no[Blueprint.ManeuverAction]="gesture_running";
             r.Blocked=no;
         }
         // Where the mouse may not rest: under it the client explains things with a
@@ -862,7 +873,8 @@ namespace EveOS
             {"input_host_busy","ввод занят другой программой EveOS. Закрой окно DirectPilot или Flight и запусти показ снова"},
             {"wrong_setting","в игре другая дистанция орбиты, не та, что в чертеже. Поставь её правой кнопкой по кнопке орбиты и запусти снова"},
             {"nobody_left","захватывать больше некого"},{"input_host_locked","ввод закрыт на замок после прошлой остановки"},
-            {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"cards_changed","карточки изменились"},
+            {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"other_card_name","дистанции на карточке нет, а имя другое или не читается"},
+            {"not_alone","дистанции на карточке нет, а в Overview не ровно один враг"},{"overview_unread","дистанции на карточке нет, а Overview не читается"},{"cards_changed","карточки изменились"},
             {"card_covered","карточка закрыта"},{"card_gone","карточки больше нет"},{"late_frame","кадр устарел"},{"mouse_moving","мышь не стоит на месте"},{"mode_unread","подпись приказа не читается"},
             {"active_unknown","не видно, какая карточка активна"},{"distance_unread","дистанция на карточке не читается"},{"expired_frame","кадр устарел"},{"ship_unseen","на HUD не видно ни одного модуля"},
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},

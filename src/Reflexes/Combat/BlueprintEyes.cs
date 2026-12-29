@@ -12,6 +12,8 @@ namespace EveOS
         internal static BlueprintSight.Look Read(ChaseSight.Reading r,Bitmap ship,ShipPassport passport){
             var area=HugePanelReader.ShipArea;
             Borrow(r.Seen,r.Panel.Evidence==null?null:r.Panel.Evidence.SelectedM);
+            // A row that only might be an enemy is one too many as well.
+            if(r.Seen.Cards!=null && (r.Panel.Contacts==null || r.Panel.Contacts.Length!=1))foreach(var c in r.Seen.Cards)c.Sole=false;
             var o=new BlueprintSight.Look{Seen=r.Seen,ShieldIssue="hud_unread",CapacitorIssue="hud_unread"};
             foreach(Blueprint.Module m in System.Enum.GetValues(typeof(Blueprint.Module))){
                 string slot=BlueprintSight.Slot(passport,m);
@@ -36,7 +38,9 @@ namespace EveOS
         internal static void Borrow(ChaseRule.Observation o,int? selectedItemM){
             if(o.Cards==null || o.Rows==null || o.Cards.Length!=1 || o.Rows.Length!=1)return;
             var c=o.Cards[0];
-            if(c.Active==true && !c.Covered && !c.Distance.HasValue && o.Rows[0].Selected)c.Distance=o.Rows[0].Distance??selectedItemM;
+            if(c.Active==true && !c.Covered && !c.Distance.HasValue && o.Rows[0].Selected){
+                c.Distance=o.Rows[0].Distance??selectedItemM;c.Lent=c.Sole=c.Distance.HasValue;
+            }
         }
         // The marks around an icon are the same for every module. ChaseSight
         // knows the first place by its icon as well, and both must agree.
