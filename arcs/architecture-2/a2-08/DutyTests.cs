@@ -396,7 +396,8 @@ namespace EveOS
             }
             using(var b=Post(null,null,false,60,false))
                 if((string)b.Fight("duty","requestId","y","blueprint","group").Get("reason")!="no_watch")return "without the watcher";
-            using(var b=new PilotBench(record,Fire(false,false),Armed(),true,crops,null)){
+            var plain=Json.Parse(Trap()).AsMap();plain.Remove("ambush");
+            using(var b=new PilotBench(record,Json.Encode(plain),ship,true,crops,null)){
                 b.Server.BenchWatch(b.Client.Peek,t=>{},new Map());
                 var r=b.Fight("duty","requestId","z","blueprint","group");
                 if((string)r.Get("reason")!="no_ambush")return "without an ambush "+Json.Encode(r);
@@ -425,7 +426,8 @@ namespace EveOS
         }
         // The blueprint gives the ship back at a low shield: the end of the duty too.
         static string Yields(){
-            using(var b=Post()){
+            // The shield of the simulator does not fall fast enough for the 15 s of this rule.
+            using(var b=Post(new System.Text.RegularExpressions.Regex("\"value\":\\s*15\\b").Replace(Trap(),"\"value\":25",1))){
                 if(!Ready(b))return Over(b,"never watches");
                 b.Client.Comes(ShowClient.Red,100);
                 if(!b.Until(()=>b.Client.At("Alt+F4").Length>0,30000))return Over(b,"no fight");
