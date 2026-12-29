@@ -823,10 +823,9 @@ namespace EveOS
                 string bad=Start(b);
                 if(bad!=null)return Stop(b,bad);
                 b.Client.Stands(ShowClient.Red,8896);
-                if(!b.Until(()=>Log(b).Any(x=>(string)x["type"]=="press"),20000))return Stop(b,"no press");
-                var press=Log(b).First(x=>(string)x["type"]=="press")["reply"].AsMap();
-                Console.WriteLine("  "+press["status"]+" "+press["current"]);
-                return Stop(b,(string)press["status"]=="unconfirmed" && Shots(b).All(x=>x=="F1 pilot 0")?null:"said "+press["status"]);
+                if(!b.Until(()=>Ends(b).Length>0,20000))return Stop(b,"never settled");
+                Console.WriteLine("  "+Told(b));
+                return Stop(b,(string)Ends(b)[0]["result"]=="no_effect" && Shots(b).All(x=>x=="F1 pilot 0")?null:"said "+Ends(b)[0]["result"]);
             }
         }
         static string Time(){
