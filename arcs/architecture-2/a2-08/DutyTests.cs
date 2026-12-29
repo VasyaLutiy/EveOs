@@ -594,6 +594,74 @@ namespace EveOS
                 return (string)Duty(b)["state"]=="off" && Heard(b,Took).Length==0 && b.Client.Sent==""?null:"goes on "+Json.Encode(Duty(b));
             }
         }
+        // The operator writes in the chat, the pilot looks meanwhile (#179).
+        static string Chat(PilotBench b){
+            b.Client.Panel.Rival=()=>"another";
+            b.Client.Panel.InBackground=true;
+            Thread.Sleep(500);
+            var no=b.Call("screenshot",new Map());
+            Thread.Sleep(1000);
+            var d=Duty(b);
+            Console.WriteLine("  "+no.Get("reason")+" "+Json.Encode(d));
+            b.Client.Panel.InBackground=false;
+            if((string)no.Get("reason")!="wrong_foreground_client")return "not the case of this test";
+            return (string)d["code"]=="focus_paused" || Equals(b.Call("get_window",new Map())["focusPaused"],true)?"the look has paused the session":null;
+        }
+        // Back in EVE he comes, and nobody has called focus_game.
+        static string Chatted(){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                string bad=Chat(b);
+                if(bad!=null)return Over(b,bad);
+                long front=b.Client.Now;
+                b.Client.Comes(ShowClient.Red,100,9000);
+                if(!Takes(b,1,9000))return Over(b,"not taken");
+                long after=b.Client.Now-front;
+                Console.WriteLine("  taken "+after+" ms after EVE is in front again");
+                if(after<4900)return Over(b,"too early");
+                return Over(b,b.Until(()=>Clicks(b)==1,5000)?null:"no click");
+            }
+        }
+        // Her click finds the mouse of the operator moving. The duty counts the rest
+        // from that moment, or he comes under the hand.
+        static string Stirs(){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                string bad=Chat(b);
+                if(bad!=null)return Over(b,bad);
+                Thread.Sleep(6000);
+                int polls=0;
+                b.Client.Panel.TestIdleMs=0;
+                b.Client.Panel.OnQuietPoll=()=>{if(++polls==20)b.Client.Panel.Nudge(-9,0);};
+                var no=Click(b,0,"c1");
+                long hand=b.Client.Now;
+                b.Client.Panel.OnQuietPoll=null;
+                Console.WriteLine("  "+Json.Encode(no));
+                if((string)no["reason"]!="operator_mouse_active" || b.Client.Sent!="")return Over(b,"clicked under the hand");
+                b.Client.Comes(ShowClient.Red,100,9000);
+                if(!Takes(b,1,9000))return Over(b,"not taken");
+                Console.WriteLine("  taken "+(b.Client.Now-hand)+" ms after the hand");
+                return Over(b,b.Client.Now-hand<4900?"under the hand":b.Until(()=>Clicks(b)==1,5000)?null:"no click");
+            }
+        }
+        // He comes while her click waits for the mouse to rest. It must not hold the ship.
+        static string Rush(){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                string bad=Chat(b);
+                if(bad!=null)return Over(b,bad);
+                Thread.Sleep(6000);
+                b.Client.Panel.TestIdleMs=0;
+                var f=b.Client.Comes(ShowClient.Red,300);
+                var no=Click(b,0,"c1");
+                long ended=b.Client.Now;
+                Console.WriteLine("  her click ended "+(ended-f.Comes)+" ms after he appears: "+no.Get("reason"));
+                if((string)no["reason"]!="reflex_took_the_ship")return Over(b,"not the case of this test");
+                if(!b.Until(()=>Clicks(b)==1,6000))return Over(b,"no click");
+                Console.WriteLine("  out of warp → click "+(b.Client.At("Ctrl+pilot 0")[0]-f.Comes-2000)+" ms");
+                return Over(b,b.Client.At("+nothing").Length==0?null:"her click went out");
+            }
+        }
         static void DutyRuns(Action<string,Func<string>> run){
             run("70 on duty, one fight, on duty again, the next one",Posted);
             run("71 nobody is taken for",Nobody);
@@ -629,6 +697,9 @@ namespace EveOS
             run("127 another program has the input",()=>Busy(false));
             run("128 another window over the click of the reflex",()=>Shaded(true));
             run("129 another size under a click of the pilot",()=>Shaded(false));
+            run("172 the chat is in front and the pilot looks, then he comes",Chatted);
+            run("173 the same, and her click finds the mouse of the operator",Stirs);
+            run("174 he comes while her click waits for the mouse",Rush);
         }
     }
 }
