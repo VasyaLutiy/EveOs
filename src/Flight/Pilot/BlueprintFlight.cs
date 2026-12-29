@@ -180,7 +180,7 @@ namespace EveOS
             try{
                 while(true){
                     end=Paused!=null?Rest():Settle(Piloted?clock.ElapsedMilliseconds+patienceMs:patienceMs);
-                    if(end!=null)break;
+                    if(end!=null){Spared=arrivals!=null;break;}
                     try{channel=grant();}
                     catch(InvalidOperationException e){
                         // The guard is still taking the last grant back.
@@ -194,7 +194,12 @@ namespace EveOS
                     // after that. Wait for it, else its mode is still the old one.
                     owner.Pause();
                     end=Quit??end;
-                    if(Pauses(end)){Break(end);continue;}
+                    if(Pauses(end)){
+                        // The duty itself waits for the hand, and the pilot has the ship meanwhile.
+                        if(arrivals!=null){Spared=true;break;}
+                        Break(end);continue;
+                    }
+                    if(arrivals!=null)break;
                     // Any other end of an ambush that has begun is final, it must not lie
                     // in wait again behind the back of the operator.
                     if(Quit!=null || Gestures>0 || ambush!=null && Report.Began || !Early(end) || owner.Mode!=ControlMode.Paused)break;
@@ -252,15 +257,21 @@ namespace EveOS
                 if(!at.HasValue || !last.HasValue || Far(at.Value,last.Value)){last=at;still=now;}
                 if(wait!=null && wait!=told && Paused==null)say("Жду: "+ShowWords.Wait(wait)+".");
                 told=wait;Awaited=wait??"still";
-                if(at.HasValue && now-still>=stillMs){rest=new Place{X=at.Value.X,Y=at.Value.Y};return null;}
+                if(Rested!=null && at.HasValue){
+                    string hand=Rested(at.Value);
+                    if(hand==null){rest=new Place{X=at.Value.X,Y=at.Value.Y};return null;}
+                    if(hand!="still")return hand;
+                }
+                else if(at.HasValue && now-still>=stillMs){rest=new Place{X=at.Value.X,Y=at.Value.Y};return null;}
                 halted.WaitOne(50);
             }
         }
         // CheckOperatorStop names the emergency chord and a plain Esc apart.
         bool Chord(OperationCanceledException e){return eyes.PanicChord && e.Message=="escape";}
         static Point Spot(Map c){return new Point((int)c["x"],(int)c["y"]);}
-        static bool Far(Point a,Point b){return Math.Abs(a.X-b.X)>JitterPx || Math.Abs(a.Y-b.Y)>JitterPx;}
-        bool Pressed(Map c){
+        internal static bool Far(Point a,Point b){return Math.Abs(a.X-b.X)>JitterPx || Math.Abs(a.Y-b.Y)>JitterPx;}
+        bool Pressed(Map c){return Pressed(eyes,c);}
+        internal static bool Pressed(Device eyes,Map c){
             return Equals(c["leftPressed"],true) || Equals(c["rightPressed"],true) || Equals(c["middlePressed"],true) || eyes.Held(5) || eyes.Held(6);
         }
 
@@ -325,6 +336,11 @@ namespace EveOS
                     if(end!=null)return end;
                     at=clock.ElapsedMilliseconds;
                     Volatile.Write(ref workAt,at);
+                }
+                if(Leave()){
+                    end=Vacant=="more_enemies"?Vacant:"nobody_left";
+                    Halt(end);
+                    return end;
                 }
                 if(Lurk(at))continue;
                 using(var shot=new Shot()){
@@ -845,7 +861,7 @@ namespace EveOS
             {"input_uncertain","не удалось подтвердить, что ввод отпущен"},{"waited_too_long","условий для начала не дождался"},{"program_error","ошибка программы"},
             {"input_host_busy","ввод занят другой программой EveOS. Закрой окно DirectPilot или Flight и запусти показ снова"},
             {"wrong_setting","в игре другая дистанция орбиты, не та, что в чертеже. Поставь её правой кнопкой по кнопке орбиты и запусти снова"},
-            {"input_host_locked","ввод закрыт на замок после прошлой остановки"},
+            {"nobody_left","захватывать больше некого"},{"input_host_locked","ввод закрыт на замок после прошлой остановки"},
             {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"cards_changed","карточки изменились"},
             {"card_covered","карточка закрыта"},{"card_gone","карточки больше нет"},{"late_frame","кадр устарел"},{"mouse_moving","мышь не стоит на месте"},{"mode_unread","подпись приказа не читается"},
             {"active_unknown","не видно, какая карточка активна"},{"distance_unread","дистанция на карточке не читается"},{"expired_frame","кадр устарел"},{"ship_unseen","на HUD не видно ни одного модуля"},

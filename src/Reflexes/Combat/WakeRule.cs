@@ -143,6 +143,7 @@ namespace EveOS {
         }
         // He comes in warp, he is out of it. Two messages, and none when he goes.
         readonly PilotTracks pilots=new PilotTracks();
+        internal PilotTracks Tracks {get{return pilots;}}
         Event FollowPilots(Look o){
             pilots.Observe(o.Pilots,o.At);
             for(int i=0;i<pilots.Leaves;i++)Notes.Add("pilot_leaves");

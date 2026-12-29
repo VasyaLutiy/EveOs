@@ -4,6 +4,19 @@ using System.Globalization;
 using System.Linq;
 
 namespace EveOS {
+    // One who was seen to arrive, in warp or out of it (#156). For the duty between
+    // two flights. Whoever stood there already is not among them.
+    sealed class DutyArrival {
+        internal double[] Name;
+        // In warp, and within the distance of the blueprint, on the last look.
+        internal bool Inbound {get;set;} internal bool Inside {get;set;}
+        // Was seen farther away since he arrived.
+        internal bool Outside {get;set;}
+        // The ship was taken for this arrival. Another one needs a new reason.
+        internal bool Spent {get;set;}
+        internal long SeenAt {get;set;}
+    }
+
     // From a row of the table of pilots to his active card (#141). Decides whom
     // to lock, when a click is due and which card is his. Holds no hands and no
     // clock. The rules of the blueprint fly only on the card this class shows.
@@ -64,7 +77,7 @@ namespace EveOS {
             internal int Count,Missed,Entered;
             internal long FreeAt;
             internal int? M;
-            internal bool Lost;
+            internal bool Lost,Clicked;
             // The last click came while he may still have been protected.
             internal bool Early;
         }
@@ -98,9 +111,70 @@ namespace EveOS {
         long lookAt;
 
         // Only colours the active profile attacks may be named, see Refuse.
-        internal Ambush(Blueprint b,AttackProfile profile){
+        internal static HashSet<RowColour> Wants(Blueprint b,AttackProfile profile){
+            return new HashSet<RowColour>(profile.Colours.Where(c=>b.Ambush.Colours==null || b.Ambush.Colours.Contains(c.Name)));
+        }
+        // arrived: on duty (#156) the names of those who were seen to arrive. Only they
+        // and whoever arrives from now on may be locked. Null: everybody.
+        internal Ambush(Blueprint b,AttackProfile profile,IEnumerable<double[]> arrived=null){
             plan=b.Ambush;most=b.MaxEnemies;Waits="nobody";
-            prey=new HashSet<RowColour>(profile.Colours.Where(c=>plan.Colours==null || plan.Colours.Contains(c.Name)));
+            prey=Wants(b,profile);
+            names=arrived==null?null:arrived.ToList();
+        }
+        readonly List<double[]> names;
+        readonly HashSet<int> came=new HashSet<int>();
+        void Came(PilotTracks.Pilot p){
+            if(names==null || came.Contains(p.Ref))return;
+            bool now=p.Flight==PilotTracks.Flight.Inbound || p.Flight==PilotTracks.Flight.Landed;
+            if(!now && !names.Any(n=>HugePanelReader.NameAlike(n,p.Row.Name)>=PilotTracks.SameName))return;
+            came.Add(p.Ref);
+            if(now)names.Add(p.Row.Name);
+        }
+        // On duty: why nobody can be locked any more, so the ship goes back. Null
+        // while somebody still may be, and always without a duty.
+        internal string Vacant {get;private set;}
+        readonly Dictionary<int,long> hopes=new Dictionary<int,long>();
+        long sawAt=-1,tableAt=-1;
+        int empty,thick;
+        string ended;
+        void Weigh(PilotRow[] rows){
+            if(names==null || Now==Phase.Held){empty=thick=0;Vacant=null;return;}
+            // One picture may be misread, so each of these needs two.
+            thick=seen>most?thick+1:rows==null?thick:0;
+            string why=thick>=2?"more_enemies":null;
+            if(why==null && Now==Phase.Watch){
+                why=Hopeless(rows);
+                empty=why==null?0:empty+1;
+                if(empty<2)why=null;
+            }
+            Vacant=why;
+        }
+        string Hopeless(PilotRow[] rows){
+            if(sawAt<0)sawAt=tableAt=lookAt;
+            if(rows==null)return lookAt-tableAt>=PilotTracks.GoneMs?"table_unread":null;
+            tableAt=lookAt;
+            string far=null;
+            foreach(var p in pilots.All.Where(p=>p.SeenAt==lookAt && Wanted(p))){
+                sawAt=lookAt;
+                if(p.Flight==PilotTracks.Flight.Leaving){far=far??ended??"he_left";continue;}
+                if(p.Flight==PilotTracks.Flight.Inbound || p.Swift>0){hopes.Remove(p.Ref);return null;}
+                // He may still land nearer, or be locked. Not for ever.
+                long since;
+                if(!hopes.TryGetValue(p.Ref,out since))hopes[p.Ref]=since=lookAt;
+                int? m=p.Row.Contact.Distance;
+                if(p.Free && Reason(p)==null && !Soon(p))far=ended??"tried";
+                else if(p.Free && m>plan.WithinM)far=far??ended??"too_far";
+                else if(lookAt-since>=LockMs)far=far??ended??"never_free";
+                else return null;
+            }
+            return far??(lookAt-sawAt>=GoneMs?ended??"he_left":null);
+        }
+        // For the duty afterwards: everybody who has arrived, and whether he was tried.
+        internal IEnumerable<KeyValuePair<double[],bool[]>> Arrived(){
+            return pilots.All.Where(p=>names!=null && Wanted(p) && p.Flight!=PilotTracks.Flight.Leaving && borders.ContainsKey(p.Ref)).Select(p=>{
+                Tried t;
+                return new KeyValuePair<double[],bool[]>(p.Row.Name,new[]{borders[p.Ref].Inside,tried.TryGetValue(p.Ref,out t) && t.Clicked});
+            }).ToArray();
         }
         // Null when the blueprint only narrows the profile of the operator.
         internal static string Refuse(Blueprint b,AttackProfile profile){
@@ -114,7 +188,7 @@ namespace EveOS {
         void Tell(string what,PilotTracks.Pilot p,long at,string detail=null){
             Steps.Enqueue(new Step{What=what,At=at,Pilot=p.Ref,Colour=Told(p),DistanceM=p.Row.Contact.Distance??p.LastM,Detail=detail});
         }
-        bool Wanted(PilotTracks.Pilot p){return p.Row.Enemy && prey.Contains(p.Row.Colour);}
+        bool Wanted(PilotTracks.Pilot p){return p.Row.Enemy && prey.Contains(p.Row.Colour) && (names==null || came.Contains(p.Ref));}
 
         // Every look at the table. Null rows: it was not read.
         internal void Observe(PilotRow[] rows,long at){
@@ -132,6 +206,7 @@ namespace EveOS {
             unread=rows==null;lookAt=at;table=rows??table;
             if(Prey!=null && Prey.SeenAt==at)Trail(Prey.Row,at);
             foreach(var p in pilots.All.Where(p=>p.SeenAt==at)){
+                Came(p);
                 Border b;
                 if(!borders.TryGetValue(p.Ref,out b))borders[p.Ref]=b=new Border();
                 int? m=p.Row.Contact.Distance;
@@ -142,6 +217,7 @@ namespace EveOS {
                 else if(p.Free){if((warping.Contains(p.Ref) || m<=plan.WithinM) && free.Add(p.Ref))Tell("out_of_warp",p,at,warping.Contains(p.Ref)?null:"already_here");}
                 else if(p.Flight==PilotTracks.Flight.Leaving){if(free.Remove(p.Ref) | warping.Remove(p.Ref))Tell("leaves",p,at);}
             }
+            Weigh(rows);
         }
         void Trail(PilotRow row,long at){
             if(row.Contact.Distance.HasValue)trail.Add(new Place{At=at,M=row.Contact.Distance.Value,Mps=row.Contact.Velocity});
@@ -172,6 +248,11 @@ namespace EveOS {
             if(!tried.TryGetValue(p.Ref,out t))return p.Flight==PilotTracks.Flight.Landed?"landed":"here";
             return t.Count>=Tries?null:t.Early && p.FreeAt==t.FreeAt && !Shielded(p,lookAt) && !Marked(p)?"protected":t.Missed>0?"not_clicked":t.Lost?"lock_lost":p.FreeAt!=t.FreeAt?"landed":
                 borders[p.Ref].Entered!=t.Entered?"came_near":p.Row.Contact.Distance<=t.M*.75?"nearer":null;
+        }
+        // No reason yet, but his protection ends or the mark on him goes, and that is one.
+        bool Soon(PilotTracks.Pilot p){
+            Tried t;
+            return tried.TryGetValue(p.Ref,out t) && t.Count<Tries && t.Early && p.FreeAt==t.FreeAt && (Shielded(p,lookAt) || Marked(p));
         }
         // Known by his own speed, or he was here before the first look.
         static bool Shielded(PilotTracks.Pilot p,long at){return at-p.FreeAt<ShieldMs;}
@@ -210,7 +291,7 @@ namespace EveOS {
             if(!tried.TryGetValue(p.Ref,out t))tried[p.Ref]=t=new Tried();
             repeats=again?repeats+1:0;bare=0;markAt=at;t.Early=Shielded(p,at);
             if(!again)t.Count++;
-            t.Missed=0;t.Lost=false;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
+            t.Missed=0;t.Lost=false;t.Clicked=true;hopes.Remove(p.Ref);ended=null;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
             if(!again){trail.Clear();Trail(p.Row,at);}
             Prey=p;cards=count;fewer=0;lockedAt=at;Now=Phase.Locking;Waits="locking";Released=false;
             Tell("click",p,at,why);
@@ -228,6 +309,7 @@ namespace EveOS {
         }
         void Give(string what,long at,string detail=null){
             Tell(what,Prey,at,detail);
+            ended=what=="left"?"he_left":what;
             if(Now==Phase.Held){Tried t;if(tried.TryGetValue(Prey.Ref,out t))t.Lost=true;Released=true;}
             Now=Phase.Watch;Prey=null;card=null;Waits="nobody";seekAt=-1;
         }
@@ -369,6 +451,11 @@ namespace EveOS {
             {"cards_unread","карточки целей не читаются"},{"no_free_place","все места для карточек заняты"},{"cards_changing","карточки целей меняются"},{"late_frame","кадр устарел, беру новый"},
             {"capture_failed","кадр не получен"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно"},{"locking","захват нажат, жду карточку"},{"lock_not_begun","захват не начался, враг может быть ещё под защитой после варпа, повторяю"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
             {"active_card_unread","не видно, какая карточка активна"},{"target_unproven","карточки сдвинулись, ищу его карточку"}};
+        // Why the ship goes back to the pilot of the duty.
+        static readonly Dictionary<string,string> vacant=new Dictionary<string,string>{
+            {"he_left","враг улетел или его больше нет на вкладке"},{"too_far","враг дальше, чем разрешает засада"},{"tried","захват не вышел, нового повода нет"},{"no_card","захват не подтвердился"},
+            {"lost","захвата больше нет, захватывать больше некого"},{"never_free","за 10 с захватить врага не получилось"},{"table_unread","вкладка Targets не читается"},{"more_enemies","врагов больше, чем разрешает чертёж"}};
+        internal static string Vacant(string code){string s;return vacant.TryGetValue(code,out s)?s:code;}
         // What the operator may do while nobody is there. It only pauses the ambush.
         static readonly Dictionary<string,string> hands=new Dictionary<string,string>{
             {"operator_mouse","оператор взял мышь"},{"operator_button","оператор нажал кнопку мыши"},{"operator_key","оператор нажал Esc"},{"focus_lost","впереди не окно EVE"}};

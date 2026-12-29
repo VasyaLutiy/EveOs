@@ -28,10 +28,30 @@ namespace EveOS
         bool firing;
         // Why the last full picture forbids any input, null when it does not.
         string calm;
+        // On duty (#156): who was seen to arrive. The run then ends as soon as nobody
+        // of them can be locked, and the ship goes back to the pilot.
+        internal double[][] Arrivals {get{return arrivals;}set{arrivals=value;Lay();}}
+        double[][] arrivals;
+        // Whether the operator's hand is at rest with the mouse here, see BlueprintDuty.
+        internal Func<Point,string> Rested {get;set;}
+        // It ended by the operator's hand before anybody was clicked: nothing is lost.
+        internal bool Spared {get;private set;}
+        internal string Vacant {get;private set;}
+        bool Leave(){
+            if(arrivals==null || !Report.Began || ambush.Vacant==null)return false;
+            Vacant=ambush.Vacant;
+            return true;
+        }
+        // The lock may still come, the click for it is out.
+        internal bool Locking {get{return ambush!=null && ambush.Now==Ambush.Phase.Locking;}}
+        internal DutyArrival[] Arrived(){
+            return ambush==null || arrivals==null?new DutyArrival[0]:ambush.Arrived().Select(a=>new DutyArrival{Name=a.Key,Inside=a.Value[0],Spent=a.Value[1]}).ToArray();
+        }
+        internal OwnShip Vessel {set{vessel=value;}}
         bool Watching {get{return ambush!=null && ambush.Now==Ambush.Phase.Watch;}}
 
         void Lay(){
-            ambush=plan.Ambush==null?null:new Ambush(plan,AttackProfile.Current);
+            ambush=plan.Ambush==null?null:new Ambush(plan,AttackProfile.Current,Arrivals);
             lookedAt=-1;cardsBefore=null;calm="still";firing=false;
         }
         static PilotRow[] Table(Bitmap panel){
@@ -91,7 +111,7 @@ namespace EveOS
             try{gesture();}finally{Unbind(owner.Effects!=before);}
         }
         bool Pauses(string end){
-            if(ambush==null || !Piloted || !Report.Began || !AmbushWords.Hand(end) || Quit!=null || owner.Mode!=ControlMode.Paused)return false;
+            if(ambush==null || !Piloted || !Report.Began && arrivals==null || !AmbushWords.Hand(end) || Quit!=null || owner.Mode!=ControlMode.Paused)return false;
             // The session has noticed it first, and it was more than the hand.
             if(channel.LostControl && !channel.FocusPaused)return false;
             lock(gate)return !bound && !lasting;
@@ -265,7 +285,8 @@ namespace EveOS
                 say(Stamp(s.At)+"  "+text);
                 Report.Step(s.At,text);
                 files.Line(new {type="ambush",utc=ChaseWriter.Stamp(DateTime.UtcNow.AddMilliseconds(s.At-clock.ElapsedMilliseconds)),step=s.What,pilot=s.Pilot,colour=s.Colour,distanceM=s.DistanceM,detail=s.Detail});
-                if(Wake!=null && (s.What=="active" || s.What=="lost" || s.What=="no_card"))Wake(text);
+                // On duty the end of it is told when the ship goes back.
+                if(Wake!=null && (s.What=="active" || arrivals==null && (s.What=="lost" || s.What=="no_card")))Wake(text);
             }
             Lurking=ambush.Report(firing);
         }
