@@ -301,10 +301,12 @@ namespace EveOS
                 var reasons=new List<string>();
                 var f=b.Client.Comes(ShowClient.Red,100);
                 int n=0;
-                while(!Takes(b,1,0) && b.Client.Now-f.Comes<5000)reasons.Add("before "+Click(b,0,"a"+ ++n).Get("status"));
+                long ended=0;
+                while(!Takes(b,1,0) && b.Client.Now-f.Comes<5000){reasons.Add("before "+Click(b,0,"a"+ ++n).Get("status"));if(!Takes(b,1,0))ended=b.Client.Now;}
                 long took=b.Client.Now;
                 for(int i=0;i<6;i++)reasons.Add("after "+Click(b,0,"b"+i).Get("reason"));
                 Console.WriteLine("  "+String.Join(", ",reasons));
+                if(b.Until(()=>Clicks(b)>0,6000))Console.WriteLine("  out of warp → click "+(b.Client.At("Ctrl+pilot 0")[0]-f.Comes-2000)+" ms, last call of the pilot ended "+(took-ended)+" ms before the take");
                 if(b.Client.At("+nothing").Any(t=>t>took))return Over(b,"clicked beside the reflex");
                 if(reasons.Any(r=>r.StartsWith("after") && r.Length<8))return Over(b,"the refusal");
                 return Over(b,b.Until(()=>b.Client.At("Alt+F4").Length>0,30000) && b.Client.At("+nothing").All(t=>t<took)?null:"no fight");
@@ -361,7 +363,30 @@ namespace EveOS
                 for(int i=0;b.Client.Now<f.Comes;i++)if((string)Click(b,0,"o"+i,700+30*(i%2)).Get("status")!="captured")return Over(b,"her click");
                 if(!Takes(b,1,1500))return Over(b,"her own move holds it back");
                 Console.WriteLine("  taken "+(b.Client.Now-f.Comes)+" ms after he appears");
-                return Over(b,b.Until(()=>Clicks(b)==1,5000)?null:"no click");
+                if(!b.Until(()=>Clicks(b)==1,5000))return Over(b,"no click");
+                Console.WriteLine("  out of warp → click "+(b.Client.At("Ctrl+pilot 0")[0]-f.Comes-2000)+" ms");
+                return Over(b);
+            }
+        }
+        // Another program of EveOS holds the input when the reflex takes the ship: the
+        // channel cannot be opened at all, or the order gets no input.
+        static string Busy(bool shut){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                Func<InputAuthority> open=b.Server.BenchOwner;
+                if(shut)b.Server.BenchOwner=()=>{throw new IOException("input_host_busy");};
+                else b.Server.BenchGrant=o=>{throw new InvalidOperationException("input_host_busy");};
+                b.Client.Comes(ShowClient.Red,100);
+                if(!Takes(b,1,4000) || !Gives(b,1,4000))return Over(b,"never told");
+                bool off=Duty(b,"off",1000);
+                string told=Heard(b,Gave)[0];
+                Console.WriteLine("  "+told+"\r\n  "+Json.Encode(Duty(b)));
+                b.Server.BenchOwner=open;
+                if(!off)return Over(b,"it says "+Duty(b)["state"]+" and cannot take the ship");
+                b.Client.Comes(ShowClient.Orange,100);
+                Thread.Sleep(3000);
+                return Over(b,told.Contains("ввод занят") && told.Contains("Дежурство снято") && !told.Contains("продолжается") &&
+                    Heard(b,Took).Length==1 && b.Told.Count==2 && b.Client.Sent==""?null:"the message");
             }
         }
         static string Quit(string when){
@@ -569,6 +594,8 @@ namespace EveOS
             run("116 an orbit of the pilot runs on under the duty",Circles);
             run("117 a camp of seven behind the gate",()=>Camp(7));
             run("118 a single one behind the gate",()=>Camp(1));
+            run("126 another program has the input channel",()=>Busy(true));
+            run("127 another program has the input",()=>Busy(false));
         }
     }
 }
