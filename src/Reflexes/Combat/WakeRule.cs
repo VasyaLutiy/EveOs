@@ -117,9 +117,11 @@ namespace EveOS {
             // Told as pilots and seen there by the icon: no news either.
             else if(!Present){Present=iconsTold.Present;unsure=iconsTold.Unsure;}
         }
-        // Whether the pilots on the list are those that were told. Null: ask the next picture.
+        // Whether the pilots on the list are those that were told. Null: ask the next
+        // picture. Whose name cannot be read may be anybody, so he is somebody else:
+        // better one message too many than one enemy missed.
         bool? Same(Look o){
-            var rows=o.Pilots.Where(r=>(o.Unsure || r.Enemy) && r.Name!=null).Select(r=>r.Name).ToArray();
+            var rows=o.Pilots.Where(r=>o.Unsure || r.Enemy).Select(r=>r.Name).ToArray();
             bool other=strange.HasValue && rows.Any(x=>!names.Any(n=>n.Value.Any(y=>HugePanelReader.NameAlike(y,x)>=PilotTracks.SameName)));
             if(other && ++strange<2)return null;
             if(other)names.Clear();
