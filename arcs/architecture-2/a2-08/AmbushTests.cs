@@ -1008,6 +1008,8 @@ namespace EveOS
             run("135 a module does nothing",Useless);
             run("136 the pilot takes the ship after a key and presses",()=>Handed(false));
             run("137 another target while a key is open",Turned);
+            run("138 the next enemy while a key is open",Followed);
+            run("139 a drive that runs to the end of its cycle",Ends);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

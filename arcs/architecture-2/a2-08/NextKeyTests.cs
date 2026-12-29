@@ -91,6 +91,45 @@ namespace EveOS
                 return Stop(b,b.Client.At("Alt+F2").Length!=1?"pressed twice":Refusals(b).Contains("module_press_open")?"a rule asks for it again":null);
             }
         }
+        // He leaves right after the first key, and the next one is locked while it is
+        // still open. For him the rules know nothing of that key.
+        static string Followed(){
+            using(var b=Bench()){
+                b.Client.Dead="2";b.Client.LockMs=200;
+                ShowClient.Foe f=null;
+                int times=0;
+                b.Client.Pressed=what=>{if(what=="Alt+F2" && Interlocked.Increment(ref times)==1)b.Client.Leave(f);};
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                f=b.Client.Stands(ShowClient.Red,7000);
+                b.Client.Stands(ShowClient.Orange,7500);
+                if(!b.Until(()=>b.Client.At("Alt+F2").Length>1,30000))return Stop(b,"not pressed for the next one");
+                var at=b.Client.At("Alt+F2");
+                Console.WriteLine("  next click "+(b.Client.At("Ctrl+pilot 1").FirstOrDefault()-at[0])+" ms, next key "+(at[1]-at[0])+" ms; "+Told(b)+"; refused: "+String.Join(" ",Refusals(b)));
+                if(at[1]-at[0]<PressWatch.Limit(true))return Stop(b,"a blind second press");
+                return Stop(b,Refusals(b).Contains("module_press_open")?"a rule asks for it again":null);
+            }
+        }
+        // Switched off, a drive runs to the end of its cycle. The rule that wants it off
+        // has a short pause and would ask again and again.
+        static string Ends(){
+            var m=Json.Parse(Trap()).AsMap();
+            Func<string,string,string,Map> rule=(id,when,action)=>Json.Parse("{\"id\":\""+id+"\",\"when\":["+when+"],\"hold_s\":0,\"action\":\""+action+
+                "\",\"module\":\"mwd_or_ab\",\"text\":null,\"cooldown_s\":1,\"why\":\"test\"}").AsMap();
+            m["rules"]=m.Items("rules",32).Where(r=>(string)r.AsMap().Get("module")!="mwd_or_ab").Concat(new object[]{
+                rule("drive_on","{\"signal\":\"mwd_or_ab_active\",\"op\":\"==\",\"value\":0},{\"signal\":\"target_distance_m\",\"op\":\">=\",\"value\":12000}","module_on"),
+                rule("drive_off","{\"signal\":\"mwd_or_ab_active\",\"op\":\"==\",\"value\":1},{\"signal\":\"target_distance_m\",\"op\":\"<=\",\"value\":11000}","module_off")}).ToArray();
+            using(var b=Bench(Json.Encode(m))){
+                string bad=Start(b);
+                if(bad!=null)return bad;
+                b.Client.Stands(ShowClient.Red,14000);
+                if(!b.Until(()=>b.Client.At("Alt+F1").Length>1,30000))return Stop(b,"never on and off");
+                if(!b.Until(()=>Ends(b).Count(x=>(string)x["module"]=="mwd_or_ab")>1,20000))return Stop(b,"never settled: "+Told(b));
+                Console.WriteLine("  "+Told(b)+"; "+b.Client.Sent+"; refused: "+String.Join(" ",Refusals(b)));
+                if(b.Client.At("Alt+F1").Length!=2)return Stop(b,"pressed again");
+                return Stop(b,Refusals(b).Contains("module_press_open")?"a rule asks for it again":null);
+            }
+        }
         // One module does nothing at all.
         static string Useless(){
             using(var b=Gun()){
