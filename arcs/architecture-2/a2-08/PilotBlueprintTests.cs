@@ -20,6 +20,7 @@ namespace EveOS
     {
         internal readonly ShowClient Client;
         internal readonly Server Server;
+        internal int Chimes;
         // The order of its blueprint as the client sees it.
         internal readonly string Order;
         internal readonly string Root=Path.Combine(Path.GetTempPath(),"pilot-blueprint-"+Guid.NewGuid().ToString("N"));
@@ -46,6 +47,7 @@ namespace EveOS
                 return o;
             };
             Server.BenchWake=t=>{lock(Told)Told.Add(t);};
+            Server.BenchChime=()=>Interlocked.Increment(ref Chimes);
             Server.BenchGrant=o=>{
                 Freed();
                 return o.Grant("demo",1,"pilot","turn-"+ ++turn,Client.Panel);
