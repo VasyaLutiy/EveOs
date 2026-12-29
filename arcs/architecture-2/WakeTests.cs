@@ -106,6 +106,20 @@ namespace EveOS
                 if(e!=null)Said.Add(WakeWords.Say(e,0).Substring(WakeWords.Mark.Length));
                 return this;
             }
+            // Another tab, where only the icons of NPCs count. -1: one without Militia, for the gates.
+            internal Contact Other(int npc,int times){
+                for(int i=0;i<times;i++){
+                    At+=1000;
+                    var e=Rule.Observe(new WakeRule.Look{At=At,Tab=npc<0?null:"B",TabShows=true,Blank=npc<0,Speed=new WarpSpeed{Unit=WarpSpeed.Scale.Metres,Mps=0},
+                        Enemies=npc<0?null:new ChaseRule.Presence{Seen=npc,NearestM=npc>0?20000:(int?)null}});
+                    if(e!=null)Said.Add(WakeWords.Say(e,0).Substring(WakeWords.Mark.Length));
+                }
+                return this;
+            }
+            internal Contact Camp(int from,int many,int times){
+                for(int i=0;i<times;i++)Look(1000,Enumerable.Range(from,many).Select(w=>Row(15000+w*1000,0,null,w)).ToArray());
+                return this;
+            }
             internal Contact Empty(int times=1){for(int i=0;i<times;i++)Look(1000);return this;}
             internal string Expect(params string[] said){return Said.SequenceEqual(said)?null:"said ["+String.Join(" | ",Said)+"]";}
         }
@@ -209,6 +223,31 @@ namespace EveOS
                     comes("orange").Expect("Вражеский пилот (оранжевый) в варпе, приближается: 653 км.","Вражеский пилот (оранжевый) вышел из варпа: 12 км, скорость 98 м/с.");
                 return wrong==null?null:"nullsec: "+wrong;
             }finally{AttackProfile.Use(null);}
+        }
+        // What was told on one tab does not silence the other one (#172).
+        static string Turned(){
+            const string Npc="В Overview враг: 1 строка, ближайший 20 км.",Seven="В Overview враг (красный): 7 строк, ближайший 16 км.",Others="В Overview враг (красный): 7 строк, ближайший 36 км.";
+            Func<Contact> camp=()=>new Contact().Other(0,3).Other(1,5).Camp(1,7,5);
+            string wrong=camp().Expect(Npc,Seven);
+            if(wrong!=null)return "an NPC before: "+wrong;
+            // To and fro, short and long, over all three kinds of tabs.
+            var c=camp();
+            for(int i=0;i<4;i++)c.Other(1,1+4*i).Camp(1,7,1+3*i).Other(0,1+3*i).Camp(1,7,2).Other(-1,1+3*i).Camp(1,7,2);
+            wrong=c.Expect(Npc,Seven);
+            if(wrong!=null)return "to and fro: "+wrong;
+            // Nobody on the tab before: as ever.
+            wrong=new Contact().Other(0,5).Camp(1,7,5).Expect(Seven)??new Contact().Empty(3).Camp(1,7,5).Expect(Seven)??new Contact().Camp(1,7,5).Other(0,9).Camp(1,7,5).Expect();
+            if(wrong!=null)return "no NPC: "+wrong;
+            // A jump while another tab is open, and others stand on the far side.
+            foreach(int tab in new[]{0,1,-1}){
+                wrong=camp().Other(tab,4).Camp(21,7,5).Other(tab,2).Camp(21,7,5).Expect(Npc,Seven,Others);
+                if(wrong!=null)return "others, tab "+tab+": "+wrong;
+            }
+            // Somebody else on one picture alone.
+            wrong=camp().Other(1,3).Camp(21,7,1).Camp(1,7,5).Expect(Npc,Seven);
+            if(wrong!=null)return "one picture: "+wrong;
+            // They were gone, and the same ones come again.
+            return camp().Empty(8).Other(1,2).Camp(1,7,5).Expect(Npc,Seven,Seven);
         }
         static string Hidden(){
             // Short gaps, an unread list and a tab that never shows enemies.
@@ -1105,6 +1144,7 @@ namespace EveOS
             Run("colours of a row",Colours);
             Run("colours and attack profiles are data",Profiles);
             Run("hidden rows, another tab",Hidden);
+            Run("what was told on another tab",Turned);
             Run("end of a warp",WarpOut);
             Run("what the tab can tell",WarpWords);
             Run("a tab without pilots",NoPilots);
