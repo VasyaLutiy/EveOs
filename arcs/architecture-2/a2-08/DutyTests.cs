@@ -227,9 +227,11 @@ namespace EveOS
             }
         }
         // The pilot has pressed the scrambler and its icon answers late. The proof is cut,
-        // and the reflex may not press the same key a second time.
-        static string Halfway(){
+        // and the reflex may not press the same key over it: a second key switches a
+        // working module off. near: somebody is within reach and the first key works.
+        static string Halfway(bool near){
             using(var b=Post()){
+                if(near)b.Client.Npc(6000);
                 if(!Ready(b))return Over(b,"never watches");
                 Thread.Sleep(5000);
                 b.Client.LagMs=3700;b.Client.LockMs=200;
@@ -244,9 +246,27 @@ namespace EveOS
                 var session=(Session)typeof(Server).GetField("session",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(b.Server);
                 if(!session.Presses.Blocks("middle-2"))return Over(b,"the key is free");
                 if(!b.Until(()=>b.Client.At("Alt+F4").Length>0,30000))return Over(b,"no fight");
+                Func<string> shown=()=>(string)b.Status()["modules"].AsMap().Get("scrambler");
+                bool on=b.Until(()=>shown()=="on",15000);
                 Thread.Sleep(4000);
-                Console.WriteLine("  "+b.Client.Sent);
-                return Over(b,b.Client.At("Alt+F2").Length==1?null:"pressed twice");
+                on&=shown()=="on";
+                var keys=b.Client.At("Alt+F2");
+                Console.WriteLine("  "+b.Client.Sent+", keys "+String.Join(" ",keys.Select(k=>k-keys[0]+" ms")));
+                if(!on)return Over(b,"the scrambler is off at the end");
+                if(near)return Over(b,keys.Length==1?null:"a second key over a working module");
+                // With nobody within 9 km the first key does nothing, in the game as here.
+                // This case used to ask for one key in all. Then the scrambler would stay
+                // off for the whole fight. A second one is right after the time of #165,
+                // and only when the slot was seen at rest after the first.
+                if(keys.Length!=2)return Over(b,"keys "+keys.Length);
+                if(keys[1]-keys[0]<ModuleConfirmation.OnMs)return Over(b,"a second key too early");
+                var start=DateTime.UtcNow.AddMilliseconds(-b.Client.Now);
+                var seen=Log(b).Where(x=>(string)x["type"]=="frame").Select(x=>new{
+                        At=(DateTime.Parse((string)x["utc"],null,System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime()-start).TotalMilliseconds,
+                        On=x["view"].AsMap()["signals"].AsMap().Get("scrambler_active")})
+                    .Where(x=>x.On!=null && x.At>keys[0] && x.At<keys[1]).ToArray();
+                Console.WriteLine("  between the keys "+String.Join(" ",seen.Select(x=>(int)(x.At-keys[0])+":"+x.On)));
+                return Over(b,seen.Length>0 && seen.All(x=>Convert.ToDouble(x.On)==0)?null:"a second key without a look at the slot");
             }
         }
         // Calls that come while the reflex takes the ship. None may work later.
@@ -482,9 +502,10 @@ namespace EveOS
             run("96 the blueprint gives the ship back",Yields);
             run("97 a fight ordered beside it",Ordered);
             run("98 the server of the pilot closes",Shuts);
-            run("99 a module key of the pilot is not proven yet",Halfway);
+            run("99 a module key of the pilot is not proven yet",()=>Halfway(false));
             run("107 for whom the ship is taken",Whom);
             run("108 one stands there, another arrives",Bystander);
+            run("109 the same, and the key of the pilot works",()=>Halfway(true));
         }
     }
 }
