@@ -458,7 +458,7 @@ namespace EveOS {
         internal static string Vacant(string code){string s;return vacant.TryGetValue(code,out s)?s:code;}
         // What the operator may do while nobody is there. It only pauses the ambush.
         static readonly Dictionary<string,string> hands=new Dictionary<string,string>{
-            {"operator_mouse","оператор взял мышь"},{"operator_button","оператор нажал кнопку мыши"},{"operator_key","оператор нажал Esc"},{"focus_lost","впереди не окно EVE"},{"point_obstructed","место клика закрыто другим окном, клика не было"}};
+            {"operator_mouse","оператор взял мышь"},{"operator_button","оператор нажал кнопку мыши"},{"operator_key","оператор нажал Esc"},{"focus_lost","впереди не окно EVE"},{"point_obstructed","место клика закрыто другим окном, его нужно убрать"}};
         internal static bool Hand(string end){return end!=null && hands.ContainsKey(end);}
         internal static string Paused(string code){return hands[code];}
         internal const string Needs="окно EVE должно быть впереди, а мышь 5 с стоять на месте внутри него",
