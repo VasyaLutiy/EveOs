@@ -24,14 +24,14 @@ namespace EveOS
             {"stale_frame","кадр не новее прежнего"},{"holding","условия держатся ещё слишком мало"},{"cooldown","пауза после прошлого срабатывания"},
             {"not_made","прошлая попытка не дошла до нажатия, повторю"},
             {"no_subject","нет назначенной цели"},{"no_target","нет захваченной цели"},{"effect_unread","не прочитано, сделано ли это уже"},{"already","это уже сделано"},
-            {"unconfirmed","прошлый жест ещё не подтверждён на экране, жду"},{"gesture_running","ещё идёт прошлый жест"},
+            {"unconfirmed","прошлый жест ещё не подтверждён на экране, жду"},{"gesture_running","ещё идёт прошлый жест"},{"press_open","клавиша этого модуля уже нажата, жду его на экране"},
             {"setting_outside_corridor","уставка клиента вне коридора чертежа"},{"time_over","время наблюдения вышло"},{"capsule","корабль потерян, на экране капсула"},
             {"passport_stale","паспорт не сошёлся с HUD"},{"cards_unread","карточки целей не прочитаны"},{"active_card_unread","не видно, какая карточка активна"},
             {"card_distance_unread","дистанция на карточке не прочитана"},{"target_unproven","жду, пропала прежняя цель или активна другая"},{"no_rule_applies","ни одно правило не подошло"},
             {"start","первая активная карточка"},{"operator","пилот выбрал другую карточку"},{"after_loss","прежняя карточка пропала"},{"next_locked","прежней цели больше нет, веду следующую захваченную"},
             {"again","одного врага больше нет, не видно, та же ли это цель, даю всё заново"},
             {"unclear","после перерыва не видно, что это прежняя цель"},{"target_lost","цели больше нет в захвате"}};
-        static readonly HashSet<string> guards=new HashSet<string>{"no_subject","no_target","effect_unread","unconfirmed","gesture_running","setting_outside_corridor",
+        static readonly HashSet<string> guards=new HashSet<string>{"no_subject","no_target","effect_unread","unconfirmed","gesture_running","press_open","setting_outside_corridor",
             "passport_stale","cards_unread","active_card_unread","card_distance_unread","target_unproven"};
         internal static bool Knows(string code){return words.ContainsKey(code) || refusals.ContainsKey(code);}
         internal static string Why(string code){string s;return code!=null && words.TryGetValue(code,out s)?s:code;}
