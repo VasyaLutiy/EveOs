@@ -1098,7 +1098,8 @@ namespace EveOS
 #if DIRECT_PILOT
                         focusPaused=FocusPaused,foreground,
 #endif
-                        recovery=Recovery(ReleaseFailed?"Check the physical keyboard. Server stopped.":"Stop. Do not retry the key.")},true);
+                        recovery=Recovery(ReleaseFailed?"Check the physical keyboard. Server stopped.":
+                            why=="module_press_open"?"The reflex has just pressed the key of this module, a second press would undo the first. Nothing was sent. Check the module on a fresh frame, it is free again in a few seconds.":"Stop. Do not retry the key.")},true);
                 }
                 if (gestureTool)
                 {
