@@ -461,8 +461,8 @@ namespace EveOS {
             {"operator_mouse","оператор взял мышь"},{"operator_button","оператор нажал кнопку мыши"},{"operator_key","оператор нажал Esc"},{"focus_lost","впереди не окно EVE"}};
         internal static bool Hand(string end){return end!=null && hands.ContainsKey(end);}
         internal static string Paused(string code){return hands[code];}
-        internal const string Needs="EVE впереди, мышь внутри её окна и 5 с неподвижна",
-            Resting="Рефлекс ничего не нажимает и врагов не видит. Продолжит сам, когда "+Needs+". Нужен корабль сейчас, дай op=stop.";
+        internal const string Needs="окно EVE должно быть впереди, а мышь 5 с стоять на месте внутри него",
+            Resting="Рефлекс ничего не нажимает и врагов не видит. Продолжит сам, когда окно EVE будет впереди, а мышь 5 с простоит на месте внутри него. Нужен корабль сейчас, дай op=stop.";
         internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:BlueprintWords.Why(code);}
         static readonly Dictionary<string,string> steps=new Dictionary<string,string>{
             {"in_warp","в варпе, приближается"},{"out_of_warp","вышел из варпа"},{"leaves","уходит в варп"},{"click","Ctrl и клик по его строке"},{"not_clicked","клик по строке не сделан"},

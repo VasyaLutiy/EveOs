@@ -159,13 +159,14 @@ namespace EveOS
         internal long Now {get{return clock.ElapsedMilliseconds;}}
         internal OwnShip Vessel {get{return vessel.Copy();}}
 
-        // Only after the pilot has the receipt.
-        internal void Begin(){
+        // Only after the pilot has the receipt. False when it stands already or is off.
+        internal bool Begin(){
             lock(sync){
-                if(hand!=null || off!=null)return;
+                if(hand!=null || off!=null)return false;
                 handAt=readAt=Now;
                 hand=new Thread(Hand){IsBackground=true,Name="Duty hand"};
                 hand.Start();
+                return true;
             }
         }
         // False when it was off already.
@@ -324,9 +325,10 @@ namespace EveOS
         const string Again="Поставить снова: op=duty с новым requestId.";
         internal const string Resume="Ввод на паузе. Верни его через focus_game, без этого дежурство не продолжится.";
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
-            {"nobody","никто из атакуемых не прилетал. Кто уже стоит здесь, повода не даёт"},{"own_warp","корабль сам в варпе"},{"still","мышь 5 с неподвижна"},
+            {"nobody","никто из атакуемых не прилетал. Кто уже стоит здесь, повода не даёт"},{"own_warp","корабль сам в варпе"},{"still","мышь должна 5 с стоять на месте"},
             {"operator_mouse","оператор двигал мышь, нужно 5 с покоя"},{"operator_button","оператор нажимал кнопку мыши, нужно 5 с покоя"},{"operator_key","оператор нажимал Esc, нужно 5 с покоя"},
-            {"waited_too_long","условий для начала не дождался, попробую через 5 с"},{"mouse_outside","мышь внутри окна EVE"},{"focus_lost","EVE впереди и мышь 5 с неподвижна"},{"eve_not_in_front","EVE впереди"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},
+            {"waited_too_long","условий для начала не дождался, попробую через 5 с"},{"mouse_outside","мышь выходила из окна EVE, нужно 5 с покоя внутри него"},
+            {"focus_lost","впереди было не окно EVE, нужно вернуть его и 5 с покоя мыши"},{"eve_not_in_front","впереди не окно EVE"},{"geometry","окно EVE не 1920×1008 или масштаб не 125 %"},
             {"focus_paused","ввод на паузе после руки оператора или потери окна, верни его через focus_game"},{"control_lost","управление потеряно, нужен перезапуск сессии"},
             {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок, поверх стоит окно или корабль в доке"},
             {"other_reflex","закончится combat_reflex, он ведёт корабль"},

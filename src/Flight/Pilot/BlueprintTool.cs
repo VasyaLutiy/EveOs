@@ -171,6 +171,7 @@ namespace EveOS
         internal Func<InputAuthority> BenchOwner;
         internal Func<InputAuthority,PilotChannel> BenchGrant;
         internal Action<string> BenchWake;
+        internal Action BenchChime;
 #endif
 
         internal static object FightNo(string reason,string detail,string[] why=null){
@@ -212,7 +213,14 @@ namespace EveOS
             var r=fight;
             if(r!=null && ReferenceEquals(result,r.Receipt) && !stopped)r.Begin();
             var d=duty;
-            if(d!=null && ReferenceEquals(result,d.Receipt) && !stopped)d.Begin();
+            if(d!=null && ReferenceEquals(result,d.Receipt) && !stopped && d.Begin())Chime();
+        }
+        // The operator hears that the duty stands (#179). Nobody waits for the sound.
+        void Chime(){
+#if BLUEPRINT_TESTS
+            if(BenchChime!=null)BenchChime();
+#endif
+            if(!session.MouseSimulation)System.Threading.Tasks.Task.Run(()=>BlueprintFlight.Sound(550));
         }
         internal object Fight(Map args){
             var r=fight;
