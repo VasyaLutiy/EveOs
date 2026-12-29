@@ -16,8 +16,10 @@ namespace EveOS {
         // row of the same ship, or on a quick picture of the cards there is none.
         internal bool Lent {get;set;}
         internal bool Covered;
-        // The first line under the portrait, see CardName.
-        internal double[] Name;
+        // The three lines under the portrait, see CardName. The distance may be one of
+        // them: the name is above it, NameLines tells how many. 0 without a distance.
+        internal double[][] Name;
+        internal int NameLines;
     }
 
     // Cards fill fixed places from the right, so a new one appears on the left.
@@ -65,27 +67,29 @@ namespace EveOS {
             }
             return seen*4>=all*3;
         }
-        static int? CardDistance(Raster b,int cx){
+        static int? CardDistance(Raster b,int cx){int row;return CardDistance(b,cx,out row);}
+        static int? CardDistance(Raster b,int cx,out int row){
+            row=0;
             // The name takes one to three lines and the distance stands below it.
             // Anything may stand near it, a range of the tactical grid for one.
             // A line that is no distance says nothing about the others. Two
             // lines with different distances are a contradiction.
             int? found=null;
-            foreach(int row in new[]{131,116,102}){
+            foreach(int line in new[]{131,116,102}){
                 // Neighbouring digits touch at a low threshold. Above 80 the
                 // slashed zero erodes into an eight, so stop there. Require
                 // agreement and never pick between two numbers.
                 int? agreed=null;
                 int votes=0;
                 foreach(int threshold in new[]{50,55,60,65,70,75,80}){
-                    int? value=CardNumber(Split(b,cx-43,row-7,86,15,0,threshold),row);
+                    int? value=CardNumber(Split(b,cx-43,line-7,86,15,0,threshold),line);
                     if(!value.HasValue)continue;
                     if(agreed.HasValue && agreed!=value)return null;
                     agreed=value;votes++;
                 }
                 if(votes<2)continue;
                 if(found.HasValue && found!=agreed)return null;
-                found=agreed;
+                found=agreed;row=line;
             }
             return found;
         }
@@ -115,13 +119,14 @@ namespace EveOS {
         }
         // Every name begins on the same line, whether it takes one line or three. The
         // corners that turn around the active card end above it.
-        const int CardLine=87,CardLineWidth=86;
-        static double[] CardName(Raster b,int cx){return NamePicture(b,cx-CardLineWidth/2,cx+CardLineWidth/2,CardLine,0,CardLineWidth);}
-        // Whether two pictures show the card of the same name. A line without
-        // letters on either is no proof.
-        internal static bool SameCard(TargetCard a,TargetCard b){
-            Func<TargetCard,bool> written=c=>c.Name!=null && c.Name.Max()>=CardInk;
-            return written(a) && written(b) && NameAlike(a.Name,b.Name)>=PilotTracks.SameName;
+        static readonly int[] CardLines={87,102,116};
+        const int CardLineWidth=86;
+        static double[][] CardName(Raster b,int cx){return CardLines.Select(y=>NamePicture(b,cx-CardLineWidth/2,cx+CardLineWidth/2,y,0,CardLineWidth)).ToArray();}
+        // Whether two pictures show the card of the same name. Names of one kind begin
+        // alike, so each of its lines counts. One without letters is no proof.
+        internal static bool SameCard(double[][] a,double[][] b,int lines){
+            Func<double[],bool> written=n=>n.Max()>=CardInk;
+            return a!=null && b!=null && Enumerable.Range(0,Math.Max(1,lines)).All(i=>written(a[i]) && written(b[i]) && NameAlike(a[i],b[i])>=PilotTracks.SameName);
         }
         const int CardInk=110;
         // full is the 1920x1008 client. Null means the area cannot be read.
@@ -144,7 +149,9 @@ namespace EveOS {
                 var c=cards[s]=new TargetCard{Slot=s,Portrait=new Point(cx,CardY),Covered=!rims[s].HasValue};
                 if(c.Covered)continue;
                 c.Active=rims[s]>=RimActive?true:rims[s]<=RimInactive?(bool?)false:null;
-                c.Distance=CardDistance(b,cx-CardArea.X);
+                int row;
+                c.Distance=CardDistance(b,cx-CardArea.X,out row);
+                c.NameLines=CardLines.Count(y=>y<row);
                 c.Name=CardName(b,cx-CardArea.X);
             }
             // Exactly one card is active in the client. Anything else is unknown.

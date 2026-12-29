@@ -199,17 +199,17 @@ namespace EveOS
             if(t==null)return Finish("lock_lost","card_gone");
             var c=cards==null || cards.Length!=tracker.Count?null:cards[t.Card.Slot];
             string no=now()-captured>FreshMs || captured<=lastCapture?"late_frame":!point.HasValue || point!=cursor?"mouse_moving":c==null?"cards_changed":
-                c.Covered?"card_covered":c.Active!=t.Card.Active?"active_unknown":!c.Distance.HasValue?Unlike(c,t.Card):
+                c.Covered?"card_covered":c.Active!=t.Card.Active?"active_unknown":!c.Distance.HasValue?Unlike(c,t):
                 !known && Math.Abs(c.Distance.Value-t.Distance)>SameM?"cards_changed":null;
             lastCapture=Math.Max(lastCapture,captured);
             if(no!=null){samples=0;return State("reacquire",no);}
             c.Lent=!c.Distance.HasValue;
-            return Order(frame,captured,tracker,new CardTracker.Track{Ref=t.Ref,Card=c,Distance=c.Distance??t.Distance,ReadAt=c.Lent?t.ReadAt:captured});
+            return Order(frame,captured,tracker,new CardTracker.Track{Ref=t.Ref,Card=c,Distance=c.Distance??t.Distance,ReadAt=c.Lent?t.ReadAt:captured,Name=c.Lent?t.Name:c.Name,NameLines=c.Lent?t.NameLines:c.NameLines});
         }
         // A card without a distance, in the place of the one before: why it is not
         // proven to be the same. There are as many cards as before, that was looked at.
-        static string Unlike(TargetCard now,TargetCard before){
-            return !before.Lent?"distance_unread":now.Active!=true?"active_unknown":HugePanelReader.SameCard(now,before)?null:"other_card_name";
+        static string Unlike(TargetCard now,CardTracker.Track before){
+            return !before.Card.Lent?"distance_unread":now.Active!=true?"active_unknown":HugePanelReader.SameCard(now.Name,before.Name,before.NameLines)?null:"other_card_name";
         }
         string Order(int frame,long captured,CardTracker tracker,CardTracker.Track t){
             before=t.Distance;
@@ -246,7 +246,7 @@ namespace EveOS
             hint=HugePanelReader.KeepHint(full);
             var cards=HugePanelReader.ReadCards(full);
             var c=cards==null || cards.Length!=count?null:cards[t.Card.Slot];
-            refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?Unlike(c,t.Card):
+            refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?Unlike(c,t):
                 Math.Abs(c.Distance.Value-t.Distance)>SameM && (Follows==null || !Follows(full,c))?"cards_changed":null;
             if(refused!=null)throw new InvalidOperationException(refused);
         }
