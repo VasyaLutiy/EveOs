@@ -15,7 +15,7 @@ namespace EveOS
 {
     // The ambush (#141) from the row of a pilot to the modules, through the tool
     // of the pilot and the real loop, on the simulator. No model and no game.
-    static class AmbushTests
+    static partial class AmbushTests
     {
         static string record,crops,ship,plan;
         static int failed;
@@ -988,6 +988,12 @@ namespace EveOS
             run("104 protection, then a slow lock",()=>Shielded(4000,6000));
             run("105 he leaves between two clicks",Escapes);
             run("106 never locked, though in sight",Never);
+            run("110 a pause begins with a gesture",Pause);
+            run("111 his card and the card of another one",Whose);
+            run("112 every picture is 0.6 s old",Aged);
+            run("113 he comes at 3 km/s",Rushes);
+            run("114 another one on his card before the shot",()=>Swapped(true));
+            run("115 another one on his card before the order",()=>Swapped(false));
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

@@ -22,6 +22,7 @@ namespace EveOS
         // Why something was not done, or who chose the target.
         static readonly Dictionary<string,string> words=new Dictionary<string,string>{
             {"stale_frame","кадр не новее прежнего"},{"holding","условия держатся ещё слишком мало"},{"cooldown","пауза после прошлого срабатывания"},
+            {"not_made","прошлая попытка не дошла до нажатия, повторю"},
             {"no_subject","нет назначенной цели"},{"no_target","нет захваченной цели"},{"effect_unread","не прочитано, сделано ли это уже"},{"already","это уже сделано"},
             {"unconfirmed","прошлый жест ещё не подтверждён на экране, жду"},{"gesture_running","ещё идёт прошлый жест"},
             {"setting_outside_corridor","уставка клиента вне коридора чертежа"},{"time_over","время наблюдения вышло"},{"capsule","корабль потерян, на экране капсула"},

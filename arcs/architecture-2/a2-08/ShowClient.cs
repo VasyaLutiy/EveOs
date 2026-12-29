@@ -37,7 +37,7 @@ namespace EveOS
         const int Pace=380,MwdMs=10000;
         static readonly Rectangle Caption=new Rectangle(170,45,310,70),Speed=new Rectangle(76,332,58,28),
             Distance=new Rectangle(30,215,64,19),Speeds=new Rectangle(325,215,215,19),CardText=new Rectangle(45,108,95,20),Card=new Rectangle(45,0,95,130);
-        static readonly Point Portrait=new Point(1469,38);
+        internal static readonly Point Portrait=new Point(1469,38);
 
         // One of a group. The active one lives in RangeM and ClosingMps.
         internal sealed class Foe {
@@ -53,6 +53,8 @@ namespace EveOS
             internal int ShieldMs,Breaks;
             internal long LockAt=long.MinValue/2,FlashAt=long.MinValue/2;
             internal bool Pending;
+            // What his card shows, and since when.
+            internal double CardM;internal long CardAt=long.MinValue/2;
         }
         // Cards from the right, null is the gap a dead one leaves for a moment.
         internal readonly List<Foe> Slots=new List<Foe>(),Rows=new List<Foe>();
@@ -195,6 +197,16 @@ namespace EveOS
             }
             if(Window)g.FillRectangle(Brushes.DimGray,1390,firstRow-12,200,120);
         }
+        // As recorded: he comes straight on, and a card repaints once in so many ms.
+        internal volatile int Rush,CardEveryMs;
+        double OnCard(Foe f){
+            if(CardEveryMs==0)return f.RangeM;
+            if(Now-f.CardAt>=CardEveryMs){f.CardAt=Now;f.CardM=f.RangeM;}
+            return f.CardM;
+        }
+        // Another one stands in his place, and as many cards as before. This one
+        // does not come.
+        internal void Swap(Foe f,Foe by){Next.Enqueue(()=>{int i=Slots.IndexOf(f);if(i<0)return;Rush=0;Slots[i]=by;Activate(by);Selected=by;});}
         internal void Choose(Foe f){Next.Enqueue(()=>{Activate(f);Selected=f;});}
         internal void Unlock(){Next.Enqueue(()=>Slots.Clear());}
         internal int Slot {get{return Target==null?0:Math.Max(0,Slots.IndexOf(Target));}}
@@ -409,6 +421,7 @@ namespace EveOS
             if(Escapes && escapes==0 && Needs.All(c=>c=='2'?now-scrambler>4000:now-web>4000)){away=now;escapes++;}
             if(away.HasValue && mwd.HasValue && mwd>away)away=null;
             ClosingMps=away.HasValue?(RangeM<12500?-1000:43):RangeM<=(keeping?6400:5200)?0:!Ordered?217:mwd.HasValue?1746:619;
+            if(Rush>0)ClosingMps=RangeM>3000?Rush:0;
             RangeM-=ClosingMps*s;
             if(RangeM>9000)scrambler=null;
             if(RangeM>10000)web=null;
@@ -523,7 +536,7 @@ namespace EveOS
                 if(f==null)continue;
                 if(f==Target)Put(g,1140,2,Card,-88*s);
                 else g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*s,0,95,108),480,0,95,108,GraphicsUnit.Pixel);
-                Put(g,Near(cardAt,f.RangeM),2,CardText,-88*s);
+                Put(g,Near(cardAt,OnCard(f)),2,CardText,-88*s);
                 if(f==Target && (web.HasValue || scrambler.HasValue))
                     Put(g,web.HasValue && scrambler.HasValue?Phase(web,1100,1112):web.HasValue?Phase(web,634,652):Phase(scrambler,660,678),2,new Rectangle(45,124,95,16),-88*s);
                 if(f==Target && BlindCard)g.FillRectangle(Brushes.Black,1420-88*s,108,95,32);

@@ -17,6 +17,12 @@ namespace EveOS
     // became the active one. Without either the order ends sent_unconfirmed.
     // The hint is calibrated for E only, so a repeated W always ends that way.
     //
+    // A swift order is judged on full pictures of any age that is still of use, and
+    // clicked on a picture of its own that carries little more than the cards, see
+    // Click. Reading a full picture takes longer than the click may lag behind it,
+    // and in a fight every one of them comes late (#161). The click itself obeys
+    // the same limit as ever.
+    //
     // A blind order is for a caption that cannot be read. Whatever stood there may
     // have been the same order, so it is proven like a repeated one.
     sealed class CardManeuver : IManeuver
@@ -36,7 +42,9 @@ namespace EveOS
         readonly Action<string> audit;
         readonly string key;
         readonly long expires;
-        readonly bool retarget,blind;
+        readonly bool retarget,blind,swift;
+        // Whether a longer step of the card under the key is his own. Null: none is.
+        internal Func<Bitmap,TargetCard,bool> Follows {get;set;}
         internal readonly int Card;
         internal readonly string RequestId;
 
@@ -59,6 +67,8 @@ namespace EveOS
         public bool Done {get{return phase==Phase.Done && !left.HasValue;}}
         public bool AwaitingFeedback {get{return phase==Phase.Feedback;}}
         internal int Gestures {get{return gestures;}}
+        // A swift order has looked, the next thing is its Click.
+        internal bool Ready {get{return swift && phase==Phase.Verify && samples>0;}}
         internal bool Again {get{return retarget;}}
         // A repeated caption proves nothing by itself, but after a complete click
         // on this card nothing spoke against it: the same card is active, caption
@@ -68,10 +78,12 @@ namespace EveOS
         public int InputMs {get;private set;}
 
         internal CardManeuver(PilotChannel channel,string request,int cardRef,string mode,Func<long> clock,
-            Func<bool> valid,Action<string> log=null,bool again=false,bool unread=false)
+            Func<bool> valid,Action<string> log=null,bool again=false,bool unread=false,bool quick=false,Point? rests=null)
         {
             if(cardRef<1 || (mode!="W" && mode!="E"))throw new ArgumentException("invalid_card_order");
-            pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;blind=unread && !again;retarget=again || unread;
+            pilot=channel;RequestId=request;Card=cardRef;key=mode;now=clock;current=valid;audit=log;blind=unread && !again;retarget=again || unread;swift=quick;
+            // Where the mouse is known to rest, its first picture is no news.
+            cursor=rests;
             lastGood=now();
             expires=lastGood+OrderMs;
             Status="verify";
@@ -80,7 +92,7 @@ namespace EveOS
         public object Report(){
             return new {requestId=RequestId,cardRef=Card,status=Status,detail=Detail,done=Done,inputEnabled=pilot.Simulation || pilot.ShowOpen,
                 key,modeBefore,gestures,distanceBeforeM=before,distanceAfterM=after,selectedItemM=item,
-                captureToGestureMs=captureToGesture,gestureMs,confirmedMs,cursorReturned=gestures>0?(bool?)returned:null,
+                captureToGestureMs=captureToGesture,gestureMs,confirmedMs,cursorReturned=gestures>0 && !swift?(bool?)returned:null,
                 retarget=retarget?new {activeBefore,rangeBeforeKm=rangeBefore,hintSeen=hint,keyToClickMs=keyToClick,keepAtMs=KeepAt}:null};
         }
         // End of a proven Keep gesture on the clock of the captures, for
@@ -103,6 +115,8 @@ namespace EveOS
             left=null;
             if(phase!=Phase.Done)Finish(phase==Phase.Feedback?Open:"revoked",reason);
         }
+        // The caller found on the picture of the click that it must not be made.
+        internal void Reacquire(string why){if(Ready){samples=0;State("reacquire",why);}}
         // Another capture or call of the same run breaks the evidence chain.
         public bool Reacquire(){
             if(phase==Phase.Feedback)return false;
@@ -117,10 +131,11 @@ namespace EveOS
             if(Done)return Status;
             if(!current() || !pilot.Current){Revoke("control");return Status;}
             long at=now();
-            bool late=at-captured>FreshMs || captured<=lastCapture;
+            bool late=at-captured>(swift?LateMs:FreshMs) || captured<=lastCapture;
             lastCapture=Math.Max(lastCapture,captured);
-            if(phase==Phase.Feedback && at-sentAt>=FeedbackMs)Finish(Open,Detail??"hud_timeout");
-            if(phase==Phase.Verify && at>=expires)return Finish("expired",Status);
+            // A picture that came late still shows its own moment.
+            if(phase==Phase.Feedback && (swift?captured:at)-sentAt>=FeedbackMs)Finish(Open,Detail??"hud_timeout");
+            if(phase==Phase.Verify && at>=expires)return Finish("expired",swift?Detail??Status:Status);
             if(late){
                 samples=0;
                 if(at-lastGood<LateMs)return phase==Phase.Verify?State("reacquire","late_frame"):Status;
@@ -168,7 +183,27 @@ namespace EveOS
                 modeBefore=Mode(huge);activeBefore=t.Card.Active;rangeBefore=null;samples=0;
             }
             rangeBefore=huge.RangeKm??rangeBefore;
-            if(++samples<2)return State("verify_again");
+            if(++samples<2 || swift)return State("verify_again",swift?Detail:null);
+            return Order(frame,captured,tracker,t);
+        }
+        // The click of a swift order. cards, point: on this very picture. known: the
+        // caller has proven whose card it is, else its distance must tell. One that
+        // does not fit costs nothing, the next full picture begins anew.
+        internal string Click(int frame,long captured,TargetCard[] cards,CardTracker tracker,Point? point,bool known){
+            if(!Ready)return Status;
+            InputMs=0;
+            if(!current() || !pilot.Current){Revoke("control");return Status;}
+            var t=tracker.Tracks.FirstOrDefault(x=>x.Ref==Card);
+            if(t==null)return Finish("lock_lost","card_gone");
+            var c=cards==null || cards.Length!=tracker.Count?null:cards[t.Card.Slot];
+            string no=now()-captured>FreshMs || captured<=lastCapture?"late_frame":!point.HasValue || point!=cursor?"mouse_moving":c==null?"cards_changed":
+                c.Covered?"card_covered":c.Active!=t.Card.Active?"active_unknown":!c.Distance.HasValue?"distance_unread":
+                !known && Math.Abs(c.Distance.Value-t.Distance)>SameM?"cards_changed":null;
+            lastCapture=Math.Max(lastCapture,captured);
+            if(no!=null){samples=0;return State("reacquire",no);}
+            return Order(frame,captured,tracker,new CardTracker.Track{Ref=t.Ref,Card=c,Distance=c.Distance.Value,ReadAt=captured});
+        }
+        string Order(int frame,long captured,CardTracker tracker,CardTracker.Track t){
             before=t.Card.Distance;
             long at=now();
             captureToGesture=(int)(at-captured);
@@ -178,7 +213,8 @@ namespace EveOS
             gestures++;
             phase=Phase.Feedback;
             sentAt=at;
-            left=t.Card.Portrait;
+            // The caller of a swift order leads the mouse away, on a new picture.
+            if(!swift)left=t.Card.Portrait;
             var p=t.Card.Portrait;
             int count=tracker.Count;
             if(retarget)pilot.UnderKey(full=>Look(full,t,count));
@@ -203,7 +239,7 @@ namespace EveOS
             var cards=HugePanelReader.ReadCards(full);
             var c=cards==null || cards.Length!=count?null:cards[t.Card.Slot];
             refused=c==null?"cards_changed":c.Covered?"card_covered":!c.Distance.HasValue?"distance_unread":
-                Math.Abs(c.Distance.Value-t.Distance)>SameM?"cards_changed":null;
+                Math.Abs(c.Distance.Value-t.Distance)>SameM && (Follows==null || !Follows(full,c))?"cards_changed":null;
             if(refused!=null)throw new InvalidOperationException(refused);
         }
 

@@ -315,7 +315,8 @@ namespace EveOS
                     if(end!=null)return end;
                     Volatile.Write(ref workAt,clock.ElapsedMilliseconds);
                 }
-                if(order==null && Clear()){
+                // A click on a card leaves the mouse there, its tooltip hides the next one.
+                if((order==null || order.AwaitingFeedback) && Clear()){
                     end=Ended();
                     if(end!=null)return end;
                     at=clock.ElapsedMilliseconds;
@@ -349,7 +350,7 @@ namespace EveOS
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
                     // The row is known to be this card's.
                     if(active!=null && !active.Distance.HasValue)active.Distance=(int?)view[Blueprint.Distance];
-                    cards.Observe(seen.Cards,shot.At);
+                    cards.Observe(seen.Cards,shot.At,Known);
                     shot.AgeMs=clock.ElapsedMilliseconds-shot.At;
                     if(seen.Rows!=null)crowd=seen.Rows.Length>plan.MaxEnemies?crowd+1:0;
                     // Below the reader's floor the blueprint cannot count any more.
@@ -476,6 +477,11 @@ namespace EveOS
             internal ChaseSight.Reading Read;
             public void Dispose(){foreach(var b in new[]{Cards,Panel,Ship})if(b!=null)b.Dispose();}
         }
+#if BLUEPRINT_TESTS
+        // A machine that reads slower, and the moment before the click of an order.
+        internal static int ReadingMs {get;set;}
+        internal static Action Clicking {get;set;}
+#endif
         // The picture that is judged is the very one the gesture refers to.
         bool Capture(Shot s,bool read=true){
             s.At=clock.ElapsedMilliseconds;s.Utc=DateTime.UtcNow;
@@ -491,6 +497,9 @@ namespace EveOS
                 s.Cards=part(HugePanelReader.CardArea);s.Panel=part(ChaseSight.PanelArea);s.Ship=part(HugePanelReader.ShipArea);
             }
             if(read)s.Read=ChaseSight.Read(s.Cards,s.Panel,s.Ship,s.At);
+#if BLUEPRINT_TESTS
+            if(read)Thread.Sleep(ReadingMs);
+#endif
             return true;
         }
         // For a call of the pilot. The frame it saw is older than ours by now.
@@ -510,17 +519,44 @@ namespace EveOS
             else if(rule.Act!=Act.OrderManeuver)Press(rule,shot,view);
             else{
                 var card=cards.Tracks.FirstOrDefault(t=>t.Card.Active==true);
-                // Without a card the rule asks again after its cooldown.
-                if(card==null)return;
-                ordering=rule;
+                if(card==null){Undone(rule);return;}
+                ordering=rule;orderView=view;orderMade=false;orderNo.Clear();
                 order=new CardManeuver(channel,"show-"+ ++requests,card.Ref,plan.Maneuver==Blueprint.Order.Orbit?"W":"E",
                     ()=>clock.ElapsedMilliseconds,()=>Why==null,null,
                     // The caption of the last target may still stand there.
-                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),view.OrderAssumed);
+                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),view.OrderAssumed,true,
+                    rest==null?(Point?)null:new Point(rest.X,rest.Y));
+                if(ambush!=null)order.Follows=(full,c)=>ambush.Same(c,()=>Seated(full),clock.ElapsedMilliseconds);
                 orderFor=view.Readings.Subject;again=order.Again;
             }
         }
-        // Drives the one card gesture: look twice, press, take the mouse away.
+        // Nothing went down, so the rule need not wait for its pause.
+        void Undone(Rule rule){state=table.Unmade(state,rule,clock.ElapsedMilliseconds);}
+        // The click of the order. The cards and the mouse on one picture of its own,
+        // see CardManeuver: a full one is too old by the time it is read.
+        bool Click(){
+#if BLUEPRINT_TESTS
+            if(Clicking!=null)Clicking();
+#endif
+            using(var s=new Shot()){
+                if(!Capture(s,false))return false;
+                var now=HugePanelReader.ReadCardArea(s.Cards);
+                // The ship may be gone since the last full picture.
+                string no=Piloted && !vessel.Look(s.Ship)?"ship_unseen":ambush==null?null:ambush.Holds(now,()=>Table(s.Panel),s.At);
+                if(no!=null){order.Reacquire(no);Vain(no);return false;}
+                var at=Spot(s.Cursor);
+                bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
+                // The gesture takes a while. Counted from the picture before this one,
+                // the next would come too late to know the card again.
+                cards.Observe(now,s.At,Known);
+                if(order.Gestures==0 && order.Detail!=null)Vain(order.Detail);
+                files.Line(new {type="order_click",n=Keep(s),utc=ChaseWriter.Stamp(s.Utc),sent,status=order.Status,detail=order.Detail,ms=clock.ElapsedMilliseconds-s.At});
+                return sent;
+            }
+        }
+        bool Known(TargetCard c){return ambush!=null && ambush.Owns(c);}
+        void Vain(string why){why=ShowWords.End(why);if(!orderNo.Contains(why))orderNo.Add(why);}
+        // Drives the one card gesture: look, look again and click, wait for the caption.
         void Steer(Shot shot,View view){
             bool waiting=order.AwaitingFeedback;
             var huge=shot.Read.Panel;
@@ -528,14 +564,16 @@ namespace EveOS
             // and the reader has seen that this is what the caption shows.
             if(huge.RangeM.HasValue && (Piloted || plan.Inside(huge.RangeM.Value)) && huge.Issue=="hud_wrong_range")huge.Issue=null;
             Point? at=shot.Cursor.Get("x") is int && shot.Cursor.Get("y") is int?Spot(shot.Cursor):(Point?)null;
-            bool sent=Hands(()=>order.Observe(shot.Frame,shot.At,huge,cards,at));
+            order.Observe(shot.Frame,shot.At,huge,cards,at);
+            bool sent=order.Ready && Click();
+            orderMade|=sent;
             if(!waiting && order.Gestures>0){
                 if(sent)Gestures++;
                 // Refused before the click, so the client has no order from us.
                 if(sent && order.Status!="not_sent"){ordered=true;orderSeen=false;sight.NoOrderYet=false;}
                 else orderTry=order.Detail;
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
-                Report.Act(ordering,Interlocked.Read(ref lastAt),view,order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail);
+                Report.Act(ordering,Interlocked.Read(ref lastAt),view,(order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail)+(orderNo.Count==0?"":", не с первого раза: "+String.Join(", ",orderNo)));
                 // The caption was another one before, so the next one is ours.
                 if(plan.Many && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
             }
@@ -549,6 +587,11 @@ namespace EveOS
         }
         void Drop(){
             if(order.Gestures==0)orderTry=order.Detail??order.Status;
+            // Whoever was locked is gone, or the order stands: no attempt that failed.
+            if(!orderMade && order.Detail!="target_gone" && order.Status!="already_in_mode" && Why==null){
+                Undone(ordering);
+                Report.Act(ordering,clock.ElapsedMilliseconds,orderView,"не отдан: "+ShowWords.End(order.Detail??order.Status));
+            }
             files.Line(new {type="maneuver",utc=ChaseWriter.Stamp(DateTime.UtcNow),rule=ordering.Id,target=orderFor,report=order.Report()});
             order=null;ordering=null;orderFor=null;again=false;
         }
@@ -556,6 +599,11 @@ namespace EveOS
         // caption that was there before.
         int? orderFor;
         bool again;
+        // What was seen when the rule decided, and whether any key went down for it.
+        View orderView;
+        bool orderMade;
+        // Why it was not clicked on the pictures before.
+        readonly List<string> orderNo=new List<string>();
         long lastAt;
         void Press(Rule rule,Shot shot,View view){
             Map reply=null;
@@ -574,6 +622,7 @@ namespace EveOS
             if(sent)Gestures++;
             long took=clock.ElapsedMilliseconds-lastAt;
             string status=reply.Get("status") as string,reason=reply.Get("reason") as string;
+            if(!sent && status!="already_satisfied")Undone(rule);
             string word=!sent?status=="already_satisfied"?"уже так, не нажимал":"не нажато: "+ShowWords.End(reason??status):
                 status=="confirmed"?"нажато, HUD подтвердил":"нажато, HUD пока не подтвердил";
             say(Stamp()+"  "+BlueprintWords.Action(rule,plan,ship)+" · "+word);
@@ -760,6 +809,9 @@ namespace EveOS
             {"input_host_busy","ввод занят другой программой EveOS. Закрой окно DirectPilot или Flight и запусти показ снова"},
             {"wrong_setting","в игре другая дистанция орбиты, не та, что в чертеже. Поставь её правой кнопкой по кнопке орбиты и запусти снова"},
             {"input_host_locked","ввод закрыт на замок после прошлой остановки"},
+            {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"cards_changed","карточки изменились"},
+            {"card_covered","карточка закрыта"},{"card_gone","карточки больше нет"},{"late_frame","кадр устарел"},{"mouse_moving","мышь не стоит на месте"},{"mode_unread","подпись приказа не читается"},
+            {"active_unknown","не видно, какая карточка активна"},{"distance_unread","дистанция на карточке не читается"},{"expired_frame","кадр устарел"},{"ship_unseen","на HUD не видно ни одного модуля"},
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},
             {"other_ship","чертёж не от этого корабля, модули стоят другие"},{"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"}};
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{

@@ -70,11 +70,16 @@ namespace EveOS
             internal int? Subject;
             // By rule: since when its conditions hold, and when it fired last.
             internal long?[] Since,Fired;
+            // By rule: attempts in a row that never became a gesture, and when the
+            // next one may be made.
+            internal int[] Vain;
+            internal long[] Until;
             // By action: the last gesture, until its effect is seen.
             internal Dictionary<string,Sent> Sent=new Dictionary<string,Sent>();
             internal State Copy(int rules){
                 return new State{At=At,BusyUntil=BusyUntil,Subject=Subject,Since=Since==null?new long?[rules]:(long?[])Since.Clone(),
-                    Fired=Fired==null?new long?[rules]:(long?[])Fired.Clone(),Sent=new Dictionary<string,Sent>(Sent)};
+                    Fired=Fired==null?new long?[rules]:(long?[])Fired.Clone(),
+                    Vain=Vain==null?new int[rules]:(int[])Vain.Clone(),Until=Until==null?new long[rules]:(long[])Until.Clone(),Sent=new Dictionary<string,Sent>(Sent)};
             }
         }
         // Never changed after it was made, two states may share one.
@@ -134,7 +139,7 @@ namespace EveOS
                 // Another subject, another beginning. A warning does not become
                 // news by that.
                 s.Subject=r.Subject;s.Sent.Clear();
-                for(int i=0;i<count;i++)if(actions[rules[i].Action].Effect!=null)s.Since[i]=s.Fired[i]=null;
+                for(int i=0;i<count;i++)if(actions[rules[i].Action].Effect!=null){s.Since[i]=s.Fired[i]=null;s.Vain[i]=0;s.Until[i]=0;}
             }
             d.Outcomes=Follow(r,s);
             if(r.Stop!=null){
@@ -152,7 +157,7 @@ namespace EveOS
                     continue;
                 }
                 s.Since[i]=s.Since[i]??r.At;
-                string wait=r.At-s.Since[i]<rule.HoldS*1000?"holding":r.At-s.Fired[i]<rule.CooldownS*1000?"cooldown":Withheld(actions[rule.Action],r,s);
+                string wait=r.At-s.Since[i]<rule.HoldS*1000?"holding":r.At-s.Fired[i]<rule.CooldownS*1000?"cooldown":r.At<s.Until[i]?"not_made":Withheld(actions[rule.Action],r,s);
                 // The first one in the order of the table acts, the clocks of
                 // the others go on.
                 d.Silent[i]=wait??(acts>=0?"after "+rules[acts].Id:null);
@@ -163,12 +168,30 @@ namespace EveOS
                 return d;
             }
             d.Rule=rules[acts];d.Reason="rule "+d.Rule.Id;d.HeldMs=r.At-s.Since[acts].Value;
+            // The one before was a gesture, see Unmade.
+            if(s.Fired[acts].HasValue)s.Vain[acts]=0;
             s.Fired[acts]=r.At;
             if(actions[d.Rule.Action].Effect!=null){
                 s.BusyUntil=r.At+gestureMs;
                 s.Sent[d.Rule.Action]=new Sent(d.Rule.Id,r.At,false);
             }
             return d;
+        }
+
+        // The decision came to nothing: no key and no button went down. The pause of
+        // a rule and the wait for its effect are counted from gestures, so neither
+        // begins. The next fit picture may try again at once. A cause that stays is
+        // asked after less and less often, at worst as often as the rule may act.
+        const int VainMs=500;
+        internal State Unmade(State after,Rule rule,long at){
+            int i=Array.IndexOf(rules,rule);
+            // Another subject since then, so all of this is forgotten already.
+            if(i<0 || after.Fired==null || !after.Fired[i].HasValue)return after;
+            var s=after.Copy(rules.Length);
+            s.Fired[i]=null;s.BusyUntil=null;s.Sent.Remove(rule.Action);
+            int n=s.Vain[i]++;
+            s.Until[i]=n==0?at:at+(long)Math.Min(rule.CooldownS*1000,VainMs*Math.Pow(2,Math.Min(n-1,10)));
+            return s;
         }
 
         // The safeguards of a gesture, null when nothing speaks against it.

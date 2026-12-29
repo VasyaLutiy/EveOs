@@ -23,8 +23,9 @@ namespace EveOS
         int next;
         internal CardTracker(){Tracks=new Track[0];}
 
-        // Null cards mean an unreadable frame, not an empty target list.
-        internal void Observe(TargetCard[] cards,long captured){
+        // Null cards mean an unreadable frame, not an empty target list. known: a
+        // longer step of this card is explained by the row of its pilot.
+        internal void Observe(TargetCard[] cards,long captured,Func<TargetCard,bool> known=null){
             var old=Tracks;
             if(cards==null || captured-seenAt>GapMs)old=new Track[0];
             if(cards==null){Tracks=old;return;}
@@ -34,7 +35,7 @@ namespace EveOS
             bool same=old.All(t=>{
                 if(t.Card.Slot>=cards.Length)return false;
                 var c=cards[t.Card.Slot];
-                return c.Distance.HasValue?Math.Abs(c.Distance.Value-t.Distance)<=StepM:captured-t.ReadAt<=GapMs;
+                return c.Distance.HasValue?Math.Abs(c.Distance.Value-t.Distance)<=StepM || known!=null && known(c):captured-t.ReadAt<=GapMs;
             });
             Tracks=cards.Select(c=>{
                 var t=same?old.FirstOrDefault(o=>o.Card.Slot==c.Slot):null;

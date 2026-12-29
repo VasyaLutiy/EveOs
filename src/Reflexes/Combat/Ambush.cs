@@ -49,6 +49,10 @@ namespace EveOS {
         const int CardM=2500,NearerM=500;
         // The card and the row of one ship are never so far apart.
         const int ApartM=6000;
+        // The card repaints once a second and shows where the row was up to 1.5 s
+        // before. A frigate flies 3 km/s, so the card is held against the way of the
+        // row and not against one place.
+        const int TrailMs=2000;
         const int SeekMs=10000,ClickMs=1500,Clicks=2;
         internal const int Places=6;
 
@@ -83,6 +87,11 @@ namespace EveOS {
         long markAt;
         int bare,repeats;
         int? cardM;
+        sealed class Place {internal long At;internal int M;internal int? Mps;}
+        // Where his row was lately: TrailMs and one look before that.
+        readonly List<Place> trail=new List<Place>();
+        // The table as last read, for whoever else may be on a card.
+        PilotRow[] table;
         // Only this place is told to the rules, whatever stands in the others.
         TargetCard card;
         bool active,unread;
@@ -120,7 +129,8 @@ namespace EveOS {
                 }
             }
             seen=rows==null?(int?)null:rows.Count(r=>r.Enemy);
-            unread=rows==null;lookAt=at;
+            unread=rows==null;lookAt=at;table=rows??table;
+            if(Prey!=null && Prey.SeenAt==at)Trail(Prey.Row,at);
             foreach(var p in pilots.All.Where(p=>p.SeenAt==at)){
                 Border b;
                 if(!borders.TryGetValue(p.Ref,out b))borders[p.Ref]=b=new Border();
@@ -132,6 +142,29 @@ namespace EveOS {
                 else if(p.Free){if((warping.Contains(p.Ref) || m<=plan.WithinM) && free.Add(p.Ref))Tell("out_of_warp",p,at,warping.Contains(p.Ref)?null:"already_here");}
                 else if(p.Flight==PilotTracks.Flight.Leaving){if(free.Remove(p.Ref) | warping.Remove(p.Ref))Tell("leaves",p,at);}
             }
+        }
+        void Trail(PilotRow row,long at){
+            if(row.Contact.Distance.HasValue)trail.Add(new Place{At=at,M=row.Contact.Distance.Value,Mps=row.Contact.Velocity});
+            while(trail.Count>1 && at-trail[1].At>TrailMs)trail.RemoveAt(0);
+        }
+        // How far a card is from his way. row: his row on a picture after the last look.
+        int Off(int m,int? row=null){
+            var way=trail.Select(p=>p.M).ToList();
+            if(row.HasValue)way.Add(row.Value);
+            return way.Count==0?int.MaxValue:Math.Max(0,Math.Max(way.Min()-m,m-way.Max()));
+        }
+        // Is this the card he had. A step longer than usual must be one he can fly at
+        // the speed of his row, lead to where that row is, and fit nobody else.
+        // read: the table of a picture after the last look, asked for only then.
+        bool Follows(TargetCard c,Func<PilotRow[]> read,long at){
+            if(!c.Distance.HasValue || !cardM.HasValue)return true;
+            int m=c.Distance.Value,step=Math.Abs(m-cardM.Value);
+            if(step<=CardTracker.StepM)return true;
+            var rows=(read==null?null:read())??table??new PilotRow[0];
+            var his=rows.OrderByDescending(r=>HugePanelReader.NameAlike(r.Name,Prey.Row.Name)).FirstOrDefault(r=>HugePanelReader.NameAlike(r.Name,Prey.Row.Name)>=PilotTracks.SameName);
+            int? speed=trail.Select(p=>p.Mps).Concat(new[]{his==null?null:his.Contact.Velocity}).Max();
+            return speed.HasValue && step<=CardTracker.StepM+(long)speed.Value*(at-cardAt)/1000 && Off(m,his==null?null:his.Contact.Distance)<=CardM &&
+                !rows.Any(r=>r!=his && r.Contact.Distance.HasValue && Math.Abs(r.Contact.Distance.Value-m)<=CardM);
         }
         // Why he may be locked now, null when there is no new reason.
         string Reason(PilotTracks.Pilot p){
@@ -178,6 +211,7 @@ namespace EveOS {
             repeats=again?repeats+1:0;bare=0;markAt=at;t.Early=Shielded(p,at);
             if(!again)t.Count++;
             t.Missed=0;t.Lost=false;t.FreeAt=p.FreeAt;t.Entered=borders[p.Ref].Entered;t.M=p.Row.Contact.Distance;
+            if(!again){trail.Clear();Trail(p.Row,at);}
             Prey=p;cards=count;fewer=0;lockedAt=at;Now=Phase.Locking;Waits="locking";Released=false;
             Tell("click",p,at,why);
         }
@@ -226,7 +260,7 @@ namespace EveOS {
             var fresh=now.Skip(cards).ToArray();
             // A card without its distance may be his. The next picture will tell.
             if(fresh.Any(c=>c.Covered || !c.Distance.HasValue))return;
-            var his=fresh.Where(c=>Math.Abs(c.Distance.Value-m.Value)<=CardM).ToArray();
+            var his=fresh.Where(c=>Off(c.Distance.Value)<=CardM).ToArray();
             if(his.Length!=1)return;
             tried[Prey.Ref].Count=0;tried[Prey.Ref].Early=false;
             Now=Phase.Held;cards=now.Length;active=false;odd=0;seekAt=-1;
@@ -255,8 +289,8 @@ namespace EveOS {
                 int? row=RowM(at);
                 // Cards keep their places while their number does not change. The
                 // distances must not speak against it on two pictures in a row.
-                bool jumps=c.Distance.HasValue && cardM.HasValue && at-cardAt<=GoneMs && Math.Abs(c.Distance.Value-cardM.Value)>CardTracker.StepM,
-                    apart=c.Distance.HasValue && row.HasValue && Math.Abs(c.Distance.Value-row.Value)>ApartM,gone=!unread && at-Prey.SeenAt>=GoneMs;
+                bool jumps=c.Distance.HasValue && cardM.HasValue && at-cardAt<=GoneMs && !Follows(c,null,at),
+                    apart=c.Distance.HasValue && row.HasValue && Off(c.Distance.Value)>ApartM,gone=!unread && at-Prey.SeenAt>=GoneMs;
                 odd=jumps || apart || gone?odd+1:0;
                 if(odd>=2){Seek(at);return;}
                 card=c;
@@ -268,8 +302,8 @@ namespace EveOS {
             if(Away(at)){Give("lost",at,"he_left");return;}
             if(at-seekAt>=SeekMs){Give("lost",at,"unproven");return;}
             int? m=RowM(at);
-            var order=!m.HasValue || now.Any(c=>!c.Distance.HasValue)?new TargetCard[0]:now.OrderBy(c=>Math.Abs(c.Distance.Value-m.Value)).ToArray();
-            Func<TargetCard,int> off=c=>Math.Abs(c.Distance.Value-m.Value);
+            var order=!m.HasValue || now.Any(c=>!c.Distance.HasValue)?new TargetCard[0]:now.OrderBy(c=>Off(c.Distance.Value)).ToArray();
+            Func<TargetCard,int> off=c=>Off(c.Distance.Value);
             if(order.Length==0 || off(order[0])>CardM || order.Length>1 && off(order[1])-off(order[0])<NearerM){fits=0;return;}
             fits=order[0].Slot==fitting?fits+1:1;fitting=order[0].Slot;
             if(fits<2)return;
@@ -302,13 +336,21 @@ namespace EveOS {
             bool mine=Waits==null && card!=null;
             return new[]{new TargetCard{Slot=0,Portrait=card==null?default(System.Drawing.Point):card.Portrait,Active=mine?true:(bool?)null,Distance=mine?card.Distance:null}};
         }
-        // Is his card still the active one, on a picture between two of See.
-        internal bool Holds(TargetCard[] now){
-            if(Now!=Phase.Held || Waits!=null || card==null || now==null || now.Length!=cards)return false;
+        // Is his card still the active one, on a picture between two of See. Null
+        // when it is, else what speaks against it. rows: the table on that picture.
+        internal string Holds(TargetCard[] now,Func<PilotRow[]> rows,long at){
+            if(Now!=Phase.Held || Waits!=null || card==null)return "target_unproven";
+            if(now==null)return "cards_unread";
+            if(now.Length!=cards)return "cards_changed";
             var c=now[slot];
-            return c.Active==true && !c.Covered && now.Count(x=>x.Active==true)==1 &&
-                (!c.Distance.HasValue || !cardM.HasValue || Math.Abs(c.Distance.Value-cardM.Value)<=CardTracker.StepM);
+            if(c.Covered)return "card_covered";
+            if(c.Active!=true || now.Count(x=>x.Active==true)!=1)return "other_card_active";
+            return Follows(c,rows,at)?null:"other_card_distance";
         }
+        // The distance alone: under the key the mouse is on the card and may hide the rest.
+        internal bool Same(TargetCard c,Func<PilotRow[]> rows,long at){return Now==Phase.Held && Waits==null && c.Slot==slot && Follows(c,rows,at);}
+        // His card on the last full picture, already judged there.
+        internal bool Owns(TargetCard c){return Now==Phase.Held && seekAt<0 && odd==0 && card!=null && c.Slot==slot;}
         // firing: the weapon works while nobody is locked by the ambush, so on somebody else.
         internal object Report(bool firing=false){
             var p=Prey;
