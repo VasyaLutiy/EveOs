@@ -106,6 +106,21 @@ namespace EveOS
                 if(e!=null)Said.Add(WakeWords.Say(e,0).Substring(WakeWords.Mark.Length));
                 return this;
             }
+            // Another tab, where only the icons of NPCs count. -1: one without Militia, for the gates.
+            internal Contact Other(int npc,int times){
+                for(int i=0;i<times;i++){
+                    At+=1000;
+                    var e=Rule.Observe(new WakeRule.Look{At=At,Tab=npc<0?null:"B",TabShows=true,Blank=npc<0,Speed=new WarpSpeed{Unit=WarpSpeed.Scale.Metres,Mps=0},
+                        Enemies=npc<0?null:new ChaseRule.Presence{Seen=npc,NearestM=npc>0?20000:(int?)null}});
+                    if(e!=null)Said.Add(WakeWords.Say(e,0).Substring(WakeWords.Mark.Length));
+                }
+                return this;
+            }
+            // hidden: the names of so many cannot be read.
+            internal Contact Camp(int from,int many,int times,int hidden=0){
+                for(int i=0;i<times;i++)Look(1000,Enumerable.Range(from,many).Select(w=>{var r=Row(15000+w*1000,0,null,w);if(w<from+hidden)r.Name=null;return r;}).ToArray());
+                return this;
+            }
             internal Contact Empty(int times=1){for(int i=0;i<times;i++)Look(1000);return this;}
             internal string Expect(params string[] said){return Said.SequenceEqual(said)?null:"said ["+String.Join(" | ",Said)+"]";}
         }
@@ -209,6 +224,42 @@ namespace EveOS
                     comes("orange").Expect("Вражеский пилот (оранжевый) в варпе, приближается: 653 км.","Вражеский пилот (оранжевый) вышел из варпа: 12 км, скорость 98 м/с.");
                 return wrong==null?null:"nullsec: "+wrong;
             }finally{AttackProfile.Use(null);}
+        }
+        // What was told on one tab does not silence the other one (#172).
+        static string Turned(){
+            const string Npc="В Overview враг: 1 строка, ближайший 20 км.",Seven="В Overview враг (красный): 7 строк, ближайший 16 км.",Others="В Overview враг (красный): 7 строк, ближайший 36 км.";
+            Func<Contact> camp=()=>new Contact().Other(0,3).Other(1,5).Camp(1,7,5);
+            string wrong=camp().Expect(Npc,Seven);
+            if(wrong!=null)return "an NPC before: "+wrong;
+            // To and fro, short and long, over all three kinds of tabs.
+            var c=camp();
+            for(int i=0;i<4;i++)c.Other(1,1+4*i).Camp(1,7,1+3*i).Other(0,1+3*i).Camp(1,7,2).Other(-1,1+3*i).Camp(1,7,2);
+            wrong=c.Expect(Npc,Seven);
+            if(wrong!=null)return "to and fro: "+wrong;
+            // Nobody on the tab before: as ever.
+            wrong=new Contact().Other(0,5).Camp(1,7,5).Expect(Seven)??new Contact().Empty(3).Camp(1,7,5).Expect(Seven)??new Contact().Camp(1,7,5).Other(0,9).Camp(1,7,5).Expect();
+            if(wrong!=null)return "no NPC: "+wrong;
+            // A jump while another tab is open, and others stand on the far side.
+            foreach(int tab in new[]{0,1,-1}){
+                wrong=camp().Other(tab,4).Camp(21,7,5).Other(tab,2).Camp(21,7,5).Expect(Npc,Seven,Others);
+                if(wrong!=null)return "others, tab "+tab+": "+wrong;
+            }
+            // Somebody else on one picture alone.
+            wrong=camp().Other(1,3).Camp(21,7,1).Camp(1,7,5).Expect(Npc,Seven);
+            if(wrong!=null)return "one picture: "+wrong;
+            // Other icons were there from the start, before anything was told.
+            wrong=new Contact().Other(1,5).Camp(1,7,5).Other(1,5).Camp(1,7,5).Expect(Seven);
+            if(wrong!=null)return "icons from the start: "+wrong;
+            // Nobody can say who it is, so it is told again, once for each change of the tab.
+            foreach(int hidden in new[]{1,7}){
+                wrong=camp().Other(1,3).Camp(1,7,20,hidden).Expect(Npc,Seven,Seven)??new Contact().Other(0,3).Camp(1,7,20,hidden).Expect(Seven);
+                if(wrong!=null)return hidden+" without a name: "+wrong;
+            }
+            // Hidden for one picture alone.
+            wrong=camp().Other(1,3).Camp(1,7,1,2).Camp(1,7,9).Expect(Npc,Seven);
+            if(wrong!=null)return "hidden once: "+wrong;
+            // They were gone, and the same ones come again.
+            return camp().Empty(8).Other(1,2).Camp(1,7,5).Expect(Npc,Seven,Seven);
         }
         static string Hidden(){
             // Short gaps, an unread list and a tab that never shows enemies.
@@ -991,6 +1042,49 @@ namespace EveOS
             Console.WriteLine("  from the change of the picture to the message taken: in warp "+String.Join(", ",delays[0])+" ms, out of warp "+String.Join(", ",delays[1])+" ms");
             return delays[1].Max()<1000?null:"late";
         }
+        // The real loop, and the tab is changed to and fro: icons of NPCs from a recording,
+        // four red pilots of another flight on their table (#172).
+        static string Changed(string record,string folder){
+            string later=Path.Combine(folder,"..","f2"),clear=Path.Combine(later,"145640-207.jpg"),rows=Path.Combine(later,"151449-643.jpg");
+            if(!File.Exists(clear) || !File.Exists(rows)){Console.WriteLine("  SKIP, no pictures of the later flight");return null;}
+            Bitmap npc=null,empty,four;
+            string file=null;
+            var tabs=new WakeTabs(Path.Combine(Temp,"no-tabs.json"));
+            foreach(var f in ChaseSight.Recording(record).Where(Whole)){
+                using(var s=Shot(f)){
+                    var o=WakeWatch.Read(s,0,tabs);
+                    if(o.Pilots!=null || o.Enemies==null || o.Enemies.Seen==0)continue;
+                    npc=new Bitmap(s.Panel);file=Path.GetFileName(f.Files);
+                }
+                break;
+            }
+            if(npc==null)return "no icons of NPCs on this recording";
+            using(var full=new Bitmap(clear))empty=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb);
+            four=new Bitmap(empty);
+            using(var g=Graphics.FromImage(four))using(var b=new Bitmap(rows))g.DrawImage(b,new Rectangle(1382-WakeWatch.PanelArea.X,161,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+            var play=new[]{empty,npc,four,npc,four};
+            var starts=new[]{0,2500,7000,11500,14500};
+            using(var s=new StandIn()){
+                Stopwatch t=null;
+                Func<WakeWatch.Shot> eyes=()=>{
+                    int i=0;
+                    if(t!=null)while(i+1<starts.Length && t.ElapsedMilliseconds>=starts[i+1])i++;
+                    lock(play)return new WakeWatch.Shot{Panel=new Bitmap(play[i]),Ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)};
+                };
+                string own=Guid.NewGuid().ToString();
+                s.Own=own;
+                using(var w=new WakeWatch(new WakeLink(s.Port,s.Token),eyes,()=>false,Path.Combine(Temp,"changed.json"))){
+                    w.Bind(Meta(own));
+                    Thread.Sleep(1500);
+                    t=Stopwatch.StartNew();
+                    Thread.Sleep(19000);
+                }
+                var said=s.Taken.Select(x=>x.Items("input",9)[0].AsMap().Str("text")).ToArray();
+                Console.WriteLine("  icons of picture "+file+": "+String.Join(" | ",said));
+                foreach(var p in new[]{empty,npc,four})p.Dispose();
+                return said.Length==2 && said[0].Contains("В Overview враг: ") && said[1].Contains("В Overview враг (красный): 4 строки")?null:"said "+said.Length;
+            }
+        }
         // What the reflex reads on the same pictures. The card is made up, there
         // was none: this proves the reading, not a fight.
         static string Reflex(string folder){
@@ -1105,6 +1199,7 @@ namespace EveOS
             Run("colours of a row",Colours);
             Run("colours and attack profiles are data",Profiles);
             Run("hidden rows, another tab",Hidden);
+            Run("what was told on another tab",Turned);
             Run("end of a warp",WarpOut);
             Run("what the tab can tell",WarpWords);
             Run("a tab without pilots",NoPilots);
@@ -1141,7 +1236,12 @@ namespace EveOS
                 string folder=at<0?one:one.Substring(0,at);
                 int expected=at<0?-1:int.Parse(one.Substring(at+1));
                 if(!HugePanelReader.Ready){Console.WriteLine("SKIP recordings, no local references");break;}
-                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal) && !x.StartsWith("tabs:",StringComparison.Ordinal)))Run("the watch on real pictures",()=>Watching(folder));
+                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal) && !x.StartsWith("tabs:",StringComparison.Ordinal))){
+                    Run("the watch on real pictures",()=>Watching(folder));
+                    string crops=args.Where(x=>x.StartsWith("contact:",StringComparison.Ordinal)).Select(x=>x.Substring(8)).FirstOrDefault();
+                    if(crops==null)Console.WriteLine("SKIP the change of tabs, it needs -Contact as well");
+                    else Run("the tab is changed in the real loop",()=>Changed(folder,crops));
+                }
                 Run("replay "+Path.GetFileName(folder),()=>Replay(folder,expected));
             }
             try{Directory.Delete(Temp,true);}catch(IOException){}
