@@ -388,15 +388,7 @@ namespace EveOS {
         const int NameWidth=72,NameHeight=14,NameParts=4;
         const double NameScale=1.25,NameSame=.86,NameOther=.80;
         static void NamesInCaption(Raster ship,Raster panel,OverviewContact[] rows){
-            int line=0;
-            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93) || labels.Value.nativeOrbit.Near(ship,182,top,1,2,.93))line=top+37;
-            // The first letter. A line of the tactical grid is thinner.
-            int left=0;
-            for(int x=60;line>0 && left==0 && x<300;x++){
-                int here=0,near=0;
-                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
-                if(here>=2 && near>=8)left=x;
-            }
+            int line,left=CaptionName(ship,out line);
             if(left==0)return;
             var hostile=rows.Where(r=>r.Hostile && r.Row+NameHeight/2<panel.h).ToArray();
             var name=new double[hostile.Length][];
@@ -420,6 +412,18 @@ namespace EveOS {
                 }
             }
             for(int i=0;i<name.Length;i++)hostile[i].InCaption=best[i]>=NameSame?true:best[i]<=NameOther && Legible(panel,hostile[i].Row)?false:(bool?)null;
+        }
+        // Where the name in the caption begins, 0 when there is none.
+        static int CaptionName(Raster ship,out int line){
+            line=0;
+            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93) || labels.Value.nativeOrbit.Near(ship,182,top,1,2,.93))line=top+37;
+            // The first letter. A line of the tactical grid is thinner.
+            for(int x=60;line>0 && x<300;x++){
+                int here=0,near=0;
+                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
+                if(here>=2 && near>=8)return x;
+            }
+            return 0;
         }
         // Under a tooltip the same name would look like another one. Every two
         // letters have to be bright, and the free line above them even. A short
@@ -630,7 +634,11 @@ namespace EveOS {
         // is for whoever acts on it. This one reads the digits, by two banks
         // that must agree, and no gap may hide a lost one. The caption itself
         // has shown 0, 2, 3, 5 and 7 so far, the others are known from the
-        // speed and from Overview in the same font.
+        // speed and from Overview in the same font. The client centres the line, so
+        // with every other name it stands at another fraction of a pixel, and there
+        // the strokes are smeared over two of ours (#164). Then a picture moved by a
+        // part of a pixel can be read. All of them have to tell the same number.
+        static readonly double[] captionShifts={0,.25,.5,.75};
         static int? CaptionRange(Raster b){
             var l=labels.Value;
             int line=0;
@@ -639,19 +647,40 @@ namespace EveOS {
             if(line==0 || binding.Value==null)return null;
             int? agreed=null;
             int votes=0;
-            foreach(int threshold in new[]{50,60,70,80}){
-                int? m=CaptionNumber(b,Split(b,60,line-9,460,18,0,threshold),line);
-                if(!m.HasValue)continue;
-                if(agreed.HasValue && agreed!=m)return null;
-                agreed=m;votes++;
+            foreach(double shift in captionShifts){
+                int at=line;
+                var c=shift==0?b:MovedLine(b,shift,ref at);
+                foreach(int threshold in new[]{50,60,70,80}){
+                    int? m=CaptionNumber(c,Split(c,60,at-9,460,18,0,threshold),at);
+                    if(!m.HasValue)continue;
+                    if(agreed.HasValue && agreed!=m)return null;
+                    agreed=m;votes++;
+                }
             }
             return votes>=2?agreed:null;
         }
+        // One line of text moved to the left by a part of a pixel. line: where it
+        // stands in the new picture.
+        static Raster MovedLine(Raster b,double part,ref int line){
+            const int half=20;
+            var c=new Raster(b.w,2*half);
+            for(int y=0;y<c.h;y++)for(int x=0;x+1<b.w;x++){
+                int g=(int)Math.Round((1-part)*b.G(x,y+line-half)+part*b.G(x+1,y+line-half));
+                c.p[y*c.w+x]=g<<16|g<<8|g;
+            }
+            line=half;
+            return c;
+        }
+        // The last dash with a gap on both sides stands between name and range.
+        static int Dash(List<Glyph> run,int line){
+            Func<int,int> gap=i=>run[i].x-run[i-1].x-run[i-1].w;
+            for(int i=run.Count-3;i>0;i--)
+                if(run[i].h<=3 && run[i].w>=4 && run[i].w<=7 && Math.Abs(run[i].y-line)<=2 && gap(i)>=5 && gap(i+1)>=6 && gap(i+1)<=12)return i;
+            return -1;
+        }
         static int? CaptionNumber(Raster b,List<Glyph> run,int line){
             Func<int,int> gap=i=>run[i].x-run[i-1].x-run[i-1].w;
-            int dash=-1;
-            for(int i=1;i+2<run.Count;i++)
-                if(run[i].h<=3 && run[i].w>=4 && run[i].w<=7 && Math.Abs(run[i].y-line)<=2 && gap(i)>=5 && gap(i+1)>=6 && gap(i+1)<=12)dash=i;
+            int dash=Dash(run,line);
             if(dash<0)return null;
             string text="";
             int comma=-1,at=dash+1;
@@ -1014,11 +1043,12 @@ namespace EveOS {
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 // Only for callers that never press by the older rules.
+                bool ordered=result.Mode=="E" || result.Mode=="W";
                 if(result.Contacts==null && observer){
-                    result.Contacts=PilotContacts(panel,out result.Layout);
+                    result.Contacts=PilotContacts(panel,ordered?new Raster(ship):null,out result.Layout);
                     if(result.Contacts!=null)result.SelectedKm=ReadInteger(Selected(new Raster(panel),0,result.Layout.Row));
                 }
-                if((result.Mode=="E" || result.Mode=="W") && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
+                else if(ordered && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }

@@ -649,6 +649,111 @@ namespace EveOS
             p.UnlockBits(data);
             return bytes;
         }
+        // Under an order the client writes the name of the ship and the range (#164).
+        // Here the name is put together from the letters of the Type column, a quarter
+        // larger, as the client prints it there. letters: columns of the panel.
+        static Bitmap Order(Bitmap panel,int row,double part,params Rectangle[] letters){
+            var full=new Bitmap(1920,1008,PixelFormat.Format32bppRgb);
+            using(var hud=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/N120-hud.png"))
+            using(var line=new Bitmap(hud.Width,24,PixelFormat.Format32bppRgb)){
+                using(var g=Graphics.FromImage(line)){
+                    g.Clear(Color.Black);
+                    g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    float x=140+(float)part;
+                    foreach(var l in letters){
+                        // The row is painted, the letters there stand on black and are bright.
+                        using(var word=new Bitmap(l.Width,14,PixelFormat.Format32bppRgb)){
+                            int fill=panel.GetPixel(300,row-7).G,peak=Enumerable.Range(0,l.Width*14).Max(i=>panel.GetPixel(l.X+i%l.Width,row-7+i/l.Width).G)-fill;
+                            for(int i=0;i<l.Width;i++)for(int j=0;j<14;j++){
+                                int v=Math.Max(0,panel.GetPixel(l.X+i,row-7+j).G-fill)*200/peak;
+                                word.SetPixel(i,j,Color.FromArgb(v,v,v));
+                            }
+                            g.DrawImage(word,x,3.25f,l.Width*1.25f,17.5f);
+                        }
+                        x+=l.Width*1.25f;
+                    }
+                    g.DrawImage(hud,new Rectangle((int)x+7,0,70,24),new Rectangle(258,64,70,24),GraphicsUnit.Pixel);
+                }
+                using(var g=Graphics.FromImage(full)){
+                    g.DrawImage(panel,1376,0,panel.Width,panel.Height);
+                    g.DrawImage(hud,620,602,hud.Width,hud.Height);
+                    g.FillRectangle(Brushes.Black,680,666,460,24);
+                    g.DrawImage(line,new Rectangle(680,666,460,24),new Rectangle(60,0,460,24),GraphicsUnit.Pixel);
+                }
+            }
+            return full;
+        }
+        static string ShipNames(string folder){
+            foreach(var c in contact.Concat(others).Where(x=>x.Colour!=null && x.File!="121154-686"))using(var p=Panel(folder,c)){
+                HugeOverview.Header h;
+                var r=HugePanelReader.PilotRows(p,out h).Single();
+                int y=r.Contact.Row;
+                if(r.Type==null || r.Label==null)return c.File+" no type";
+                int fill=p.GetPixel(300,y-7).G,left=Enumerable.Range(188,20).First(x=>Enumerable.Range(y-6,12).Any(j=>p.GetPixel(x,j).G-fill>=40)),w=r.Type.Width;
+                var all=new Rectangle(left-1,0,w+2,0);
+                // Two rows further down there is place for more pilots.
+                Func<bool,Color?,Bitmap> two=(other,paint)=>{
+                    var q=new Bitmap(p);
+                    using(var g=Graphics.FromImage(q)){
+                        g.DrawImage(p,new Rectangle(0,y+10,p.Width,19),new Rectangle(0,y-9,p.Width,19),GraphicsUnit.Pixel);
+                        // Another type: its letters in another order.
+                        if(other)for(int k=0;k<3;k++)g.DrawImage(p,new Rectangle(left+k*(w/3),y+10,w/3,19),new Rectangle(left+(k+1)%3*(w/3),y-9,w/3,19),GraphicsUnit.Pixel);
+                    }
+                    if(paint.HasValue)for(int i=0;i<q.Width;i++)for(int j=y+10;j<y+29;j++){
+                        var v=q.GetPixel(i,j);
+                        // As white letters on another ground.
+                        Func<int,int> on=x=>x+(int)((255-x)*Math.Max(0,v.G-fill)/(255.0-fill));
+                        q.SetPixel(i,j,Color.FromArgb(on(paint.Value.R),on(paint.Value.G),on(paint.Value.B)));
+                    }
+                    return q;
+                };
+                var tail=new Rectangle(left-1,0,8,0);
+                Func<string,Bitmap,Rectangle[],string,string> look=(what,panel,letters,expect)=>{
+                    foreach(double part in new[]{0,.25,.5,.75})using(var full=Order(p,y,part,letters)){
+                        using(var g=Graphics.FromImage(full))g.DrawImage(panel,1376,0,panel.Width,panel.Height);
+                        var m=HugePanelReader.ReadFull(full,true);
+                        string got=m.Mode+" "+(m.Contacts==null?"unread":String.Join(" ",m.Contacts.Select(x=>(x.ShipName?"":"!")+(x.InCaption.HasValue?x.InCaption.Value?"his":"no":"unclear"))));
+                        if(got!="E "+expect)return c.File+", "+what+" at "+part+": "+got+", expected "+expect;
+                    }
+                    return null;
+                };
+                using(var same=two(false,null))using(var ally=two(false,Color.FromArgb(31,69,132)))using(var another=two(true,null))using(var covered=new Bitmap(p)){
+                    using(var g=Graphics.FromImage(covered))g.FillRectangle(Brushes.DimGray,left-2,y-9,w+8,19);
+                    var third=new Rectangle(left+w/3,0,w/3,0);
+                    string bad=look("his type",p,new[]{all},"his")
+                        ??(r.Type.Cut?look("the column cuts it",p,new[]{all,tail},"his"):null)
+                        ??look("a long name that begins like it",p,new[]{all,all},"unclear")
+                        ??look("a name of his own",p,new[]{third,new Rectangle(left-1,0,w/3,0),third},"unclear")
+                        ??look("a short one",p,new[]{tail},"unclear")
+                        ??look("two of one type",same,new[]{all},"unclear unclear")
+                        ??look("an ally of the same type",ally,new[]{all},"unclear unclear")
+                        ??look("two types",another,new[]{all},"his no")
+                        ??look("the type is hidden",covered,new[]{all},"unclear");
+                    if(bad!=null)return bad;
+                }
+            }
+            return null;
+        }
+        // The range is one line with the name, so it stands at any fraction too.
+        static string Ranges(){
+            int read=0,all=0;
+            foreach(string name in new[]{"N120","N220","N320"})using(var hud=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/"+name+"-hud.png")){
+                int? real=null;
+                foreach(double part in new[]{0,.125,.25,.375,.5,.625,.75,.875})using(var moved=Moved(hud,part,0))using(var full=new Bitmap(1920,1008,PixelFormat.Format32bppRgb)){
+                    using(var g=Graphics.FromImage(full)){
+                        g.DrawImage(hud,620,602,hud.Width,hud.Height);
+                        foreach(int y in new[]{66,86})g.DrawImage(moved,new Rectangle(620,602+y,hud.Width,18),new Rectangle(0,y,hud.Width,18),GraphicsUnit.Pixel);
+                    }
+                    var m=HugePanelReader.ReadFull(full,true);
+                    if(part==0)real=m.RangeM;
+                    all++;if(m.RangeM.HasValue)read++;
+                    if(m.RangeM.HasValue && m.RangeM!=real)return name+" at "+part+": "+m.RangeM+", not "+real;
+                }
+                Console.WriteLine("  "+name+" "+real);
+            }
+            Console.WriteLine("  read "+read+" of "+all);
+            return read>=all-2?null:"too few";
+        }
         static string Fractions(string folder){
             var parts=new[]{0,.25,.5,.75};
             // The table of the later flight: open, empty, and never read there.
@@ -1005,6 +1110,8 @@ namespace EveOS
                     if(!HugePanelReader.Ready){Console.WriteLine("SKIP the contact, no local references");continue;}
                     Run("pilots on pictures of the flight",()=>Read(crops));
                     Run("a window at any fraction of a pixel",()=>Fractions(crops));
+                    Run("whose ship the caption names",()=>ShipNames(crops));
+                    Run("the range at any fraction of a pixel",Ranges);
                     Run("five red pilots of a silent flight",()=>Silent(crops));
                     Run("an unread table is in the log",Unread);
                     Run("the contact, picture by picture",()=>Flown(crops));

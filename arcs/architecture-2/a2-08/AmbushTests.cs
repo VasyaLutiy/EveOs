@@ -207,6 +207,7 @@ namespace EveOS
                 ??Try("a mark that never goes away","1200 \\| click:landed no_card",t=>t<1600?none:begun,null,true,null,50000)
                 ??Try("nothing is known about the mark","1200 11200 \\| click:landed no_card click:protected no_card",t=>odd)
                 ??Try("one bare picture now and then","1200 \\| click:landed card active",t=>t<1600?none:t<9000?(t%1200==0?none:begun):done,t=>t<9000?0:1)
+                ??Try("the mark is hidden, then a bare picture","1200 \\| click:landed card active",t=>t<1600?none:t<9000?new[]{begun,odd,odd,none}[(t-1600)/400%4]:done,t=>t<9000?0:1)
                 ??Try("the table is hidden after the click","1200 .*",t=>t<1600?none:t<2800?null:begun,null,true,null,2700)
                 ??Try("he stood here before","0( \\d+){7,8} \\| click:here no_card",t=>none,null,false)
                 ??Try("he is out of reach","1200 \\| click:landed no_card.*",t=>none,null,true,t=>t<1600?9000:30000)
@@ -994,6 +995,12 @@ namespace EveOS
             run("113 he comes at 3 km/s",Rushes);
             run("114 another one on his card before the shot",()=>Swapped(true));
             run("115 another one on his card before the order",()=>Swapped(false));
+            run("120 whom an order is on",Placed);
+            run("121 an orbit from before the fight",()=>Around(false,true));
+            run("122 a distance kept from before the fight",()=>Around(true,true));
+            run("123 the order is lost",Dropped);
+            run("124 the same orbit, the pilot has locked him",()=>Around(false,false));
+            run("125 his type is seen once and never again",Glimpsed);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

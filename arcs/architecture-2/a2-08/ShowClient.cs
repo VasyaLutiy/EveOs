@@ -306,6 +306,9 @@ namespace EveOS
         }
         // The ship still follows an older order to something else and moves.
         bool elsewhere;
+        // "W" or "E": until our click the ship already circles or keeps off something,
+        // and the caption looks just like that of our own order.
+        internal volatile string Around;
         internal void Elsewhere(){elsewhere=coasts=true;OwnMps=181;}
         internal string Dead="";
         // One spoilt picture: "crowd", "blank" or "cards".
@@ -392,7 +395,7 @@ namespace EveOS
                 int other=Math.Abs(c.Y-Portrait.Y)<12?(Portrait.X-c.X+44)/88:-1;
                 what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":other>=0 && other<Slots.Count?"other "+other:"nothing");
                 if(what.StartsWith("+other") && !Stuck)Next.Enqueue(()=>{Activate(Slots[other]);Selected=Slots[other];});
-                if((what=="W+card" || what=="E+card") && Locked && Obeys){Ordered=true;keeping=what=="E+card";captionEnds=null;Selected=Target;}
+                if((what=="W+card" || what=="E+card") && Locked && Obeys){Ordered=true;Around=null;keeping=what=="E+card";captionEnds=null;Selected=Target;}
             }
             if(what!=null)lock(Log)Log.Add(new KeyValuePair<long,string>(Now,what));
             if(Pressed!=null)Pressed(what??kind+" "+code);
@@ -488,7 +491,7 @@ namespace EveOS
                 if(Ordered && Orbit30)using(var other=new Bitmap("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/motion/Orbit-hud.png"))
                     g.DrawImage(other,new Rectangle(620+Caption.X,602+Caption.Y,Caption.Width,Caption.Height),Caption.X,Caption.Y,Caption.Width,Caption.Height,GraphicsUnit.Pixel);
                 else if(!Ordered && elsewhere)Cut(g,Beacon??motion+"Approach-hud.png",new Rectangle(70,25,350,105),70,25);
-                else{Put(g,Ordered?1140:555,3,Caption);if(Ordered && keeping)Keep(g);}
+                else{Put(g,Ordered || Around!=null?1140:555,3,Caption);if(Ordered?keeping:Around=="E")Keep(g);}
                 if(Panel.Held(69))Hint(g);
                 Put(g,Near(ownAt,OwnMps),3,Speed);
                 if(TooltipStays || Tooltip && rack.Contains(Panel.Cursor))Explain(g);

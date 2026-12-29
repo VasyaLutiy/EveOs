@@ -40,6 +40,8 @@ namespace EveOS
             internal string Assigned,Lost;
             // order_active is 0 only because of NoOrderYet, nothing was read.
             internal bool OrderAssumed;
+            // The caption shows names that pilots choose, see OverviewContact.ShipName.
+            internal bool ShipNames;
             internal object Report(){
                 return new {target=Readings.Subject,issue=Issue,noHands=Readings.NoHands,stop=Readings.Stop,signals=Readings.Values,atMost=AtMost.ToArray(),
                     distanceFrom=DistanceFrom,order=Order,orderOn=OrderOn,orderRangeM=OrderRangeM,orderAssumed=OrderAssumed,assigned=Assigned,lost=Lost};
@@ -115,6 +117,8 @@ namespace EveOS
         // The caller gave the order on the card of this target, and nobody else
         // gives orders meanwhile.
         internal void Given(){given=target;givenSeen=leftOrder=false;offs=0;unsureAt=null;}
+        // Whether only our own click can prove whom the caption means.
+        internal bool ByClick(View v){return plan.Many || v.ShipNames;}
 
         // The hands have not given a single order in this run. Then a caption that
         // cannot be read is not the blueprint's order. Whoever has hands sets it and
@@ -353,6 +357,8 @@ namespace EveOS
         // corridor does the same work.
         void FollowOrder(ChaseRule.Observation o,ChaseRule.Track row,long at,View v){
             v.Order=who.Order;
+            if(o.Rows!=null && o.Rows.Length>0)shipNames=o.Rows[0].ShipName;
+            v.ShipNames=shipNames;
             // ChaseRule says "none" once and then waits for the next caption. A
             // ship that still stands without one still follows no order.
             if(v.Order==null && orderBefore=="none" && o.Caption==HugePanelReader.CaptionState.None &&
@@ -379,8 +385,11 @@ namespace EveOS
                 other=v.OrderOn=="other";
                 if(other && !otherBefore)v.OrderOn="unknown";
                 active=v.OrderOn=="other"?0:v.OrderOn!="target" || !v.OrderRangeM.HasValue?(double?)null:Fits(v.OrderRangeM.Value)?1:0;
+                // Not proven to be on him, and we never gave one: the ship may still
+                // circle whatever it waited at. The first order does not wait.
+                if(v.ShipNames && v.OrderOn=="unknown" && !given.HasValue && !placed && !other)active=0;
                 // In a group an order that nobody can place is given anew.
-                if(!plan.Many || v.OrderOn!="unknown" || other)unsureAt=null;
+                if(!plan.Many && !v.ShipNames || v.OrderOn!="unknown" || other)unsureAt=null;
                 else if(at-(unsureAt=unsureAt??at)>=LossMs)active=0;
             }
             else if(!ours && target.HasValue && v.Order!=null)active=0;
@@ -393,7 +402,7 @@ namespace EveOS
             if(target.HasValue)v.Readings.Values[Blueprint.SinceOrder.Name]=(at-orderedAt)/1000.0;
         }
         // As last read.
-        bool inForce;
+        bool inForce,shipNames;
         string orderBefore;
     }
 }

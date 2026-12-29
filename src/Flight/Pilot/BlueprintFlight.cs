@@ -499,6 +499,7 @@ namespace EveOS
             if(read)s.Read=ChaseSight.Read(s.Cards,s.Panel,s.Ship,s.At);
 #if BLUEPRINT_TESTS
             if(read)Thread.Sleep(ReadingMs);
+            if(read && Judged!=null)Judged(s.Read.Seen);
 #endif
             return true;
         }
@@ -524,7 +525,7 @@ namespace EveOS
                 order=new CardManeuver(channel,"show-"+ ++requests,card.Ref,plan.Maneuver==Blueprint.Order.Orbit?"W":"E",
                     ()=>clock.ElapsedMilliseconds,()=>Why==null,null,
                     // The caption of the last target may still stand there.
-                    plan.Many && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),view.OrderAssumed,true,
+                    sight.ByClick(view) && shot.Read.Panel.Mode==(plan.Maneuver==Blueprint.Order.Orbit?"W":"E"),view.OrderAssumed,true,
                     rest==null?(Point?)null:new Point(rest.X,rest.Y));
                 if(ambush!=null)order.Follows=(full,c)=>ambush.Same(c,()=>Seated(full),clock.ElapsedMilliseconds);
                 orderFor=view.Readings.Subject;again=order.Again;
@@ -575,10 +576,14 @@ namespace EveOS
                 say(Stamp()+"  "+BlueprintWords.Action(ordering,plan,ship)+(order.AwaitingFeedback?"":" · прервано: "+order.Detail));
                 Report.Act(ordering,Interlocked.Read(ref lastAt),view,(order.AwaitingFeedback?"отправлено":"прервано: "+order.Detail)+(orderNo.Count==0?"":", не с первого раза: "+String.Join(", ",orderNo)));
                 // The caption was another one before, so the next one is ours.
-                if(plan.Many && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
+                if(sight.ByClick(view) && order.AwaitingFeedback && !again && orderFor==view.Readings.Subject)sight.Given();
             }
             // The table looks for the order itself, no need to wait for more.
-            else if(waiting && view[Blueprint.Ordered]==1)order.Revoke("order_seen");
+            else if(waiting && view[Blueprint.Ordered]==1){
+                // The name of his ship may be hidden on the next picture.
+                if(view.ShipNames && orderFor==view.Readings.Subject)sight.Given();
+                order.Revoke("order_seen");
+            }
             if(Operator(order.Detail))Halt("operator_mouse");
             if(!order.Done)return;
             // The caption did not change, see Agreed.

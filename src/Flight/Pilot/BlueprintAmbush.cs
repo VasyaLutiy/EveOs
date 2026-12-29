@@ -45,6 +45,8 @@ namespace EveOS
 #if BLUEPRINT_TESTS
         // The simulator has no pictures of every speed.
         internal static Action<PilotRow[]> Rows {get;set;}
+        // Nor captions with the type of a pilot's ship.
+        internal static Action<ChaseRule.Observation> Judged {get;set;}
 #endif
         // Between two full pictures. True when the loop has nothing else to do.
         bool Lurk(long at){
