@@ -995,6 +995,10 @@ namespace EveOS
             run("113 he comes at 3 km/s",Rushes);
             run("114 another one on his card before the shot",()=>Swapped(true));
             run("115 another one on his card before the order",()=>Swapped(false));
+            run("120 whom an order is on",Placed);
+            run("121 an orbit from before the fight",()=>Around(false));
+            run("122 a distance kept from before the fight",()=>Around(true));
+            run("123 the order is lost",Dropped);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }
