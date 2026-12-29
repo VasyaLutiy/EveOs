@@ -104,6 +104,9 @@ namespace EveOS
             session=new Session("mouse",panel,true,keys,true);
             session.AutoMoveAway=true;
             session.UsePanicChord();
+#if DIRECT_PILOT
+            session.EveryLookPauses=true;
+#endif
             executor=new Server("mouse",session);
             panel.BindInput(SendEffect);
         }

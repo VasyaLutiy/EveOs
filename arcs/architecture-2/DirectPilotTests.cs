@@ -530,6 +530,136 @@ namespace EveOS
                 var m=r.Call("shortcut",a);
                 return m.Str("reason")=="drone_check_unavailable" && r.Keys()==0 && Equals(r.Window()["focusPaused"],true);
             });
+            // #179: the pilot looks while the operator reads the chat.
+            // changed: the client itself is another one, or has another size.
+            Func<SoftRig,string,bool,Map> looks=(r,how,changed)=>{
+                r.D.InBackground=!changed;r.D.LoseFocus=changed;
+                try{
+                    if(how=="timer"){
+                        var t=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+                        long next=0;
+                        r.Host.hudProfile=HudProfile.Load();r.Host.hud=new ShipEvents();
+                        r.Host.hudWidth=r.D.Width;r.Host.hudHeight=r.D.Height;r.Host.hudDpi=r.D.Dpi;
+                        r.Host.hudTimer=t;
+                        r.Host.HudTick(t,200,ref next);
+                        return r.Host.hudTimer==null?null:new Map{{"reason","the timer runs"}};
+                    }
+                    if(how=="drone timer"){
+                        r.Host.droneBounds=new System.Drawing.Rectangle(100,100,200,100);
+                        r.Host.droneWidth=r.D.Width;r.Host.droneHeight=r.D.Height;r.Host.droneDpi=r.D.Dpi;
+                        var t=r.Host.droneTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+                        r.Host.DroneTick(t);
+                        return r.Host.droneTimer==null?null:new Map{{"reason","the timer runs"}};
+                    }
+                    var args=new Map();
+                    if(how=="ship_telemetry")args["action"]="sample";
+                    if(how=="drone"){args["action"]="monitor";args["x"]=100;args["y"]=100;args["width"]=200;args["height"]=100;}
+                    return r.Call(how,args);
+                }finally{r.D.InBackground=r.D.LoseFocus=false;}
+            };
+            Func<SoftRig,string,Map> look=(r,how)=>looks(r,how,false);
+            Func<SoftRig,bool> free=r=>{
+                var w=r.Window();
+                return Equals(w["focusPaused"],false) && Equals(w["controlLost"],false) && w["foreground"]==null && r.S.RestDue && r.S.DirectFrame==0;
+            };
+            foreach(string kind in new[]{"screenshot","get_cursor","get_keyboard","ship_telemetry","drone","timer","drone timer"}){
+                string how=kind;
+                run("another window under a look is no pause: "+how,()=>{
+                    var r=new SoftRig();
+                    var before=r.Click();
+                    var no=look(r,how);
+                    if(no!=null && no.Str("reason")!="wrong_foreground_client" && no.Str("reason")!=geometry){Console.WriteLine("  "+Json.Encode(no));return false;}
+                    if(how=="screenshot" && (((string)no["recovery"]).Contains("nothing is paused")==false || no["foreground"]==null))return false;
+                    // The picture from before may not be used, and a new one is enough.
+                    if(!free(r) || r.Call("click",before).Str("reason")!="stale_frame" || r.Clicks()!=0)return false;
+                    return r.Call("click",r.Click()).Str("status")=="captured" && r.Clicks()==1 && !r.S.RestDue;
+                });
+            }
+            foreach(string kind in new[]{"screenshot","ship_telemetry","drone","timer","drone timer"}){
+                string how=kind;
+                run("another client under a look is a loss for good: "+how,()=>{
+                    var r=new SoftRig();
+                    r.Click();
+                    looks(r,how,true);
+                    return r.Hard(geometry) && !r.S.RestDue;
+                });
+            }
+            run("the stop keys after a refused look still stop",()=>{
+                var r=new SoftRig();
+                r.Click();
+                look(r,"screenshot");
+                var a=r.Click();
+                foreach(int k in new[]{17,16,123})r.D.Key(k,true);
+                var no=r.Call("click",a);
+                foreach(int k in new[]{123,16,17})r.D.Key(k,false);
+                return no.Str("reason")=="panic_stop" && r.S.Halted && r.Downs.Count==0 && r.Focus().Str("reason")=="stopped";
+            });
+            run("a refused look keeps an older pause, only focus_game ends it",()=>{
+                var r=new SoftRig();
+                var a=r.Click();
+                Moved(r);
+                r.Call("click",a);
+                look(r,"screenshot");look(r,"timer");
+                r.Call("screenshot",new Map());
+                return r.S.FocusPaused && r.Call("click",r.Click()).Str("reason")=="focus_paused" &&
+                    Equals(r.Focus().Get("focusResumed"),true) && r.Call("click",r.Click()).Str("status")=="captured";
+            });
+            run("D-scan pauses as before",()=>{
+                var r=new SoftRig();
+                r.D.InBackground=true;
+                r.Call("dscan",new Map{{"action","preview"},{"x",0},{"y",0},{"width",300},{"height",200}});
+                return r.S.FocusPaused;
+            });
+            foreach(string kind in new[]{"click","press_key","shortcut","hover","move_cursor","focus_game"}){
+                string tool=kind;
+                run("after a refused look the mouse must rest: "+tool,()=>{
+                    var r=new SoftRig();
+                    look(r,"screenshot");
+                    r.D.TestIdleMs=0;
+                    int polls=0;
+                    Func<Map> gesture=()=>{
+                        if(tool=="focus_game")return r.Focus();
+                        if(tool=="click")return r.Call(tool,r.Click());
+                        if(tool=="move_cursor")return r.Call(tool,new Map{{"sessionId",r.S.Id},{"cursorId",r.Call("get_cursor",new Map())["cursorId"]},{"x",700},{"y",300}});
+                        if(tool=="press_key"){
+                            var a=r.Source("key","E");
+                            if(r.S.Bindings.PressKeys.Select(a).Name=="shortcut")a["uiReady"]=true;
+                            return r.Call(tool,a);
+                        }
+                        var b=r.Source("x",900,"y",226);
+                        if(tool=="hover")b.Remove("operationId");else b["command"]="keep_at_range";
+                        return r.Call(tool,b);
+                    };
+                    r.D.OnQuietPoll=()=>{if(++polls>1)r.D.Nudge(7,0);};
+                    var clock=System.Diagnostics.Stopwatch.StartNew();
+                    var no=gesture();
+                    if(no.Str("reason")!="operator_mouse_active" || no.Str("status")!="rejected" || (int)no["inputEvents"]!=0 ||
+                       !((string)no["recovery"]).Contains("using the mouse") || ((string)no["recovery"]).StartsWith("Paused") ||
+                       clock.ElapsedMilliseconds>2400 || r.D.Cursor!=at(857,328) || r.Clicks()+r.Keys()!=0 || r.Held() ||
+                       r.S.LostControl || !r.S.RestDue){Console.WriteLine("  "+Json.Encode(no));return false;}
+                    // It trembles, that is rest. The second gesture waits for nothing.
+                    r.D.OnQuietPoll=()=>r.D.Nudge(++polls%2==0?1:-1,0);
+                    clock.Restart();
+                    var yes=gesture();
+                    long first=clock.ElapsedMilliseconds;
+                    clock.Restart();
+                    if(r.S.RestDue || r.S.LostControl || first<2500 || yes.Get("reason") as string!=null){Console.WriteLine("  "+first+" ms "+Json.Encode(yes));return false;}
+                    return r.Call("click",r.Click()).Str("status")=="captured" && clock.ElapsedMilliseconds<2400;
+                });
+            }
+            run("after a refused look a window lost in a gesture pauses as before",()=>{
+                foreach(bool during in new[]{false,true}){
+                    var r=new SoftRig();
+                    look(r,"screenshot");
+                    var a=r.Click();
+                    if(during)r.D.AfterMove=()=>r.D.InBackground=true;
+                    else r.D.InBackground=true;
+                    var m=r.Call("click",a);
+                    r.D.AfterMove=null;r.D.InBackground=false;
+                    if(!r.Paused(m,geometry,false) || r.Clicks()!=0)return false;
+                }
+                return true;
+            });
             if(failures!=0)throw new Exception("soft pause: "+failures+" failed");
         }
         // #150: which program was in front when the input stopped, and which key was held.
@@ -545,16 +675,27 @@ namespace EveOS
 
             var a=new SoftRig();
             a.D.InBackground=true;
-            var no=a.Call("screenshot",new Map());
+            // A refused look used to pause the session (#179). Now it only says who is in
+            // front, and the pause of the checks below comes from a refused click.
+            var seen=a.Call("screenshot",new Map());
+            var look=of(a).Single();
+            Check(seen.Str("reason")=="wrong_foreground_client" && fact(seen).Str("process")=="rival" && fact(seen).Count==2 &&
+                look.Str("tool")=="screenshot" && look.Str("outcome")=="refused" && fact(look).Str("process")=="rival" &&
+                Json.Encode(look["foreground"])==Json.Encode(seen["foreground"]) && fact(a.Window())==null && !a.S.LostControl,
+                "a refused screenshot names the program in answer and log, no pause");
+            a=new SoftRig();
+            var late=a.Click();
+            a.D.InBackground=true;
+            var no=a.Call("click",late);
             var line=of(a).Single();
-            Check(no.Str("reason")=="wrong_foreground_client" && fact(no).Str("process")=="rival" && line.Str("outcome")=="pause" &&
+            Check(no.Str("reason")=="focus_or_geometry_changed" && fact(no).Str("process")=="rival" && line.Str("outcome")=="pause" &&
                 Json.Encode(line["foreground"])==Json.Encode(no["foreground"]) && fact(no).Count==2 &&
-                Json.Encode(fact(a.Window()))==Json.Encode(fact(no)),"screenshot, window and log tell the same program and time");
+                Json.Encode(fact(a.Window()))==Json.Encode(fact(no)),"click, window and log tell the same program and time");
             a.D.Rival=()=>"second";
             no=a.Call("shortcut",new Map{{"command","private-command"}});
             line=of(a).Last();
             Check(no.Str("reason")=="focus_paused" && fact(no).Str("process")=="second" && of(a).Length==2 && line.Str("outcome")=="refused" &&
-                line["command"]==null && line.Str("cause")=="wrong_foreground_client" && fact(line).Str("process")=="second" &&
+                line["command"]==null && line.Str("cause")=="focus_or_geometry_changed" && fact(line).Str("process")=="second" &&
                 fact(a.Window()).Str("process")=="rival","refusal names who is there now, window who began the pause");
             a.D.InBackground=false;
             Check(a.Call("click",new Map()).Get("foreground")==null && of(a).Length==2 && a.S.FocusPaused,"paused with EVE in front names nobody");
@@ -614,13 +755,27 @@ namespace EveOS
             server.hudTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
             server.scanTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
             server.droneTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+            // The tick used to pause the session (#179). Now it stops the timers and spends
+            // the picture, and the pause of the checks below comes from a refused click.
+            var lateClick=new Map{{"sessionId",s.Id},{"operationId","late-click"},{"kind","left"},{"x",900},{"y",226}};
             long scheduled=0;
             server.HudTick(server.hudTimer,200,ref scheduled);
+            Check(!s.LostControl && s.RestDue && server.hudTimer==null && server.scanTimer==null && server.droneTimer==null &&
+                server.hudPause=="focus_or_geometry_changed" && s.DirectFrame==0 && d.InBackground &&
+                Equals(call("get_window",new Map())["focusPaused"],false) && call("shortcut",old).Str("reason")=="stale_frame",
+                "HUD tick stops the timers, spends the picture and does not pause");
+            d.InBackground=false;
+            lateClick["sourceFrameId"]=call("screenshot",new Map())["frameId"];
+            d.InBackground=true;
+            server.hudTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+            server.scanTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+            server.droneTimer=new Timer(_=>{},null,Timeout.Infinite,Timeout.Infinite);
+            Check(Equals(call("click",lateClick)["focusPaused"],true) && s.FocusPaused,"a click without the window pauses");
             var paused=call("get_window",new Map());
             Check(s.FocusPaused && Equals(paused["focusPaused"],true) && Equals(paused["controlLost"],false) &&
                 paused["foreground"].AsMap().Str("process")=="rival" &&
                 server.hudTimer==null && server.hudPause=="focus_or_geometry_changed" && s.DirectFrame==0 &&
-                d.InBackground,"HUD tick pauses without stealing focus");
+                d.InBackground,"the pause steals no focus");
             Check(server.scanTimer==null && server.droneTimer==null && server.dronePause!=null,
                 "pause disarms old schedules");
             var trial=new Map{{"target","Blood NPC"},{"allowed","E"},{"objective","keep"},{"mwd",false},{"frame",before["frameId"]}};

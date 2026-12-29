@@ -181,6 +181,10 @@ namespace EveOS
                 if(configure && (FieldTest || selected=="field_test")) throw new ArgumentException("stop_dscan_first");
                 if(selected!="fixed" && args.ContainsKey("intervalSeconds")) throw new ArgumentException("invalid_intervalSeconds");
                 int seconds=args.Num("intervalSeconds",5,120,10);
+#if DIRECT_PILOT
+                // Its first V is a gesture of the pilot like any other.
+                session.AwaitRest(token);
+#endif
                 CheckPanelGeometry(d);
                 var win=d as EveWindow;
                 if(win!=null) win.Enter();

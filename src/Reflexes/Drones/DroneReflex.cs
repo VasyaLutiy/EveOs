@@ -54,7 +54,8 @@ namespace EveOS {
                 reading.Bay+"/"+reading.Space+"/"+reading.Idle+"/"+reading.Outside+"/"+droneHistory.Pending,
                 scanClock.ElapsedMilliseconds-at);
         }
-        void PauseDrones(string reason,bool passiveFocus=false){
+        // look: the monitor or the pilot reads the panel, no key waits for it (#179).
+        void PauseDrones(string reason,bool passiveFocus=false,bool look=false){
             Sensor("drone");
             // The headers can repaint separately. During a short gap keep sampling,
             // but invalidate the previous reading immediately, including the guard.
@@ -63,7 +64,7 @@ namespace EveOS {
                 return;
             }
             SuspendDrones(reason);
-            session.NoteGuardFailure(reason,passiveFocus,source:"drone");
+            session.NoteGuardFailure(reason,passiveFocus,source:"drone",look:look);
         }
         void SuspendDrones(string reason){
             if(droneTimer!=null) droneTimer.Dispose();
@@ -98,7 +99,7 @@ namespace EveOS {
                     }
                 }
             }catch(Exception ex){
-                lock(deviceGate){if(generation==droneGeneration) PauseDrones(ex.Message,ex is FocusUnavailable);}
+                lock(deviceGate){if(generation==droneGeneration) PauseDrones(ex.Message,ex is FocusUnavailable,true);}
             }finally{Interlocked.Exchange(ref droneBusy,0);}
         }
         void SampleDrones(){
@@ -171,7 +172,7 @@ namespace EveOS {
                 }
                 token.ThrowIfCancellationRequested();
                 try{SampleDrones();}catch(Exception ex){
-                    PauseDrones(ex.Message,ex is FocusUnavailable);
+                    PauseDrones(ex.Message,ex is FocusUnavailable,true);
                     if(droneTimer==null || action=="monitor") throw;
                     // A brief OCR gap is an observation, never permission to warp.
                     if(trace!=null) trace.Status="observed";
@@ -227,7 +228,12 @@ namespace EveOS {
                         }
                     };
                     name="press_key";
-                }catch(Exception ex){session.NoteGuardFailure(ex.Message,source:"drone");return DroneFail(ex.Message,trace);}
+                }catch(Exception ex){
+                    // EVE not in front of the monitor is noted already, see PauseDrones. A
+                    // second note without that would be a loss for good.
+                    if(!(ex is FocusUnavailable))session.NoteGuardFailure(ex.Message,source:"drone");
+                    return DroneFail(ex.Message,trace);
+                }
             }
             if(droneGuard && (name=="shortcut" && Equals(args.Get("command"),"warp") ||
                 (name=="press_key" || name=="click") && session.Bindings.Combat.Commands.Contains("warp") &&

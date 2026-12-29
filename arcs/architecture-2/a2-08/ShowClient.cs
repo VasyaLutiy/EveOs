@@ -338,7 +338,7 @@ namespace EveOS
         internal void Lose(string capsule){Next.Enqueue(()=>{pod=capsule;LostAt=Now;Slots.Clear();FiresAt=null;Target=Selected=null;mwd=scrambler=web=null;Ordered=false;});}
         // A picture for somebody who looks beside the session.
         readonly object world=new object();
-        internal Bitmap Peek(){if(CaptureMs>0)Thread.Sleep(CaptureMs);lock(world)return Draw();}
+        internal Bitmap Peek(){if(Panel.InBackground)throw new FocusUnavailable("wrong_foreground_client");if(CaptureMs>0)Thread.Sleep(CaptureMs);lock(world)return Draw();}
         // How long one capture takes. The live client is slower than this one.
         internal int CaptureMs;
         internal ShowClient(string folder,string[] other){
