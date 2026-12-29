@@ -251,7 +251,7 @@ namespace EveOS
         internal void Fire(){FiresAt=FiresAt==null?Target:null;firedAt=Now;}
         void Rack(Graphics g){
             var at=HugeHud.SlotCenter("upper-1").Value;
-            bool on=FiresAt!=null;
+            bool on=FiresAt!=null && Now>=firedAt+LagMs;
             g.FillRectangle(Brushes.Black,at.X-28,at.Y-26,53,53);
             double glow=on?.65+.35*Math.Sin((Now-firedAt)/300.0):0;
             using(var disc=new SolidBrush(on?Color.FromArgb(90+(int)(40*glow),90+(int)(90*glow),90+(int)(105*glow)):Color.FromArgb(51,51,51)))g.FillEllipse(disc,at.X-20,at.Y-20,40,40);
@@ -434,7 +434,9 @@ namespace EveOS
             return t[Enumerable.Range(0,t.GetLength(0)).OrderBy(i=>Math.Abs(t[i,1]-v)).First(),0];
         }
         // The icon of a running module lives, so its frames are played in turn.
-        int Phase(long? since,int from,int to){return since.HasValue?from+(int)((Now-since.Value)/Pace)%(to-from+1):555;}
+        // So long after the key the icon of a module still looks idle.
+        internal volatile int LagMs;
+        int Phase(long? since,int from,int to){return since.HasValue && Now>=since+LagMs?from+(int)((Now-since.Value)/Pace)%(to-from+1):555;}
         Bitmap Strip(string folder,int frame){
             string name=Path.Combine(folder,frame.ToString("0000")+"-1.png");
             Bitmap b;

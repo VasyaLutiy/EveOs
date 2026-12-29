@@ -15,7 +15,7 @@ try {
     if(!$NoBuild){
         $targets=@(& "$PSScriptRoot\..\Inventory.ps1" -PassThru)
         $pilot=@($targets | Where-Object {$_.Entry -eq 'cmd_runners\build\build-pilot.cmd'})[0].Args | Where-Object {$_ -notmatch '^/(main|out):'}
-        & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,BLUEPRINT_TESTS /main:EveOS.AmbushTests /out:bin\AmbushTests.exe @pilot "$PSScriptRoot\ShowClient.cs" "$PSScriptRoot\PilotBlueprintTests.cs" "$PSScriptRoot\AmbushTests.cs" "$PSScriptRoot\FirstShotTests.cs" "$PSScriptRoot\WhoseOrderTests.cs"
+        & $csc /define:AUTHORITY_TESTS,DIRECT_GUARD_TESTS,BLUEPRINT_TESTS /main:EveOS.AmbushTests /out:bin\AmbushTests.exe @pilot "$PSScriptRoot\ShowClient.cs" "$PSScriptRoot\PilotBlueprintTests.cs" "$PSScriptRoot\AmbushTests.cs" "$PSScriptRoot\FirstShotTests.cs" "$PSScriptRoot\WhoseOrderTests.cs" "$PSScriptRoot\NextKeyTests.cs"
         if($LASTEXITCODE){throw 'Test build failed'}
     }
     if($Replay){

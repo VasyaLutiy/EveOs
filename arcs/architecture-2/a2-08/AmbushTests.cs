@@ -1001,6 +1001,13 @@ namespace EveOS
             run("123 the order is lost",Dropped);
             run("124 the same orbit, the pilot has locked him",()=>Around(false,false));
             run("125 his type is seen once and never again",Glimpsed);
+            run("130 when a press is settled",Settled);
+            run("131 three modules at once",()=>Three());
+            run("132 their icons answer late",()=>Three(null,3500,3000));
+            run("133 the HUD is hidden after the first key",()=>Three((b,k)=>{b.Client.HudHidden=true;Later(2000,()=>b.Client.HudHidden=false);}));
+            run("134 the hand after a key, then the pilot presses",()=>Handed(true));
+            run("135 a module does nothing",Useless);
+            run("136 the pilot takes the ship after a key and presses",()=>Handed(false));
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }
