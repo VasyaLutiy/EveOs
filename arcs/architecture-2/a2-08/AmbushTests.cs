@@ -915,6 +915,7 @@ namespace EveOS
             record=args[0];crops=args[1];plan=args[2];ship=args[3];
             string only=args.Length>4 && args[4]!="-"?args[4]:"";
             ShowClient.Capsules=args.Skip(5).ToArray();
+            WakeLog.Folder=Path.GetTempPath();
             Action<string,Func<string>> run=(name,test)=>{
                 if(only!="" && !only.Split(',').Any(o=>name.StartsWith(o+" ",StringComparison.Ordinal)))return;
                 var t=Stopwatch.StartNew();
@@ -1010,6 +1011,7 @@ namespace EveOS
             run("137 another target while a key is open",Turned);
             run("138 the next enemy while a key is open",Followed);
             run("139 a drive that runs to the end of its cycle",Ends);
+            DutyRuns(run);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

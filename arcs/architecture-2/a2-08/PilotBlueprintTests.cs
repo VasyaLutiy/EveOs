@@ -83,7 +83,7 @@ namespace EveOS
         internal bool Holds(long at,int ms){
             return Until(()=>new[]{Order,"Alt+F2","Alt+F4"}.All(k=>Client.At(k).Any(t=>t>at)),ms);
         }
-        public void Dispose(){if(Client!=null)Client.Dispose();}
+        public void Dispose(){Server.BenchWatchOff();if(Client!=null)Client.Dispose();}
     }
 
     static class PilotBlueprintTests

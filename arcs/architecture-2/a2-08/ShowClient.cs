@@ -333,12 +333,15 @@ namespace EveOS
         volatile string pod;
         internal long LostAt=-1;
         internal void Lose(string capsule){Next.Enqueue(()=>{pod=capsule;LostAt=Now;Slots.Clear();FiresAt=null;Target=Selected=null;mwd=scrambler=web=null;Ordered=false;});}
+        // A picture for somebody who looks beside the session.
+        readonly object world=new object();
+        internal Bitmap Peek(){if(CaptureMs>0)Thread.Sleep(CaptureMs);lock(world)return Draw();}
         // How long one capture takes. The live client is slower than this one.
         internal int CaptureMs;
         internal ShowClient(string folder,string[] other){
             root=folder;cards=other;
             Panel.Hand(1200,300);
-            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
+            Panel.OnCapture=()=>{if(CaptureMs>0)Thread.Sleep(CaptureMs);var old=Panel.TestBoard;lock(world)Panel.TestBoard=Draw();if(old!=null)old.Dispose();};
             Panel.AfterEffect=Feel;
         }
         void Feel(string kind,int code){

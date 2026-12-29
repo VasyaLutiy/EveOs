@@ -1038,14 +1038,14 @@ namespace EveOS
                 Marshal.Copy(bytes,0,data.Scan0,bytes.Length);
                 native.UnlockBits(data);
                 using(var whole=EveWindow.ScaleClient(native,1920,1008))
-                using(var s=EveWindow.WakeAreas(native)){
+                foreach(bool ship in new[]{false,true})using(var s=EveWindow.WakeAreas(native,ship)){
                     var hud=HugePanelReader.ShipArea;
                     if(s.Panel.Size!=WakeWatch.PanelArea.Size || s.Ship.Size!=hud.Size)return "size";
                     int panel=0,speed=0;
                     for(int i=0;i<4000;i++){
                         int x=random.Next(s.Panel.Width),y=random.Next(s.Panel.Height);
                         panel=Math.Max(panel,Off(s.Panel.GetPixel(x,y),whole.GetPixel(WakeWatch.PanelArea.X+x,WakeWatch.PanelArea.Y+y)));
-                        x=random.Next(140);y=330+random.Next(60);
+                        x=random.Next(ship?hud.Width:140);y=ship?random.Next(hud.Height):330+random.Next(60);
                         speed=Math.Max(speed,Off(s.Ship.GetPixel(x,y),whole.GetPixel(hud.X+x,hud.Y+y)));
                     }
                     // One step of 255 is the rounding of GDI+ away from the edge.
