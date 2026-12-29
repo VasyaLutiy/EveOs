@@ -473,6 +473,12 @@ namespace EveOS
                 return Over(b,Takes(b,2,6000)?null:"not taken again");
             }}finally{BlueprintFlight.Clicking=null;}
         }
+        // The report says that it is over a moment before the pilot has the client back.
+        static Map After(PilotBench b){
+            Map w=null;
+            b.Until(()=>(string)(w=b.Call("get_window",new Map())).Get("reason")!="reflex_ended",2000);
+            return w;
+        }
         // The client itself is another one while the reflex flies by op=start: no pause.
         static string LostStart(){
             using(var b=Bench()){
@@ -483,7 +489,7 @@ namespace EveOS
                 if(!b.Stopped(9000))return Stop(b,"goes on");
                 b.Client.Panel.OnVerify=null;
                 b.Freed();
-                var w=b.Call("get_window",new Map());
+                var w=After(b);
                 var no=b.Call("focus_game",new Map());
                 var r=b.Fight("start","requestId","two","blueprint","group","durationSec",60);
                 Console.WriteLine("  "+Json.Encode(b.Status())+"\r\n  "+Json.Encode(no)+"\r\n  "+Json.Encode(r)+"\r\n  "+String.Join(" | ",b.Told));
@@ -499,7 +505,7 @@ namespace EveOS
                 b.Client.Stands(ShowClient.Red,15000);
                 if(!b.Stopped(9000))return Stop(b,"goes on");
                 b.Client.Panel.OnVerify=null;
-                var w=b.Call("get_window",new Map());
+                var w=After(b);
                 Console.WriteLine("  "+Json.Encode(b.Status())+"\r\n  "+Json.Encode(w)+"\r\n  "+String.Join(" | ",b.Told));
                 if((string)b.Status()["reason"]!="point_obstructed" || Clicks(b)!=0)return "ended "+b.Status()["reason"];
                 if(!b.Until(()=>Heard(b,"Засада закончена").Length==1,1000) || !Heard(b,"Засада закончена")[0].Contains("другим окном") || !Heard(b,"Засада закончена")[0].Contains("focus_game"))return "the message";
