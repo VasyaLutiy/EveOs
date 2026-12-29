@@ -136,7 +136,7 @@ namespace EveOS
         Point? place;
         // The last moves were our own, the place after them is not known yet.
         bool own=true,flying,blind,blindTold;
-        int gone,taken;
+        int gone,taken,dead;
         object last;
 
         // device: a view of its own for the thread that watches the mouse. gestures:
@@ -239,7 +239,7 @@ namespace EveOS
         }
         // Every look of the watcher, on its thread. True when the reflex has the ship.
         internal bool Look(WakeRule.Look o,Bitmap hud,WakeRule seen){
-            if(!On || flying)return false;
+            if(!On || flying || Dead())return false;
             bool here=vessel.Look(hud);
             gone=vessel.Gone?gone+1:0;
             if(gone>=Twice){
@@ -254,7 +254,14 @@ namespace EveOS
             return why!=null && held==null && take(this,why);
         }
         // No picture at all: another window, another size, the pilot elsewhere.
-        internal void Shut(string why){if(On && !flying){lock(sync)wait=why;Read(false,why);}}
+        internal void Shut(string why){if(On && !flying && !Dead()){lock(sync)wait=why;Read(false,why);}}
+        // The session of the pilot has lost the control for good, only a restart brings it back.
+        bool Dead(){
+            dead=lost()=="control_lost"?dead+1:0;
+            if(dead<Twice)return false;
+            if(Off("control_lost"))tell(DutyWords.Over("control_lost"));
+            return true;
+        }
         void Read(bool ok,string why){
             long now=Now;
             if(ok){
@@ -276,10 +283,11 @@ namespace EveOS
             return rule.Take();
         }
         // On the thread of the flight, while the watcher still sleeps. Null end:
-        // the ship was never flown. Returns whether the duty goes on.
-        internal bool Back(string end,BlueprintFlight flight,string words){
-            bool over=!Goes(end);
-            if(over)Off(end);
+        // the ship was never flown. hard: the session needs a restart after it. Returns
+        // whether the duty goes on.
+        internal bool Back(string end,BlueprintFlight flight,string words,bool hard){
+            bool over=hard || !Goes(end);
+            if(over)Off(hard && Goes(end)?"control_lost":end);
             var some=flight==null?new DutyArrival[0]:flight.Arrived();
             bool hands=end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost" || end=="waited_too_long";
             rule.Back(some,hands || end=="more_enemies");
@@ -302,7 +310,8 @@ namespace EveOS
                 bool rests=hold!="still" && Now-handAt<RestMs;
                 string state=off!=null?"off":fighting?"flying":control!=null || rests?"paused":blind?"blind":"watching",code=off??(fighting?null:control??wait);
                 return new {duty=Id,blueprint=Name,state,code,waitingFor=off!=null || code==null?null:DutyWords.Wait(code),
-                    detail=off!=null?DutyWords.Over(off):state=="paused"?"Корабль рефлекс сейчас не возьмёт. Дежурство продолжится само.":null,
+                    detail=off!=null?DutyWords.Over(off):state!="paused"?null:"Корабль рефлекс сейчас не возьмёт. "+
+                        (control=="focus_paused"?DutyWords.Resume:control=="control_lost"?"Нужен перезапуск сессии.":"Дежурство продолжится само."),
                     fightLimitSec=Seconds,onSec=Now/1000,taken,last};
             }
         }
@@ -311,15 +320,19 @@ namespace EveOS
     static class DutyWords
     {
         const string Again="Поставить снова: op=duty с новым requestId.";
+        internal const string Resume="Ввод на паузе. Верни его через focus_game, без этого дежурство не продолжится.";
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"nobody","никто из атакуемых не прилетал. Кто уже стоит здесь, повода не даёт"},{"own_warp","корабль сам в варпе"},{"still","мышь 5 с неподвижна"},
             {"operator_mouse","оператор двигал мышь, нужно 5 с покоя"},{"operator_button","оператор нажимал кнопку мыши, нужно 5 с покоя"},{"operator_key","оператор нажимал Esc, нужно 5 с покоя"},
             {"waited_too_long","условий для начала не дождался, попробую через 5 с"},{"mouse_outside","мышь внутри окна EVE"},{"focus_lost","EVE впереди и мышь 5 с неподвижна"},{"eve_not_in_front","EVE впереди"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},
             {"focus_paused","ввод на паузе после руки оператора или потери окна, верни его через focus_game"},{"control_lost","управление потеряно, нужен перезапуск сессии"},
             {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок, поверх стоит окно или корабль в доке"},
+            {"other_reflex","закончится combat_reflex, он ведёт корабль"},
             {"another_session","окно Codex показывает другую сессию"}};
         internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:AmbushWords.Wait(code);}
-        internal static string Over(string code){return "Дежурство снято: "+Server.FightEnd(code)+". "+Again;}
+        internal static string Over(string code){
+            return "Дежурство снято: "+(code=="control_lost"?"управление потеряно, нужен перезапуск сессии. После него поставь снова: op=duty.":Server.FightEnd(code)+". "+Again);
+        }
         static readonly Dictionary<string,string> reasons=new Dictionary<string,string>{{"inbound","летит сюда в варпе"},{"landed","вышел из варпа"},{"came_near","прилетел раньше и подошёл"}};
         // Instead of the message of the watcher about the same pilot.
         internal static string Taken(string why,PilotRow p){
@@ -329,8 +342,9 @@ namespace EveOS
         static string Unit(Module m,ShipPassport ship){
             return m==Module.Scrambler?"скрамблер":m==Module.Web?"сетка":m==Module.Weapon?"оружие":ship.Module==ShipPassport.Propulsion.Afterburner?"форсаж":ship.Module==ShipPassport.Propulsion.Mwd?"MWD":"ускоритель";
         }
-        // Why, the shield and what still runs. on: the duty goes on.
-        internal static string Back(string end,string detail,BlueprintSight.View v,Blueprint b,ShipPassport ship,bool on){
+        // Why, the shield and what still runs. off: why the duty is over, null when it
+        // goes on. paused: once the pilot has the input back.
+        internal static string Back(string end,string detail,BlueprintSight.View v,Blueprint b,ShipPassport ship,string off,bool paused){
             var used=b.Rules.Where(r=>r.Module.HasValue).Select(r=>r.Module.Value).Distinct().ToArray();
             Func<double?,string> named=x=>String.Join(", ",used.Where(m=>v[Blueprint.Active(m)]==x).Select(m=>Unit(m,ship)));
             string text="Дежурный рефлекс вернул корабль: "+(detail??Server.FightEnd(end))+".";
@@ -342,7 +356,7 @@ namespace EveOS
                         ". "+(run!=""?"Ещё работают: "+run+".":unread==""?"Модули выключены.":"")+(unread==""?"":" Не прочитаны: "+unread+".");
                 }
             }
-            return text.Replace(".  ",". ")+" "+(on?"Дежурство продолжается.":Over(end));
+            return text.Replace(".  ",". ")+" "+(off!=null?Over(off):paused?Resume:"Дежурство продолжается.");
         }
     }
 
@@ -379,7 +393,7 @@ namespace EveOS
             var window=session.ScanDevice as EveWindow;
             int pid=window==null?0:window.SelectedPid;
             duty=d=new BlueprintDuty(args,seconds,b,ship,()=>session.MouseSimulation?session.ScanDevice:new EveWindow(pid){PanicChord=true},
-                ()=>Volatile.Read(ref moving),DutyLost,DutyTake,Awaken);
+                ()=>Volatile.Read(ref moving),()=>DutyLost()??(directJobs.Busy || directFlying?"other_reflex":null),DutyTake,Awaken);
             duties.Add(id,d);
             return d.Receipt;
         }
@@ -407,8 +421,12 @@ namespace EveOS
             var m=flight==null?null:flight.Latest;
             string detail=end=="nobody_left"?AmbushWords.Vacant(flight.Vacant):end=="shield_low" && flight.Alarm!=null?"сработало правило чертежа, «"+flight.Alarm.TrimEnd('.')+"»":FightEnd(end);
             if(flight!=null && flight.Locking && end!="capsule")detail+=". Захват уже нажат и мог пройти";
-            bool on=run.Duty.Back(end,flight,detail);
-            string text=DutyWords.Back(end,detail,m==null?null:m.View,run.Plan,run.Ship,on);
+            // What FightWork is about to tell the session of the pilot.
+            string control=DutyLost();
+            bool hard=control=="control_lost" || end=="control_lost" && flight!=null && flight.LossReason!=null;
+            bool paused=control=="focus_paused" || flight!=null && !flight.Spared && new[]{"operator_mouse","operator_button","operator_key","focus_lost"}.Contains(end);
+            run.Duty.Back(end,flight,detail,hard);
+            string text=DutyWords.Back(end,detail,m==null?null:m.View,run.Plan,run.Ship,run.Duty.Ended,paused);
             run.Say(text);
             if(end!="pilot_stop" && end!="pilot_exit")Awaken(text);
         }
