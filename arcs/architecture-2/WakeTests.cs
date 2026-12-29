@@ -296,6 +296,13 @@ namespace EveOS
             fast.Unit=WarpSpeed.Scale.Metres;fast.Mps=900;fast.Look(0,3);fast.Mps=1400;
             wrong=Expect(fast.Look(0,9),Free);
             if(wrong!=null)return "own drive: "+wrong;
+            // The number at the end is never read. The end is told late, and not twice.
+            var mute=new Story().Look(0,4).Warp(1,v=>0,900);
+            mute.Unit=WarpSpeed.Scale.Metres;mute.Mps=null;
+            wrong=Expect(mute.Look(0,6));
+            if(wrong!=null)return "unread number, too early: "+wrong;
+            wrong=Expect(mute.Look(0,30),Free);
+            if(wrong!=null || mute.Rule.Warping)return "unread number: "+wrong;
             // EVE was behind another window when it ended.
             var away=new Story().Look(0,4);
             away.Unit=WarpSpeed.Scale.Au;away.Mps=null;away.Look(0,4);
@@ -1026,8 +1033,15 @@ namespace EveOS
             return null;
         }
 
-        static int Off(Color a,Color b){return Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));}
-        // Cutting out the two areas gives the pixels of the whole scaled picture.
+        // The largest difference of a cut from the whole picture, over every pixel of part.
+        static int Worst(Bitmap cut,Rectangle part,byte[] whole,Point origin){
+            var c=Bytes(cut);
+            int worst=0;
+            for(int y=part.Top;y<part.Bottom;y++)for(int x=part.Left;x<part.Right;x++)for(int k=0;k<3;k++)
+                worst=Math.Max(worst,Math.Abs(c[(y*cut.Width+x)*4+k]-whole[((origin.Y+y)*1920+origin.X+x)*4+k]));
+            return worst;
+        }
+        // Every cut of the watcher gives the pixels of the whole scaled picture.
         static string Areas(){
             var size=new Size(2400,1261);
             using(var native=new Bitmap(size.Width,size.Height,PixelFormat.Format32bppRgb)){
@@ -1037,19 +1051,15 @@ namespace EveOS
                 random.NextBytes(bytes);
                 Marshal.Copy(bytes,0,data.Scan0,bytes.Length);
                 native.UnlockBits(data);
-                using(var whole=EveWindow.ScaleClient(native,1920,1008))
+                byte[] whole;
+                using(var scaled=EveWindow.ScaleClient((Bitmap)native.Clone(),1920,1008))whole=Bytes(scaled);
                 foreach(bool ship in new[]{false,true})using(var s=EveWindow.WakeAreas(native,ship)){
                     var hud=HugePanelReader.ShipArea;
                     if(s.Panel.Size!=WakeWatch.PanelArea.Size || s.Ship.Size!=hud.Size)return "size";
-                    int panel=0,speed=0;
-                    for(int i=0;i<4000;i++){
-                        int x=random.Next(s.Panel.Width),y=random.Next(s.Panel.Height);
-                        panel=Math.Max(panel,Off(s.Panel.GetPixel(x,y),whole.GetPixel(WakeWatch.PanelArea.X+x,WakeWatch.PanelArea.Y+y)));
-                        x=random.Next(ship?hud.Width:140);y=ship?random.Next(hud.Height):330+random.Next(60);
-                        speed=Math.Max(speed,Off(s.Ship.GetPixel(x,y),whole.GetPixel(hud.X+x,hud.Y+y)));
-                    }
+                    int panel=Worst(s.Panel,new Rectangle(Point.Empty,s.Panel.Size),whole,WakeWatch.PanelArea.Location),
+                        seen=Worst(s.Ship,ship?new Rectangle(Point.Empty,hud.Size):new Rectangle(0,330,140,60),whole,hud.Location);
                     // One step of 255 is the rounding of GDI+ away from the edge.
-                    if(panel!=0 || speed>1)return size+" panel "+panel+" speed "+speed;
+                    if(panel!=0 || seen>1)return size+(ship?" on duty":"")+" panel "+panel+", ship "+seen;
                 }
             }
             return null;
