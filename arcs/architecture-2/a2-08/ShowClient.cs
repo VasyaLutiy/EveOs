@@ -183,9 +183,9 @@ namespace EveOS
             foreach(var f in Shown){
                 string look=Now>=f.Goes?"686":Now<f.Comes+SwiftMs?"673":!Out(f)?"676":"678";
                 using(var row=(Bitmap)strips[look].Clone()){
-                    // Another name: the same letters in another order.
+                    // Another name: the same letters in another order, eight of them.
                     if(f.Who>0)using(var r=Graphics.FromImage(row))for(int part=0;part<4;part++)
-                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
+                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part*(f.Who/4%2==0?1:3)+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
                     int y=firstRow+(int)(i*19.185)-9;
                     Paint(g,row,new Rectangle(0,0,544,19),new Point(1376,y),row.GetPixel(300,1),f.Paint);
                     if(look=="678"){
