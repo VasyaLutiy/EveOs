@@ -38,6 +38,9 @@ namespace EveOS
         internal void HidePressKeys(){session.ShowPressKeys=false;}
         // For the caller of the next modified click. Null switches it off.
         internal void UnderKey(Action<System.Drawing.Bitmap> look){session.UnderKey=look;}
+        // The caller settles each press itself, see OpenPresses.
+        internal void Swift(bool on){session.Swift=on;}
+        internal OpenPresses Presses {get{return session.Presses;} set{session.Presses=value;}}
         internal bool Failed { get { return session.Halted || session.ReleaseFailed; } }
         internal bool LostControl { get { return session.LostControl; } }
 #if DIRECT_PILOT

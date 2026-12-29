@@ -454,7 +454,7 @@ namespace EveOS
             "pointer_moved control_lost profile_geometry_mismatch restart_session send_input_failed stale_cursor stale_frame target_not_in_output "+
             "target_not_in_source too_many_pixels uncalibrated_profile unexpected_field unknown_profile unknown_tool unsupported_click_modifier "+
             "unsupported_key wheel_disabled wrong_foreground_client wrong_process wrong_session modifier_requires_left_click "+
-            "ui_not_ready module_profile_unrecognized module_slot_unbound verify_module_binding module_state_uncertain module_observation_changed module_cycle_ending invalid_module invalid_desired "+
+            "ui_not_ready module_profile_unrecognized module_slot_unbound verify_module_binding module_state_uncertain module_observation_changed module_cycle_ending module_press_open invalid_module invalid_desired "+
             "invalid_name invalid_profile invalid_x invalid_y invalid_toX invalid_toY invalid_holdMs invalid_durationMs invalid_dragMs invalid_burst invalid_fps "+
             "invalid_modifierLeadMs invalid_modifierTailMs modifier_required "+
             "focus_unavailable no_matching_window ambiguous_client unknown_shortcut unbound_shortcut incomplete_target shortcut_press_only invalid_command "+

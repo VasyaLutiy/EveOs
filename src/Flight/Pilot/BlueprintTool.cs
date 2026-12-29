@@ -322,7 +322,7 @@ namespace EveOS
                         using(var owner=open()){
                             owner.Marker=line=>files.Line(new {type="control",utc=ChaseWriter.Stamp(DateTime.UtcNow),line});
                             Device eyes=session.MouseSimulation?session.ScanDevice:new EveWindow(pid){PanicChord=true};
-                            flight=new BlueprintFlight(run.Plan,run.Ship,eyes,owner,()=>{var c=grant(owner);c.Drones(this);return c;},files,
+                            flight=new BlueprintFlight(run.Plan,run.Ship,eyes,owner,()=>{var c=grant(owner);c.Drones(this);c.Presses=session.Presses;return c;},files,
                                 run.Say,session.MouseSimulation?(Action<bool>)(on=>{}):BlueprintFlight.Tones){Piloted=true,LimitMs=run.LimitMs};
                             flight.Serve=c=>FightServe(run,flight,c);
                             flight.Glance=()=>Table(eyes);

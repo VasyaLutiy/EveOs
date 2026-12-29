@@ -79,6 +79,10 @@ namespace EveOS
         volatile PilotChannel channel;
         CardManeuver order;
         Rule ordering;
+        // Keys that went down and whose module was not seen to obey yet. A pause does
+        // not settle them, nor does another target.
+        sealed class OpenPress {internal Rule Rule;internal PressWatch Watch;internal long At;}
+        readonly Dictionary<Module,OpenPress> pressed=new Dictionary<Module,OpenPress>();
         // Why the hands are off. The first reason stays.
         string halt,quit;
         // Whether this run has given an order of its own, whether the screen has
@@ -345,6 +349,7 @@ namespace EveOS
                         // Its full shield is not that of the ship.
                         if(vessel.Gone){look.Capsule=true;look.ShieldPct=look.CapacitorPct=null;look.ShieldIssue=look.CapacitorIssue="capsule";}
                     }
+                    Settle(look,shot.At);
                     if(ambush!=null)look.Seen=Ambushed(shot,look);
                     var view=sight.Observe(look);
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
@@ -430,6 +435,7 @@ namespace EveOS
                         continue;
                     }
                     view.Readings.NoHands=wait??(order!=null?"gesture_running":null);
+                    Hold(view.Readings);
                     var made=table.Step(view.Readings,state);
                     state=made.Next;
                     foreach(var o in made.Outcomes)Report.Outcome(o);
@@ -616,24 +622,50 @@ namespace EveOS
             // The mouse stays where it is. Moving it ends the press as well.
             Begun(()=>{
                 channel.CombatSource(0,()=>0);
+                channel.Swift(Piloted);
                 // The key works on whoever is active when it goes down, and proving
                 // the module takes a second. In an ambush only one card may be that.
                 if(ambush!=null && rule.Act==Act.ModuleOn && rule.Module!=Module.Propulsion)channel.UnderKey(Aimed);
                 try{reply=Reply(channel.Call("press_key",new Map{{"sessionId",channel.SessionId},{"sourceFrameId",shot.Frame},
                     {"operationId","show-key-"+ ++requests},{"module",Key(rule.Module.Value,ship)},
                     {"desired",rule.Act==Act.ModuleOn?"active":"inactive"},{"uiReady",true}}));}
-                finally{channel.CombatSource(0,null);channel.UnderKey(null);}
+                finally{channel.CombatSource(0,null);channel.UnderKey(null);channel.Swift(false);}
             },ref sent);
             if(sent)Gestures++;
+            if(sent && Piloted){
+                long up=clock.ElapsedMilliseconds;
+                pressed[rule.Module.Value]=new OpenPress{Rule=rule,At=up,Watch=new PressWatch(rule.Act==Act.ModuleOn,up)};
+            }
             long took=clock.ElapsedMilliseconds-lastAt;
             string status=reply.Get("status") as string,reason=reply.Get("reason") as string;
             if(!sent && status!="already_satisfied")Undone(rule);
             string word=!sent?status=="already_satisfied"?"уже так, не нажимал":"не нажато: "+ShowWords.End(reason??status):
-                status=="confirmed"?"нажато, HUD подтвердил":"нажато, HUD пока не подтвердил";
+                status=="sent"?"нажато":status=="confirmed"?"нажато, HUD подтвердил":"нажато, HUD пока не подтвердил";
             say(Stamp()+"  "+BlueprintWords.Action(rule,plan,ship)+" · "+word);
             Report.Act(rule,lastAt,view,word+", вместе с проверкой "+ShowWords.Seconds(took));
             files.Line(new {type="press",utc=ChaseWriter.Stamp(DateTime.UtcNow),rule=rule.Id,target=view.Readings.Subject,ms=took,reply});
             if(Operator(reason))Halt("operator_mouse");
+        }
+        // Each press is settled by the pictures of its own slot and by nothing else.
+        void Settle(BlueprintSight.Look look,long at){
+            foreach(var m in pressed.Keys.ToArray()){
+                var p=pressed[m];
+                bool? on;
+                if(!look.On.TryGetValue(m,out on))on=null;
+                string end=look.Capsule?"ship_lost":p.Watch.Observe(on,at);
+                if(end==null)continue;
+                pressed.Remove(m);
+                channel.Presses.Settle(BlueprintSight.Slot(ship,m));
+                files.Line(new {type="press_end",utc=ChaseWriter.Stamp(DateTime.UtcNow),rule=p.Rule.Id,module=Blueprint.Code(m),result=end,afterMs=at-p.At});
+                if(end=="no_effect")say(Stamp()+"  "+BlueprintWords.Action(p.Rule,plan,ship)+" · не сработало, на HUD без изменений");
+            }
+        }
+        // The key would undo what the first one has begun.
+        void Hold(RuleTable.Readings r){
+            if(pressed.Count==0)return;
+            var no=r.Blocked==null?new Dictionary<string,string>():new Dictionary<string,string>(r.Blocked);
+            foreach(var rule in plan.Rules.Where(x=>x.Module.HasValue && pressed.ContainsKey(x.Module.Value)))no[rule.Action]="press_open";
+            r.Blocked=no;
         }
         // Where the mouse may not rest: under it the client explains things with a
         // tooltip, and that hides the captions, numbers and icons the reader needs.
@@ -818,7 +850,7 @@ namespace EveOS
             {"card_covered","карточка закрыта"},{"card_gone","карточки больше нет"},{"late_frame","кадр устарел"},{"mouse_moving","мышь не стоит на месте"},{"mode_unread","подпись приказа не читается"},
             {"active_unknown","не видно, какая карточка активна"},{"distance_unread","дистанция на карточке не читается"},{"expired_frame","кадр устарел"},{"ship_unseen","на HUD не видно ни одного модуля"},
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},
-            {"other_ship","чертёж не от этого корабля, модули стоят другие"},{"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"}};
+            {"other_ship","чертёж не от этого корабля, модули стоят другие"},{"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"},{"module_press_open","клавиша этого модуля уже нажата"}};
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"not_active","окно EVE впереди"},{"mouse_outside","мышь внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
             {"operator_key","отпусти Esc"},{"still","мышь две секунды неподвижна"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","захваченная цель, её карточка активна"},
