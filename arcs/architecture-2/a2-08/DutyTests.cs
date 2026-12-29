@@ -142,6 +142,30 @@ namespace EveOS
                 return Over(b,Heard(b,Took).Length==0 && b.Client.Sent==""?null:"taken");
             }
         }
+        // The ship circles something by the pilot's order. The duty lets it, whoever is
+        // not to be fought comes and goes. The fight breaks the orbit, nobody restores it.
+        static string Circles(){
+            using(var b=Post(null,null,false)){
+                b.Client.Around="W";
+                b.Client.Npc(8000);
+                var r=b.Fight("duty","requestId","one","blueprint","group","durationSec",60);
+                if((string)r.Get("state")!="accepted")return Json.Encode(r);
+                if(!Ready(b))return Over(b,"never watches");
+                var mouse=b.Client.Panel.Cursor;
+                b.Client.Comes(ShowClient.Blue,100,9000);
+                Thread.Sleep(10000);
+                if(b.Client.Around!="W" || b.Sent!=0 || b.Client.Sent!="" || b.Client.Panel.Cursor!=mouse || Heard(b,Took).Length!=0)return Over(b,"the duty has a hand on the ship");
+                var f=b.Client.Comes(ShowClient.Red,100);
+                if(!b.Until(()=>b.Client.Around==null,20000))return Over(b,"no order in the fight");
+                Console.WriteLine("  10 s of orbit without input, then "+b.Client.Sent);
+                Thread.Sleep(2000);
+                b.Client.Leave(f);
+                if(!Gives(b,1,15000))return Over(b,"never given back");
+                string sent=b.Client.Sent;
+                Thread.Sleep(4000);
+                return Over(b,b.Client.Sent==sent && b.Client.Around==null?null:"an order after the fight");
+            }
+        }
         // One too many, before the ship is taken and after it.
         static string Crowd(bool after){
             using(var b=Post(Trap(null,20000,1))){
@@ -506,6 +530,7 @@ namespace EveOS
             run("107 for whom the ship is taken",Whom);
             run("108 one stands there, another arrives",Bystander);
             run("109 the same, and the key of the pilot works",()=>Halfway(true));
+            run("116 an orbit of the pilot runs on under the duty",Circles);
         }
     }
 }
