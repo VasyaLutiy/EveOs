@@ -67,6 +67,7 @@ namespace EveOS
                 Console.WriteLine("  first → second "+(at[1]-at[0])+" ms, → third "+(at[2]-at[0])+" ms; "+Told(b)+"; "+b.Client.Sent);
                 if(tackle.Any(k=>b.Client.At(k).Length!=1) || Shots(b).Length!=1)return Stop(b,"not each once");
                 if(Ends(b).Length!=3 || Ends(b).Any(x=>(string)x["result"]!="confirmed"))return Stop(b,"not each confirmed once");
+                if(Refusals(b).Contains("module_press_open"))return Stop(b,"a rule asks for it again");
                 return Stop(b,secondMs>0 && at[1]-at[0]>=secondMs?"waits for the first":null);
             }
         }
@@ -94,7 +95,7 @@ namespace EveOS
             using(var b=Gun()){
                 b.Client.Dead="2";
                 int times=0;
-                if(hand)b.Client.Pressed=what=>{if(what=="Alt+F2" && Interlocked.Increment(ref times)==1)Later(60,()=>b.Client.Panel.Hand(1100,420));};
+                if(hand)b.Client.Pressed=what=>{if(what=="Alt+F2" && Interlocked.Increment(ref times)==1)Later(15,()=>b.Client.Panel.Hand(1100,420));};
                 string bad=Start(b);
                 if(bad!=null)return Stop(b,bad);
                 b.Client.Stands(ShowClient.Red,7000);
