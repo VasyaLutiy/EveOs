@@ -80,6 +80,17 @@ namespace EveOS {
         string enemyTab;
         double? slowest;
         readonly List<KeyValuePair<long,double>> speeds=new List<KeyValuePair<long,double>>();
+        // The table of pilots counts pilots, every other one the icons of NPCs. What was
+        // told on one kind says nothing about the other (#172), so each keeps its own
+        // memory while the other is open. Strange: another table was open since, so the
+        // pilots are asked by name whether they are the same. Pictures in a row with
+        // somebody else, null when nobody asks.
+        bool onPilots;
+        readonly Memory pilotsTold=new Memory(),iconsTold=new Memory();
+        int? strange;
+        sealed class Memory {internal bool Present,Unsure;}
+        // The names on the last pictures of the table of pilots.
+        readonly List<KeyValuePair<long,double[][]>> names=new List<KeyValuePair<long,double[][]>>();
 
         // Somebody else looked after the ship. What is on the screen afterwards
         // is no news.
@@ -89,11 +100,39 @@ namespace EveOS {
             streak=empties=fast=steady=0;
             emptyAt=blindAt=endedAt=metresAt=null;slowest=null;enemyTab=null;
             speeds.Clear();
+            onPilots=false;Leave(pilotsTold);Leave(iconsTold);
+        }
+        // The place is another one. What the open table shows is seen anyway.
+        void Leave(Memory of){
+            of.Present=of.Unsure=false;
+            if(of==pilotsTold){strange=null;names.Clear();}
+        }
+        // Another kind of table is open.
+        void Turn(bool to){
+            if(to==onPilots)return;
+            var old=onPilots?pilotsTold:iconsTold;
+            old.Present=Present;old.Unsure=unsure;
+            onPilots=to;streak=empties=0;emptyAt=null;
+            if(to){Present=pilotsTold.Present;unsure=pilotsTold.Unsure;strange=Present?0:(int?)null;}
+            // Told as pilots and seen there by the icon: no news either.
+            else if(!Present){Present=iconsTold.Present;unsure=iconsTold.Unsure;}
+        }
+        // Whether the pilots on the list are those that were told. Null: ask the next picture.
+        bool? Same(Look o){
+            var rows=o.Pilots.Where(r=>(o.Unsure || r.Enemy) && r.Name!=null).Select(r=>r.Name).ToArray();
+            bool other=strange.HasValue && rows.Any(x=>!names.Any(n=>n.Value.Any(y=>HugePanelReader.NameAlike(y,x)>=PilotTracks.SameName)));
+            if(other && ++strange<2)return null;
+            if(other)names.Clear();
+            strange=null;
+            names.RemoveAll(n=>o.At-n.Key>EmptyMs);
+            names.Add(new KeyValuePair<long,double[][]>(o.At,rows));
+            return !other;
         }
         internal Event Observe(Look o){
             Notes.Clear();
             Close=false;
             if(o.Enemies!=null)explained=false;
+            if(o.Blank && onPilots && Present)strange=strange??0;
             bool ended=FollowWarp(o);
             if(ended)endedAt=o.At;
             Blind(o);
@@ -112,11 +151,12 @@ namespace EveOS {
             blindAt=blindAt??o.At;
             if(o.At-blindAt<BlindMs || !started)return;
             if(Present || Warping)Notes.Add("screen_gone");
-            Present=Warping=false;streak=empties=0;emptyAt=null;endedAt=null;speeds.Clear();
+            Present=Warping=false;streak=empties=0;emptyAt=null;endedAt=null;speeds.Clear();Leave(pilotsTold);Leave(iconsTold);
         }
         Event FollowEnemies(Look o){
             var p=o.Enemies;
             if(p==null)return null;
+            Turn(o.Pilots!=null);
             if(p.Seen==0){
                 streak=0;empties++;
                 if(!started){started=true;Notes.Add("baseline_empty");return null;}
@@ -126,9 +166,16 @@ namespace EveOS {
                 emptyAt=emptyAt??o.At;
                 // In warp the place is left behind, two pictures are enough.
                 if(o.At-emptyAt<EmptyMs && !(Warping && empties>=2))return null;
-                Present=false;emptyAt=null;
+                Present=false;emptyAt=null;strange=null;
+                if(onPilots)names.Clear();
                 Notes.Add("list_empty");
                 return null;
+            }
+            if(onPilots){
+                bool? same=Same(o);
+                // One picture may be misread.
+                if(!same.HasValue){Close=true;return null;}
+                if(same==false && Present){Present=false;streak=1;Notes.Add("other_pilots");}
             }
             // Somebody of an unknown side was there, now there is an enemy.
             if(unsure && !o.Unsure){Present=false;streak=0;}
@@ -174,7 +221,7 @@ namespace EveOS {
             speedAt=o.At;
             metresAt=metres?metresAt??o.At:(long?)null;
             fast=s.Unit==WarpSpeed.Scale.Au || !metres && s.Mps>=WarpMps?fast+1:0;
-            if(fast>=2 && !Warping){Warping=true;slowest=null;Notes.Add("warp");}
+            if(fast>=2 && !Warping){Warping=true;slowest=null;Notes.Add("warp");Leave(onPilots?iconsTold:pilotsTold);}
             if(!Warping)return false;
             if(s.Mps.HasValue && s.Mps>0){
                 if(speeds.Count>0 && s.Mps>speeds.Last().Value)speeds.Clear();
