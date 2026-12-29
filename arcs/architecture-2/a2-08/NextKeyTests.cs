@@ -72,6 +72,25 @@ namespace EveOS
             }
         }
         static void Later(int ms,Action what){new Thread(()=>{Thread.Sleep(ms);what();}){IsBackground=true}.Start();}
+        // Another card is made active while the first key is still open: the rules begin
+        // anew for that target, the module does not.
+        static string Turned(){
+            var m=Json.Parse(Trap()).AsMap();
+            m.Remove("ambush");
+            using(var b=new PilotBench(record,Json.Encode(m),ship,true,null,new[]{7000.0,6500})){
+                b.Client.CaptureMs=60;b.Client.LagMs=3500;
+                int times=0;
+                b.Client.Pressed=what=>{if(what=="Alt+F2" && Interlocked.Increment(ref times)==1)b.Client.Choose(b.Client.Slots[1]);};
+                var r=b.Fight("start","requestId","one","blueprint","group","durationSec",60);
+                if((string)r.Get("state")!="accepted")return Json.Encode(r);
+                if(!b.Until(()=>b.Client.At("Alt+F2").Length>0,30000))return Stop(b,"no scrambler");
+                if(!b.Until(()=>Ends(b).Any(x=>(string)x["module"]=="scrambler"),30000))return Stop(b,"not settled");
+                Thread.Sleep(3000);
+                Console.WriteLine("  "+Told(b)+"; "+b.Client.Sent+"; refused: "+String.Join(" ",Refusals(b))+"; target "+b.Status()["target"]);
+                if(!Equals(b.Status()["target"],2))return Stop(b,"no other target");
+                return Stop(b,b.Client.At("Alt+F2").Length!=1?"pressed twice":Refusals(b).Contains("module_press_open")?"a rule asks for it again":null);
+            }
+        }
         // One module does nothing at all.
         static string Useless(){
             using(var b=Gun()){
