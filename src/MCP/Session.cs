@@ -203,6 +203,12 @@ namespace EveOS
         internal bool ReflexInput { get; set; }
         // One look at the client while the key of a modified click is held.
         internal Action<Bitmap> UnderKey { get; set; }
+#if DSCAN
+        // Shared by the sessions of one pilot. Swift: the caller proves the module on
+        // its own pictures, the key is not waited for.
+        internal OpenPresses Presses=new OpenPresses();
+        internal bool Swift { get; set; }
+#endif
         static readonly Point[] AwayOffsets={new Point(0,48),new Point(0,-48),new Point(48,0),new Point(-48,0)};
         // The client stops sorting Overview while the cursor is over the table.
         // Tabs, headings and rows of the fixed 1920x1008 layout. The title bar is
@@ -472,6 +478,7 @@ namespace EveOS
 #if DSCAN
                     if(variant!=null && Bindings.Keyboard!=null)
                         module=Bindings.Keyboard.Prepare(ref args,variant,keyboardSource,trace==null?null:trace.Fields);
+                    if(module!=null && Presses.Blocks(module.Slot))throw new InvalidOperationException("module_press_open");
 #endif
                     press=bookmark?new KeyPress(args,device):new KeyPress(args,Bindings);
                     targetWait=args.Num("waitAfterMs",0,PointerMotion.MaxWaitMs,bookmark?250:KeyPress.DefaultWaitMs);
@@ -619,11 +626,25 @@ namespace EveOS
                         inputCompleted=press.InputCompleted;visualStatus="not_checked";
                         return series;
                     }
-                    press.Run(device,pointer,targetX,targetY,token);
 #if DSCAN
+                    // Open before the key goes down: a hand may end this call right after it.
+                    bool open=Swift && module!=null && module.Verification!=null;
+                    if(open)Presses.Open(module.Slot,module.Desired);
+                    try{press.Run(device,pointer,targetX,targetY,token);}
+                    finally{if(open && !press.Attempted)Presses.Settle(module.Slot);}
                     if(module!=null && module.Verification!=null)releasedAt=clock.ElapsedMilliseconds;
+#else
+                    press.Run(device,pointer,targetX,targetY,token);
 #endif
                     inputCompleted=press.InputCompleted;
+#if DSCAN
+                    if(open){
+                        press.VerifyReleased(device);
+                        visualStatus="not_checked";
+                        if(trace!=null)trace.Fields["moduleResult"]="sent";
+                        return module.Reply(Id,op,sourceFrame,"sent","unknown",press.Events,0,clock.ElapsedMilliseconds-start);
+                    }
+#endif
                     if (trace!=null) trace.Waiting();
                     waited=pointer.WaitAt(targetX,targetY,targetWait,token);
                 }

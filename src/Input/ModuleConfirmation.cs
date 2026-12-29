@@ -131,5 +131,46 @@ namespace EveOS
             fields[prefix+"Result"]=outcome??"interrupted";
         }
     }
+    // Keys of modules that went down and were not proven on the spot (#165). The
+    // reflex goes on to the next module and proves each on its ordinary pictures.
+    // A key switches a module on and off alike, so until its press is settled
+    // nobody presses that slot again, neither the reflex nor the pilot.
+    sealed class OpenPresses
+    {
+        static readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
+        sealed class Press {internal string Desired;internal long At;}
+        readonly Dictionary<string,Press> slots=new Dictionary<string,Press>();
+        internal void Open(string slot,string desired){lock(slots)slots[slot]=new Press{Desired=desired,At=clock.ElapsedMilliseconds};}
+        internal void Settle(string slot){lock(slots)slots.Remove(slot);}
+        // Past the limit the effect would be on the screen. Whoever comes then has
+        // to see the slot at rest in a series of its own, as before every key.
+        internal bool Blocks(string slot){
+            lock(slots){
+                Press p;
+                return slots.TryGetValue(slot,out p) && clock.ElapsedMilliseconds-p.At<PressWatch.Limit(p.Desired=="active");
+            }
+        }
+    }
+    // One of them, on the pictures that were taken after the key came up.
+    sealed class PressWatch
+    {
+        internal static int Limit(bool on){return on?ModuleConfirmation.OnMs:ModuleConfirmation.OffMs;}
+        readonly bool goal;
+        readonly long since;
+        bool? last;
+        long first;
+        int same;
+        internal PressWatch(bool on,long releasedAt){goal=on;since=releasedAt;}
+        // Null while it is open. What cannot be read proves nothing and ends the
+        // series. A module at rest is not proof before its time is over.
+        internal string Observe(bool? on,long at){
+            if(at<=since)return null;
+            if(on!=last){last=on;same=0;}
+            if(!on.HasValue)return null;
+            if(same++==0)first=at;
+            if(same<2 || at-first<(on.Value?200:600))return null;
+            return on==goal?"confirmed":at-since>=Limit(goal)?"no_effect":null;
+        }
+    }
 }
 #endif
