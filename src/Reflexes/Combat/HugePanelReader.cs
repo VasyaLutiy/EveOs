@@ -630,7 +630,11 @@ namespace EveOS {
         // is for whoever acts on it. This one reads the digits, by two banks
         // that must agree, and no gap may hide a lost one. The caption itself
         // has shown 0, 2, 3, 5 and 7 so far, the others are known from the
-        // speed and from Overview in the same font.
+        // speed and from Overview in the same font. The client centres the line, so
+        // with every other name it stands at another fraction of a pixel, and there
+        // the strokes are smeared over two of ours (#164). Then a picture moved by a
+        // part of a pixel can be read. All of them have to tell the same number.
+        static readonly double[] captionShifts={0,.25,.5,.75};
         static int? CaptionRange(Raster b){
             var l=labels.Value;
             int line=0;
@@ -639,19 +643,40 @@ namespace EveOS {
             if(line==0 || binding.Value==null)return null;
             int? agreed=null;
             int votes=0;
-            foreach(int threshold in new[]{50,60,70,80}){
-                int? m=CaptionNumber(b,Split(b,60,line-9,460,18,0,threshold),line);
-                if(!m.HasValue)continue;
-                if(agreed.HasValue && agreed!=m)return null;
-                agreed=m;votes++;
+            foreach(double shift in captionShifts){
+                int at=line;
+                var c=shift==0?b:MovedLine(b,shift,ref at);
+                foreach(int threshold in new[]{50,60,70,80}){
+                    int? m=CaptionNumber(c,Split(c,60,at-9,460,18,0,threshold),at);
+                    if(!m.HasValue)continue;
+                    if(agreed.HasValue && agreed!=m)return null;
+                    agreed=m;votes++;
+                }
             }
             return votes>=2?agreed:null;
         }
+        // One line of text moved to the left by a part of a pixel. line: where it
+        // stands in the new picture.
+        static Raster MovedLine(Raster b,double part,ref int line){
+            const int half=20;
+            var c=new Raster(b.w,2*half);
+            for(int y=0;y<c.h;y++)for(int x=0;x+1<b.w;x++){
+                int g=(int)Math.Round((1-part)*b.G(x,y+line-half)+part*b.G(x+1,y+line-half));
+                c.p[y*c.w+x]=g<<16|g<<8|g;
+            }
+            line=half;
+            return c;
+        }
+        // The last dash with a gap on both sides stands between name and range.
+        static int Dash(List<Glyph> run,int line){
+            Func<int,int> gap=i=>run[i].x-run[i-1].x-run[i-1].w;
+            for(int i=run.Count-3;i>0;i--)
+                if(run[i].h<=3 && run[i].w>=4 && run[i].w<=7 && Math.Abs(run[i].y-line)<=2 && gap(i)>=5 && gap(i+1)>=6 && gap(i+1)<=12)return i;
+            return -1;
+        }
         static int? CaptionNumber(Raster b,List<Glyph> run,int line){
             Func<int,int> gap=i=>run[i].x-run[i-1].x-run[i-1].w;
-            int dash=-1;
-            for(int i=1;i+2<run.Count;i++)
-                if(run[i].h<=3 && run[i].w>=4 && run[i].w<=7 && Math.Abs(run[i].y-line)<=2 && gap(i)>=5 && gap(i+1)>=6 && gap(i+1)<=12)dash=i;
+            int dash=Dash(run,line);
             if(dash<0)return null;
             string text="";
             int comma=-1,at=dash+1;
