@@ -1018,6 +1018,7 @@ namespace EveOS
             run("163 the same, another one on his card before the order",()=>Swapped(false,true));
             run("164 no picture of the click shows the cards",()=>Vainly(false));
             run("165 his card shows neither a distance nor a name",()=>Vainly(true));
+            run("166 his card never shows a distance",Nameless);
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }

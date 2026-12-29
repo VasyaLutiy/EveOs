@@ -205,6 +205,19 @@ namespace EveOS
                 return bad??(line==null || line.Substring(0,line.IndexOf(" Правило ")).Contains("_")?"the report does not say why":null);
             }}finally{BlueprintFlight.Clicking=null;BlueprintFlight.Rows=null;}
         }
+        // His card never shows a distance, so nothing tells whose name stands on it.
+        static string Nameless(){
+            using(var b=Bench()){
+                b.Client.BlindCard=true;
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                var f=b.Client.Stands(ShowClient.Red,14000);
+                if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
+                Thread.Sleep(12000);
+                Console.WriteLine("  "+b.Client.Sent+" "+Json.Encode(State(b)));
+                return Stop(b,b.Client.At("W+card").Length==0?null:"ordered on a card nobody has proven");
+            }
+        }
         // From the first click on his card shows no distance, his row does (#176).
         static string Blank(){
             try{using(var b=Gun()){

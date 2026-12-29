@@ -314,7 +314,7 @@ namespace EveOS
         internal volatile string Around;
         internal void Elsewhere(){elsewhere=coasts=true;OwnMps=181;}
         internal string Dead="";
-        // One spoilt picture: "crowd", "blank" or "cards".
+        // One spoilt picture: "crowd", "card", "table", "blank" or "cards".
         internal string Spoil;
         long? mwd,scrambler,web,away,falling;
         int escapes;
@@ -513,6 +513,7 @@ namespace EveOS
                 if(HudHidden)g.FillRectangle(Brushes.DimGray,740,780,500,220);
                 if(Covered)g.FillRectangle(Brushes.Black,940,0,980,610);
                 if(spoil=="blank")g.Clear(Color.Black);
+                if(spoil=="table")g.FillRectangle(Brushes.Black,1376,141,544,469);
                 if(spoil=="cards")g.FillRectangle(Brushes.Black,1376,0,170,130);
             }
             return board;
@@ -554,6 +555,7 @@ namespace EveOS
                 if(f==Target && NamelessCard)g.FillRectangle(Brushes.Black,1420-88*s,80,95,28);
                 if(f==Target && BlindCard)g.FillRectangle(Brushes.Black,1420-88*s,108,95,32);
             }
+            if(spoil=="card")g.DrawImage(Strip("arcs/architecture-2/a2-08/ar-00/huge-hud/samples/cards/two-lines.png"),new Rectangle(1420-88*Slots.Count,0,95,140),392,0,95,140,GraphicsUnit.Pixel);
         }
         Bitmap Strip(string name){
             Bitmap b;
