@@ -73,9 +73,10 @@ namespace EveOS
         // The ship waits on an order of the very kind the blueprint gives. The caption
         // cannot tell the two apart. The first order may not wait for that, and there
         // is only one, however long the caption stays unclear.
-        static string Around(bool keep,bool trap){
-            using(var b=Bench(Kind(keep,trap))){
+        static string Around(bool keep,bool trap,bool blind=false){
+            try{using(var b=Bench(Kind(keep,trap))){
                 b.Client.Around=keep?"E":"W";
+                if(blind)BlueprintFlight.Clicking=()=>b.Client.BlindCard=true;
                 string bad=Start(b);
                 if(bad!=null)return bad;
                 var f=b.Client.Stands(ShowClient.Red,14000);
@@ -91,7 +92,7 @@ namespace EveOS
                 if(took>2500)return Stop(b,"the first order waits");
                 if(b.Client.At(key).Length!=1)return Stop(b,"ordered again");
                 return Stop(b,(string)b.Status()["orderOnTarget"]=="yes"?null:"not told as given");
-            }
+            }}finally{BlueprintFlight.Clicking=null;}
         }
         // While the click is being proven the caption names his type, a second later
         // a line of the grid runs through it and stays.

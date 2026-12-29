@@ -1012,6 +1012,12 @@ namespace EveOS
             run("138 the next enemy while a key is open",Followed);
             run("139 a drive that runs to the end of its cycle",Ends);
             DutyRuns(run);
+            run("160 his card shows no distance",Blank);
+            run("161 the same, his orbit is repeated",()=>Around(false,true,true));
+            run("162 the same, his distance is repeated",()=>Around(true,true,true));
+            run("163 the same, another one on his card before the order",()=>Swapped(false,true));
+            run("164 no picture of the click shows the cards",()=>Vainly(false));
+            run("165 his card shows neither a distance nor a name",()=>Vainly(true));
             Console.WriteLine(failed==0?"PASS ambush":"FAILED "+failed);
             return failed==0?0:1;
         }
