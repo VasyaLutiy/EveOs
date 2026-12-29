@@ -349,6 +349,7 @@ namespace EveOS
                 Thread.Sleep(7000);
                 Console.WriteLine("  "+Heard(b,Gave)[0]+"\r\n  "+Json.Encode(Duty(b)));
                 if((string)Duty(b)["state"]!="paused" || (string)Duty(b)["code"]!="focus_paused")return Over(b,"goes on without the pilot");
+                foreach(string t in new[]{Heard(b,Gave)[0],(string)Duty(b)["detail"]})if(!t.Contains("focus_game") || t.Contains("сам.") || t.Contains("Дежурство продолжается"))return Over(b,"the words of the pause");
                 b.Freed();
                 Console.WriteLine("  "+Json.Encode(b.Call("focus_game",new Map())));
                 return Over(b,b.Until(()=>(string)Duty(b)["state"]=="watching",7000)?null:"never goes on");
@@ -387,6 +388,30 @@ namespace EveOS
                 Thread.Sleep(3000);
                 return Over(b,told.Contains("ввод занят") && told.Contains("Дежурство снято") && !told.Contains("продолжается") &&
                     Heard(b,Took).Length==1 && b.Told.Count==2 && b.Client.Sent==""?null:"the message");
+            }
+        }
+        // Another window lies over the row when the click of the reflex goes out, or the
+        // window changes its size under a click of the pilot. Her session needs a restart
+        // after that, the duty may not say it goes on.
+        static string Shaded(bool fight){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                if(fight){
+                    b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new PointerFault(null,"point_obstructed","destination");};
+                    b.Client.Comes(ShowClient.Red,100);
+                }else{
+                    b.Client.Panel.OnVerify=()=>{throw new InvalidOperationException("focus_or_geometry_changed");};
+                    Console.WriteLine("  "+Click(b,0,"c1").Get("reason"));
+                    if(b.Until(()=>(string)Duty(b)["code"]=="focus_paused",200))return Over(b,"not the case of this test");
+                }
+                string part=fight?Gave:"снято";
+                if(!b.Until(()=>Heard(b,part).Length>0,9000))return Over(b,"never told");
+                Thread.Sleep(1500);
+                b.Client.Panel.OnVerify=null;
+                string told=Heard(b,part)[0];
+                Console.WriteLine("  "+told+"\r\n  "+Json.Encode(Duty(b)));
+                if((string)Duty(b)["state"]!="off" || (string)Duty(b)["code"]!="control_lost")return Over(b,"it says "+Duty(b)["state"]+" after a loss for good");
+                return Over(b,told.Contains("Дежурство снято") && told.Contains("перезапуск") && !told.Contains("продолжается") && Clicks(b)==0 && b.Told.Count==(fight?2:1)?null:"the message");
             }
         }
         static string Quit(string when){
@@ -596,6 +621,8 @@ namespace EveOS
             run("118 a single one behind the gate",()=>Camp(1));
             run("126 another program has the input channel",()=>Busy(true));
             run("127 another program has the input",()=>Busy(false));
+            run("128 another window over the click of the reflex",()=>Shaded(true));
+            run("129 another size under a click of the pilot",()=>Shaded(false));
         }
     }
 }
