@@ -7,7 +7,7 @@ namespace EveOS {
     // One who was seen to arrive, in warp or out of it (#156). For the duty between
     // two flights. Whoever stood there already is not among them.
     sealed class DutyArrival {
-        internal double[] Name;
+        internal double[] Name {get;set;}
         // In warp, and within the distance of the blueprint, on the last look.
         internal bool Inbound {get;set;} internal bool Inside {get;set;}
         // Was seen farther away since he arrived.
