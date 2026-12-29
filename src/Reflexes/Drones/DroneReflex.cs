@@ -228,7 +228,12 @@ namespace EveOS {
                         }
                     };
                     name="press_key";
-                }catch(Exception ex){session.NoteGuardFailure(ex.Message,source:"drone");return DroneFail(ex.Message,trace);}
+                }catch(Exception ex){
+                    // EVE not in front of the monitor is noted already, see PauseDrones. A
+                    // second note without that would be a loss for good.
+                    if(!(ex is FocusUnavailable))session.NoteGuardFailure(ex.Message,source:"drone");
+                    return DroneFail(ex.Message,trace);
+                }
             }
             if(droneGuard && (name=="shortcut" && Equals(args.Get("command"),"warp") ||
                 (name=="press_key" || name=="click") && session.Bindings.Combat.Commands.Contains("warp") &&
