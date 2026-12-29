@@ -735,13 +735,14 @@ namespace EveOS
         }
 
         // Whom the caption means, whatever is selected. Structures can be kept
-        // at range too, so with one of them on the list only the name tells.
+        // at range too, so with one of them on the list only the name tells. Nor does
+        // a list of pilots show the beacon the ship may be ordered to.
         void Name(Observation o,Track[] seen){
             if(seen==null || seen.Length==0)return;
             var named=seen.Where((t,i)=>o.Rows[i].InCaption==true).ToArray();
             Track one=null;
             if(named.Length==1 && o.Rows.All(r=>r.InCaption.HasValue))one=named[0];
-            else if(seen.Length==1 && o.Rows[0].Immobile!=true)one=seen[0];
+            else if(seen.Length==1 && o.Rows[0].Immobile!=true && !o.Rows[0].ShipName)one=seen[0];
             if(one!=null){addressee=one.Ref;return;}
             // Another name than the caption shows.
             if(named.Length>0 && addressee.HasValue &&

@@ -22,17 +22,22 @@ namespace EveOS {
         internal bool? Closer;
         // The picture of the name. It is never read, only compared.
         internal double[] Name;
+        // The words the caption may show for him: the type of his ship, or the name
+        // of the row when that is no pilot. As much of them as the columns show.
+        internal WordCell Type,Label;
         internal OurLock Lock;
         // Each colour once, as the pilot is told.
         internal static string Colours(IEnumerable<PilotRow> rows){return AttackProfile.Tell(rows.Where(r=>r.Colour!=null).Select(r=>r.Colour).Distinct());}
     }
+    // Ink lines the letters up from the left. Cut: the column had no room for more.
+    internal sealed class WordCell {internal double[] Ink;internal int Width;internal bool Cut;}
     // The table of pilots, #135: the one with the heading Militia. Rows takes the
     // columns of the known tabs as one piece and refuses it. Here every heading
     // is found on its own, and a column ends where the next one begins, so their
     // order and their widths may change. No input capability.
     static partial class HugePanelReader {
         // Left and right end of a word in the reference headings.
-        static readonly int[] distanceWord={34,80},nameWord={102,132},speedWord={329,365},radialWord={376,404},transversalWord={433,468};
+        static readonly int[] distanceWord={34,80},nameWord={102,132},typeWord={193,219},speedWord={329,365},radialWord={376,404},transversalWord={433,468};
         // "Militia" is not among the references: its ink, two hex digits a pixel.
         static readonly string[] militiaWord={
             "00000000000000000010030c050306000000000000060000000000000000",
@@ -66,7 +71,7 @@ namespace EveOS {
                 int n=w[1]-w[0];
                 return Enumerable.Range(0,n*WordLines).Select(i=>(double)Math.Max(0,h.Template.G(h.Left+w[0]+i%n,h.Row-25+i/n)-20)).ToArray();
             }).ToArray();
-            ink=new Dictionary<string,double[][]>{{"distance",cut(distanceWord)},{"name",cut(nameWord)},{"velocity",cut(speedWord)},{"radial",cut(radialWord)},{"transversal",cut(transversalWord)},
+            ink=new Dictionary<string,double[][]>{{"distance",cut(distanceWord)},{"name",cut(nameWord)},{"type",cut(typeWord)},{"velocity",cut(speedWord)},{"radial",cut(radialWord)},{"transversal",cut(transversalWord)},
                 {"militia",new[]{militiaWord.SelectMany(l=>Enumerable.Range(0,l.Length/2).Select(i=>(double)Convert.ToInt32(l.Substring(2*i,2),16))).ToArray()}}};
             return wordInk=ink;
         }
@@ -181,7 +186,7 @@ namespace EveOS {
                 if(militia<0 && name>=0 && Uncovered(b,first))layout=refs[0].At(first,best);
                 return null;
             }
-            Span transversal=column("transversal");
+            Span transversal=column("transversal"),type=column("type");
             lost=null;
             layout=refs[0].At(first,best);
             var attack=AttackProfile.Current;
@@ -205,7 +210,8 @@ namespace EveOS {
                 var v=ReadSpeed(b,speed,y,fill.G);
                 var r=ReadSpeed(b,radial,y,fill.G);
                 var t=transversal==null?new CellSpeed():ReadSpeed(b,transversal,y,fill.G);
-                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),Lock=LockMark(b,y,fill.B),
+                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),Type=type==null?null:ReadWord(b,type.Left-4,type.Right+ColumnGap-5,y,fill.G),
+                    Label=ReadWord(b,words[name].Left-4,words[name+1].Left-5,y,fill.G),Lock=LockMark(b,y,fill.B),
                     Contact=new OverviewContact{Row=y,Hostile=enemy,PlayerOutline=true,Distance=distance,Velocity=v.Value,Radial=r.Value,Transversal=t.Value,
                         // The highlight of the chosen row makes a painted one lighter.
                         Selected=chosen || colour==null && fill.B-fill.R>12 && fill.G-fill.R>8,
@@ -240,9 +246,86 @@ namespace EveOS {
 #endif
         // For whoever asks for enemies only. A pilot whose colour is not recognised
         // may be one, so without an attack colour the list is unread and not empty.
-        static OverviewContact[] PilotContacts(Bitmap panel,out Header layout){
+        // ship: with the caption of an order, else null.
+        static OverviewContact[] PilotContacts(Bitmap panel,Raster ship,out Header layout){
             var rows=PilotRows(panel,out layout);
-            return rows==null || rows.All(r=>!r.Enemy) && rows.Any(r=>r.Colour==null)?null:rows.Select(r=>r.Contact).ToArray();
+            if(rows==null || rows.All(r=>!r.Enemy) && rows.Any(r=>r.Colour==null))return null;
+            foreach(var r in rows)r.Contact.ShipName=true;
+            if(ship!=null)ShipInCaption(ship,rows);
+            return rows.Select(r=>r.Contact).ToArray();
+        }
+        // The caption shows the name of the ship. Until its pilot chooses another one
+        // that is its type, and the row shows the type, or the beginning of it (#164).
+        // So the caption means a row when it agrees with this one alone, whatever its
+        // colour. A name that agrees with none tells nothing about anybody.
+        static void ShipInCaption(Raster ship,PilotRow[] rows){
+            int line,left=CaptionName(ship,out line),right=0;
+            if(left==0)return;
+            foreach(int threshold in new[]{60,70,80,50}){
+                var run=Split(ship,60,line-9,460,18,0,threshold);
+                int dash=Dash(run,line);
+                if(dash<1)continue;
+                right=run[dash-1].x+run[dash-1].w;
+                break;
+            }
+            // Whoever cannot be read may be the one.
+            if(right<=left || rows.Any(r=>r.Type==null || r.Label==null))return;
+            var alike=rows.Select(r=>Math.Max(WordInCaption(ship,line,left,right,r.Type),WordInCaption(ship,line,left,right,r.Label))).ToArray();
+            int one=Array.FindIndex(alike,s=>s>=WordInSame);
+            if(one<0 || alike.Where((s,i)=>i!=one).Any(s=>s>WordInOther))return;
+            for(int i=0;i<rows.Length;i++)rows[i].Contact.InCaption=i==one;
+        }
+        const double WordInSame=.86,WordInOther=.80;
+        // The letters are as large as those of the names, see NamesInCaption. At
+        // least two thirds of a name have to be in sight: "Caldar" may be the
+        // beginning of a ship and of a beacon.
+        internal static double WordInCaption(Bitmap ship,WordCell type){
+            var b=new Raster(ship);
+            int line,left=CaptionName(b,out line);
+            var run=left==0?null:Split(b,60,line-9,460,18,0,60);
+            int dash=run==null?-1:Dash(run,line);
+            return dash<1?-1:WordInCaption(b,line,left,run[dash-1].x+run[dash-1].w,type);
+        }
+        static double WordInCaption(Raster ship,int line,int left,int right,WordCell type){
+            double width=(right-left)/NameScale;
+            if(width<type.Width-3 || width>(type.Cut?type.Width*1.5:type.Width+3))return 0;
+            int parts=Math.Max(1,type.Width/10);
+            double best=0;
+            var seen=new double[type.Ink.Length];
+            // The arm of a T is thinner than what CaptionName takes for a letter.
+            for(int across=-9;across<=4;across++)for(int down=-3;down<=2;down++){
+                for(int j=0;j<seen.Length;j++){
+                    double x=left+across*.5+(j%type.Width)*NameScale,y=line+down*.5+(j/type.Width-(NameHeight-1)/2.0)*NameScale;
+                    int px=(int)x,py=(int)y;
+                    x-=px;y-=py;
+                    seen[j]=(1-y)*((1-x)*ship.G(px,py)+x*ship.G(px+1,py))+y*((1-x)*ship.G(px,py+1)+x*ship.G(px+1,py+1));
+                }
+                double worst=1;
+                for(int part=0;part<parts && worst>best;part++){
+                    double sa=0,sb=0,aa=0,bb=0,ab=0;
+                    int n=0;
+                    for(int y=0;y<NameHeight;y++)for(int x=part*type.Width/parts;x<(part+1)*type.Width/parts;x++){
+                        double u=type.Ink[y*type.Width+x],v=seen[y*type.Width+x];
+                        n++;sa+=u;sb+=v;aa+=u*u;bb+=v*v;ab+=u*v;
+                    }
+                    double norm=(aa-sa*sa/n)*(bb-sb*sb/n);
+                    worst=Math.Min(worst,norm<1?0:(ab-sa*sb/n)/Math.Sqrt(norm));
+                }
+                best=Math.Max(best,worst);
+            }
+            return best;
+        }
+        // Null under a tooltip or without a word. The client leaves out the letters
+        // that find no room, it does not cut one in two.
+        static WordCell ReadWord(Raster b,int left,int right,int row,int fill){
+            if(!Even(b,left,right,row,fill))return null;
+            Func<int,bool> ink=x=>Enumerable.Range(row-6,12).Any(y=>b.G(x,y)-fill>=40);
+            var at=Enumerable.Range(left,right-left).Where(ink).ToArray();
+            if(at.Length==0)return null;
+            int width=at.Last()-at[0]+1;
+            const int letter=11;
+            return new WordCell{Width=width,Cut=at.Last()>=right-letter,
+                Ink=Enumerable.Range(0,width*NameHeight).Select(i=>(double)Math.Max(0,b.G(at[0]+i%width,row-NameHeight/2+i/width)-fill)).ToArray()};
         }
         // The corners are grey and half transparent, so they are read in blue, where
         // the red and the yellow corners of his own aim at us are dark, and so is

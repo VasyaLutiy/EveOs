@@ -25,6 +25,9 @@ namespace EveOS {
         internal bool? Immobile;
         // Its name stands under "Keeping at Range" or "Orbiting". Only read for them.
         internal bool? InCaption;
+        // On this tab the row names a pilot and the caption the ship. What does not
+        // agree there proves nothing: the pilot may have given the ship any name.
+        internal bool ShipName;
         internal byte[] TypeMark;
     }
 

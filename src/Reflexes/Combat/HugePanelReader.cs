@@ -388,15 +388,7 @@ namespace EveOS {
         const int NameWidth=72,NameHeight=14,NameParts=4;
         const double NameScale=1.25,NameSame=.86,NameOther=.80;
         static void NamesInCaption(Raster ship,Raster panel,OverviewContact[] rows){
-            int line=0;
-            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93) || labels.Value.nativeOrbit.Near(ship,182,top,1,2,.93))line=top+37;
-            // The first letter. A line of the tactical grid is thinner.
-            int left=0;
-            for(int x=60;line>0 && left==0 && x<300;x++){
-                int here=0,near=0;
-                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
-                if(here>=2 && near>=8)left=x;
-            }
+            int line,left=CaptionName(ship,out line);
             if(left==0)return;
             var hostile=rows.Where(r=>r.Hostile && r.Row+NameHeight/2<panel.h).ToArray();
             var name=new double[hostile.Length][];
@@ -420,6 +412,18 @@ namespace EveOS {
                 }
             }
             for(int i=0;i<name.Length;i++)hostile[i].InCaption=best[i]>=NameSame?true:best[i]<=NameOther && Legible(panel,hostile[i].Row)?false:(bool?)null;
+        }
+        // Where the name in the caption begins, 0 when there is none.
+        static int CaptionName(Raster ship,out int line){
+            line=0;
+            foreach(int top in new[]{38,58})if(labels.Value.nativeKeep.Near(ship,126,top,1,2,.93) || labels.Value.nativeOrbit.Near(ship,182,top,1,2,.93))line=top+37;
+            // The first letter. A line of the tactical grid is thinner.
+            for(int x=60;line>0 && x<300;x++){
+                int here=0,near=0;
+                for(int y=line-7;y<line+9;y++)for(int i=0;i<6;i++)if(ship.G(x+i,y)>=110){if(i==0)here++;else near++;}
+                if(here>=2 && near>=8)return x;
+            }
+            return 0;
         }
         // Under a tooltip the same name would look like another one. Every two
         // letters have to be bright, and the free line above them even. A short
@@ -1039,11 +1043,12 @@ namespace EveOS {
                 result.Caption=Caption(ship,result.Mode,result.Issue,out result.Stopping);
                 result.Contacts=Rows(panel,out result.SelectedKm,out result.ColumnShift,MotionReaderVersion,out result.Layout);
                 // Only for callers that never press by the older rules.
+                bool ordered=result.Mode=="E" || result.Mode=="W";
                 if(result.Contacts==null && observer){
-                    result.Contacts=PilotContacts(panel,out result.Layout);
+                    result.Contacts=PilotContacts(panel,ordered?new Raster(ship):null,out result.Layout);
                     if(result.Contacts!=null)result.SelectedKm=ReadInteger(Selected(new Raster(panel),0,result.Layout.Row));
                 }
-                if((result.Mode=="E" || result.Mode=="W") && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
+                else if(ordered && result.Contacts!=null)NamesInCaption(new Raster(ship),new Raster(panel),result.Contacts);
                 result.Evidence=ReadEvidence(panel,ship,result.Mode,result.SelectedKm,result.Contacts);
                 return result;
             }
