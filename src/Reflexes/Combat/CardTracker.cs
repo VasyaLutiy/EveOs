@@ -15,10 +15,13 @@ namespace EveOS
             internal TargetCard Card;
             internal int Distance;
             internal long ReadAt;
-            // From the last picture on which this card showed its own distance. A card
-            // without one may already be somebody else's (#176).
+            // From the last picture on which this card showed its own distance, null
+            // before that. A card without one may already be somebody else's (#176).
+            // Only where one card and one enemy are all there is, the first one will do.
             internal double[][] Name;
             internal int NameLines;
+            // The name is that of the first picture, see TargetCard.Sole.
+            internal bool Sole;
         }
         internal Track[] Tracks {get;private set;}
         // Cards on the last readable frame, with or without an identity.
@@ -42,13 +45,14 @@ namespace EveOS
                 return c.Distance.HasValue?Math.Abs(c.Distance.Value-t.Distance)<=StepM || known!=null && known(c):captured-t.ReadAt<=GapMs;
             });
             Tracks=cards.Select(c=>{
-                bool own=c.Distance.HasValue && !c.Lent;
                 var t=same?old.FirstOrDefault(o=>o.Card.Slot==c.Slot):null;
+                bool first=t==null && c.Sole,own=c.Distance.HasValue && !c.Lent || first;
                 // Never name a card before its first distance is read.
                 if(t==null && !c.Distance.HasValue)return null;
                 var n=new Track{Ref=t==null?++next:t.Ref,Card=c,
                     Distance=c.Distance??t.Distance,ReadAt=c.Distance.HasValue?captured:t.ReadAt,
-                    Name=t==null || own?c.Name:t.Name,NameLines=t==null || own?c.NameLines:t.NameLines};
+                    Name=own?c.Name:t==null?null:t.Name,NameLines=own?c.NameLines:t==null?0:t.NameLines,
+                    Sole=first || !own && t!=null && t.Sole};
                 return n;
             }).Where(t=>t!=null).ToArray();
         }

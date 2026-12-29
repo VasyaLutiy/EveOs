@@ -15,6 +15,8 @@ namespace EveOS {
         // The card itself shows no distance that can be read. This one is from the
         // row of the same ship, or on a quick picture of the cards there is none.
         internal bool Lent {get;set;}
+        // Lent while this is the only card and that the only enemy.
+        internal bool Sole {get;set;}
         internal bool Covered;
         // The three lines under the portrait, see CardName. The distance may be one of
         // them: the name is above it, NameLines tells how many. 0 without a distance.
@@ -129,6 +131,14 @@ namespace EveOS {
             return a!=null && b!=null && Enumerable.Range(0,Math.Max(1,lines)).All(i=>written(a[i]) && written(b[i]) && NameAlike(a[i],b[i])>=PilotTracks.SameName);
         }
         const int CardInk=110;
+        // Whether the only row that is or might be an enemy is there and selected, else
+        // why not. A table that cannot be read is not one row.
+        internal static string Alone(Bitmap panel){
+            int? km,dx;
+            HugeOverview.Header layout;
+            var rows=ShadowRows(panel,out km,out dx,MotionReaderVersion)??PilotContacts(panel,null,out layout);
+            return rows==null?"overview_unread":rows.Length!=1 || !rows[0].Selected || ChaseRule.Enemies(rows).Length!=1?"not_alone":null;
+        }
         // full is the 1920x1008 client. Null means the area cannot be read.
         internal static TargetCard[] ReadCards(Bitmap full){
             if(full.Width!=1920 || full.Height!=1008)return null;

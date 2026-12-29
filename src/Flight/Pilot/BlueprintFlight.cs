@@ -366,7 +366,11 @@ namespace EveOS
                         if(vessel.Gone){look.Capsule=true;look.ShieldPct=look.CapacitorPct=null;look.ShieldIssue=look.CapacitorIssue="capsule";}
                     }
                     Settle(look,shot.At);
-                    if(ambush!=null)look.Seen=Ambushed(shot,look);
+                    if(ambush!=null){
+                        // More pilots may come any moment, being alone proves nothing.
+                        foreach(var c in seen.Cards??new TargetCard[0])c.Sole=false;
+                        look.Seen=Ambushed(shot,look);
+                    }
                     var view=sight.Observe(look);
                     var active=seen.Cards==null || view.DistanceFrom!="overview"?null:seen.Cards.FirstOrDefault(c=>c.Active==true);
                     // The row is known to be this card's.
@@ -573,7 +577,7 @@ namespace EveOS
                 string no=Piloted && !vessel.Look(s.Ship)?"ship_unseen":ambush==null?null:ambush.Holds(now,()=>Table(s.Panel),s.At);
                 if(no!=null){order.Reacquire(no);Vain(no);return false;}
                 var at=Spot(s.Cursor);
-                bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
+                bool sent=Hands(()=>order.Click(s.Frame,s.At,now,cards,at,ambush!=null,s.Panel),(now??new TargetCard[0]).Select(c=>c.Portrait).ToArray());
                 // The gesture takes a while. Counted from the picture before this one,
                 // the next would come too late to know the card again.
                 cards.Observe(now,s.At,Known);
@@ -869,7 +873,8 @@ namespace EveOS
             {"input_host_busy","ввод занят другой программой EveOS. Закрой окно DirectPilot или Flight и запусти показ снова"},
             {"wrong_setting","в игре другая дистанция орбиты, не та, что в чертеже. Поставь её правой кнопкой по кнопке орбиты и запусти снова"},
             {"nobody_left","захватывать больше некого"},{"input_host_locked","ввод закрыт на замок после прошлой остановки"},
-            {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"other_card_name","дистанции на карточке нет, а имя другое или не читается"},{"cards_changed","карточки изменились"},
+            {"other_card_active","активна не его карточка"},{"other_card_distance","дистанция на карточке не сходится с его строкой"},{"other_card_name","дистанции на карточке нет, а имя другое или не читается"},
+            {"not_alone","дистанции на карточке нет, а в Overview не ровно один враг"},{"overview_unread","дистанции на карточке нет, а Overview не читается"},{"cards_changed","карточки изменились"},
             {"card_covered","карточка закрыта"},{"card_gone","карточки больше нет"},{"late_frame","кадр устарел"},{"mouse_moving","мышь не стоит на месте"},{"mode_unread","подпись приказа не читается"},
             {"active_unknown","не видно, какая карточка активна"},{"distance_unread","дистанция на карточке не читается"},{"expired_frame","кадр устарел"},{"ship_unseen","на HUD не видно ни одного модуля"},
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},
