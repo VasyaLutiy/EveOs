@@ -292,7 +292,7 @@ namespace EveOS
             bool over=hard || !Goes(end);
             if(over)Off(hard && Goes(end)?"control_lost":end);
             var some=flight==null?new DutyArrival[0]:flight.Arrived();
-            bool hands=end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost" || end=="waited_too_long";
+            bool hands=end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end==BlueprintFlight.Obstructed || end=="control_lost" || end=="waited_too_long";
             rule.Back(some,hands || end=="more_enemies");
             lock(sync){
                 flying=false;own=true;gone=0;readAt=Now;
@@ -305,7 +305,7 @@ namespace EveOS
         // Everything else ends the duty as well. Another program that holds the input
         // would refuse every take, and the duty would say that it watches.
         internal static bool Goes(string end){
-            return new[]{"nobody_left","more_enemies","time_over","operator_mouse","operator_button","operator_key","focus_lost","control_lost","capture_failed","waited_too_long"}.Contains(end);
+            return new[]{"nobody_left","more_enemies","time_over","operator_mouse","operator_button","operator_key","focus_lost",BlueprintFlight.Obstructed,"control_lost","capture_failed","waited_too_long"}.Contains(end);
         }
         internal object Report(bool fighting){
             string control=lost();
@@ -323,12 +323,12 @@ namespace EveOS
     static class DutyWords
     {
         const string Again="Поставить снова: op=duty с новым requestId.";
-        internal const string Resume="Ввод на паузе. Верни его через focus_game, без этого дежурство не продолжится.";
+        internal const string Pause="Ввод на паузе. Верни его через focus_game.",Resume="Ввод на паузе. Верни его через focus_game, без этого дежурство не продолжится.";
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"nobody","никто из атакуемых не прилетал. Кто уже стоит здесь, повода не даёт"},{"own_warp","корабль сам в варпе"},{"still","мышь должна 5 с стоять на месте"},
             {"operator_mouse","оператор двигал мышь, нужно 5 с покоя"},{"operator_button","оператор нажимал кнопку мыши, нужно 5 с покоя"},{"operator_key","оператор нажимал Esc, нужно 5 с покоя"},
             {"waited_too_long","условий для начала не дождался, попробую через 5 с"},{"mouse_outside","мышь выходила из окна EVE, нужно 5 с покоя внутри него"},
-            {"focus_lost","впереди было не окно EVE, нужно вернуть его и 5 с покоя мыши"},{"eve_not_in_front","впереди не окно EVE"},{"geometry","окно EVE не 1920×1008 или масштаб не 125 %"},
+            {"focus_lost","впереди было не окно EVE, нужно вернуть его и 5 с покоя мыши"},{"point_obstructed","место клика было закрыто другим окном, нужно 5 с покоя"},{"eve_not_in_front","впереди не окно EVE"},{"geometry","окно EVE не 1920×1008 или масштаб не 125 %"},
             {"focus_paused","ввод на паузе после руки оператора или потери окна, верни его через focus_game"},{"control_lost","управление потеряно, нужен перезапуск сессии"},
             {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок, поверх стоит окно или корабль в доке"},
             {"other_reflex","закончится combat_reflex, он ведёт корабль"},
@@ -429,7 +429,7 @@ namespace EveOS
             // What FightWork is about to tell the session of the pilot.
             string control=DutyLost();
             bool hard=control=="control_lost" || end=="control_lost" && flight!=null && flight.LossReason!=null;
-            bool paused=control=="focus_paused" || flight!=null && !flight.Spared && new[]{"operator_mouse","operator_button","operator_key","focus_lost"}.Contains(end);
+            bool paused=control=="focus_paused" || flight!=null && !flight.Spared && new[]{"operator_mouse","operator_button","operator_key","focus_lost",BlueprintFlight.Obstructed}.Contains(end);
             run.Duty.Back(end,flight,detail,hard);
             string text=DutyWords.Back(end,detail,m==null?null:m.View,run.Plan,run.Ship,run.Duty.Ended,paused);
             run.Say(text);
