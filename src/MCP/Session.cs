@@ -69,6 +69,12 @@ namespace EveOS
                 width=display.Width,height=display.Height}};
         }
 #endif
+        // The reflex on duty wants the ship (#156): what was pressed is finished and
+        // released as ever, only the waiting for its picture is over.
+        internal bool Hurry {get;set;}
+        const string Hurried="reflex_took_the_ship";
+        bool cutShort;
+        bool Cut(){return Hurry && (cutShort=true);}
         public bool CombatEnabled { get { return PressEnabled && Bindings.Combat!=null; } }
         public readonly bool FocusEnabled;
         public bool MouseSimulation { get { return mode=="mouse" && device is Demo; } }
@@ -99,7 +105,13 @@ namespace EveOS
                     if(PublishModuleCheck!=null)PublishModuleCheck(new {sessionId=Id,operationId=op,sourceFrameId=frame,
                         module=request.Name,slot=request.Slot,desired=request.Desired,verification=check.Report(now)});
                     int remaining=check.Limit-(int)(clock.ElapsedMilliseconds-start);
-                    if(remaining>0)pointer.WaitAt(x,y,Math.Min(ModuleConfirmation.PollMs,remaining),token);
+                    if(remaining>0)pointer.WaitAt(x,y,Math.Min(ModuleConfirmation.PollMs,remaining),token,cut:Cut);
+                    if(!cutShort)continue;
+                    // Before the press nothing goes down. After it only its proof is missing.
+                    if(!sent)throw new InvalidOperationException(Hurried);
+                    // The reflex must not press it again meanwhile.
+                    Presses.Open(request.Slot,request.Desired);
+                    return check.Cut(Hurried);
                 }
             } catch {
                 check.Interrupt();
@@ -320,6 +332,7 @@ namespace EveOS
             var exec = new Execution(device, token);
             string op=null;
             bool attempted=false;
+            cutShort=false;
             bool checkingDevice=false;
             bool readingKeyboard=false;
             bool moving=false;
@@ -646,7 +659,7 @@ namespace EveOS
                     }
 #endif
                     if (trace!=null) trace.Waiting();
-                    waited=pointer.WaitAt(targetX,targetY,targetWait,token);
+                    waited=pointer.WaitAt(targetX,targetY,targetWait,token,cut:Cut);
                 }
                 else if (targeting)
                 {
@@ -675,7 +688,7 @@ namespace EveOS
                         }
                     }
                     if (trace!=null) trace.Waiting();
-                    waited=pointer.WaitAt(targetX,targetY,targetWait,token);
+                    waited=pointer.WaitAt(targetX,targetY,targetWait,token,cut:Cut);
                 }
                 if (action)
                 {
@@ -858,6 +871,7 @@ namespace EveOS
                         {"regions",details}
                     };
                     if(vision!=null) meta["hackingVision"]=vision;
+                    if(cutShort)meta["waitCut"]=Hurried;
 #if COMBAT_REFLEX
                     if(requestedTool=="screenshot" && localFrame==null && regions.Count==1 &&
                        regions[0].Name=="OverviewCalibration" && regions[0].Bounds==CombatVision.CalibrationArea){

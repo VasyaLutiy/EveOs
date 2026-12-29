@@ -59,6 +59,7 @@ namespace EveOS
         }
         void Note(string state,long now){last=state;lastAt=now;}
         internal void Interrupt(){outcome="interrupted";}
+        internal string Cut(string why){return Stop(why);}
         string Wait(string reason)
         {
             if(reason!=null){gaps++;gap=reason;}

@@ -241,7 +241,7 @@ namespace EveOS
             Guard(x,y,token,exact:exact);
         }
 
-        public long WaitAt(int x,int y,int waitMs,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0,bool exact=false)
+        public long WaitAt(int x,int y,int waitMs,CancellationToken token,int ownButton=0,int ownModifier=0,int ownKey=0,bool exact=false,Func<bool> cut=null)
         {
             var timer=Stopwatch.StartNew();
             bool firstSample=true;
@@ -260,7 +260,7 @@ namespace EveOS
                 if (ownModifier!=0 && ownButton!=0 && settled && !device.Held(ownButton))
                     throw new InvalidOperationException("button_lost");
                 firstSample=false;
-                if (remaining<=0) return timer.ElapsedMilliseconds;
+                if (remaining<=0 || cut!=null && cut()) return timer.ElapsedMilliseconds;
                 token.WaitHandle.WaitOne(Math.Min(16,remaining));
             }
         }
