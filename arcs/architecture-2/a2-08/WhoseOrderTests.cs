@@ -18,6 +18,7 @@ namespace EveOS
             if(keep){
                 var o=m["maneuver"].AsMap();
                 o["kind"]="keep_at_range";o["client_range_m"]=6500;o["corridor_min_m"]=5000;o["corridor_max_m"]=7500;
+                m.Items("preflight",32).Select(x=>x.AsMap()).Single(x=>(string)x.Get("setting")=="keep_at_range")["metres"]=6500;
             }
             return Json.Encode(m);
         }
@@ -76,7 +77,7 @@ namespace EveOS
             using(var b=Bench(Kind(keep,trap))){
                 b.Client.Around=keep?"E":"W";
                 string bad=Start(b);
-                if(bad!=null)return Stop(b,bad);
+                if(bad!=null)return bad;
                 var f=b.Client.Stands(ShowClient.Red,14000);
                 if(!trap)b.Client.Next.Enqueue(()=>{b.Client.Slots.Add(f);b.Client.Target=b.Client.Selected=f;b.Client.RangeM=f.RangeM;});
                 if(!b.Until(()=>b.Client.Slots.Contains(f),9000))return Stop(b,"no lock");
