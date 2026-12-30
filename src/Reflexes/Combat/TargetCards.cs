@@ -138,8 +138,8 @@ namespace EveOS {
         internal static string Alone(Bitmap panel){
             int? km,dx;
             HugeOverview.Header layout;
-            var rows=ShadowRows(panel,out km,out dx,MotionReaderVersion)??PilotContacts(panel,null,out layout);
-            return rows==null?"overview_unread":rows.Length==1 && rows[0].Selected && (rows[0].Hostile || rows[0].Icon!=NpcIcon.Unknown)?null:"not_alone";
+            var rows=Rows(panel,out km,out dx,MotionReaderVersion,out layout)??PilotContacts(panel,null,out layout);
+            return rows==null?"overview_unread":rows.Length==1 && !layout.More && rows[0].Selected && (rows[0].Hostile || rows[0].Icon!=NpcIcon.Unknown)?null:"not_alone";
         }
         // full is the 1920x1008 client. Null means the area cannot be read.
         internal static TargetCard[] ReadCards(Bitmap full){

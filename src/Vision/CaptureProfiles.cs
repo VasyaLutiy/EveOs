@@ -16,7 +16,13 @@ namespace EveOS
             {"HACKING", new [] {"Board","D-Scan","Overview"}},
             {"COMBAT", new [] {"Overview","HUD","Selected Item","Local"}},
             {"NAVIGATION", new [] {"Route","Overview","Local"}}
+#if DIRECT_PILOT
+            ,{Tabs, new [] {"Tabs"}}
+#endif
         };
+        // Found on every picture anew, so nobody lays it out (#184).
+        internal const string Tabs="TABS";
+        internal static readonly Rectangle RightSide=Rectangle.FromLTRB(1376,140,1920,1008);
         public static string[] Choices { get { return Names.Keys.ToArray(); } }
         sealed class Layout
         {
@@ -38,7 +44,7 @@ namespace EveOS
             return Names.Select(entry => {
                 Layout layout;
                 saved.TryGetValue(entry.Key,out layout);
-                return new {name=entry.Key, areas=entry.Value, configured=entry.Key=="FULL" || layout!=null,
+                return new {name=entry.Key, areas=entry.Value, configured=entry.Key=="FULL" || entry.Key==Tabs || layout!=null,
                     geometry=layout==null ? null : new {width=layout.Width,height=layout.Height,dpi=layout.Dpi}};
             }).ToArray();
         }
@@ -50,6 +56,12 @@ namespace EveOS
             {
                 if (args.ContainsKey("regions")) throw new ArgumentException("full_rejects_regions");
                 return RegionSpec.Read(args,width,height);
+            }
+            if (profile==Tabs)
+            {
+                if (args.ContainsKey("regions")) throw new ArgumentException("tabs_rejects_regions");
+                if (width!=1920 || height!=1008 || dpi!=120) throw new ArgumentException("profile_geometry_mismatch");
+                return new List<RegionSpec> {new RegionSpec {Name="Right side",Bounds=RightSide}};
             }
             if (args.ContainsKey("regions"))
             {

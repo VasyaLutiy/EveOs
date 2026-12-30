@@ -113,6 +113,7 @@ namespace EveOS
                     g.Clear(Color.FromArgb(10,11,12));
                     foreach(var c in y>150?new[]{new{Name="121138-669",X=6,Y=12},new{Name=name,X=6,Y=y}}:new[]{new{Name=name,X=y==0?-206:6,Y=y}})
                         using(var b=new Bitmap(Path.Combine(crops,c.Name+".jpg")))g.DrawImage(b,new Rectangle(c.X,c.Y,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+                    Edges(g,0,141,610);
                 }
                 return p;
             };
@@ -176,29 +177,73 @@ namespace EveOS
                 g.DrawImage(from,new Rectangle(to,part.Size),part.X,part.Y,part.Width,part.Height,GraphicsUnit.Pixel,ink);
             }
         }
+        // The line of the client around a window, as on the pictures of 29 December. The
+        // cuts of the flight begin inside it. A window that ends at 610 goes on below.
+        static void Edges(Graphics g,int x,int top,int end){
+            using(var line=new SolidBrush(Color.FromArgb(20,20,20)))using(var soft=new SolidBrush(Color.FromArgb(15,15,15))){
+                g.FillRectangle(line,x,top,1,end-top);g.FillRectangle(line,x+543,top,1,end-top);g.FillRectangle(soft,x+542,top,1,end-top);
+                g.FillRectangle(soft,x,top,544,1);g.FillRectangle(line,x,top+1,544,1);
+                if(end<610 || end>640){g.FillRectangle(line,x,end-2,544,1);g.FillRectangle(soft,x,end-1,544,1);}
+            }
+        }
+        // A window with the other tabs right under the one of Targets (#184): a table
+        // of its own, with gates, stations and the same pilots, and without Militia.
+        // Loose: a menu over the edge between them. Bar: the list of Targets is longer.
+        internal volatile int SecondAt;
+        // Where that pilot stands on the grid of the first list, or so many pixels off it.
+        internal int OnGrid(int off){return firstRow+(int)(15*19.185)-103+off;}
+        internal volatile bool Loose,Bar;
+        internal const int SecondHigh=330;
+        internal volatile int Tabbed;
+        internal Rectangle SecondTab {get{return new Rectangle(1376+60,SecondAt+26,50,18);}}
+        void Other(Graphics g){
+            int at=SecondAt,y=at+84;
+            using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))using(var font=new Font("Consolas",12,GraphicsUnit.Pixel)){
+                g.FillRectangle(Brushes.Black,1376,at,544,1008-at);
+                g.FillRectangle(ground,1376,at,544,SecondHigh);
+                Edges(g,1376,141,at);
+                g.DrawImage(tab,new Rectangle(1376,y-28,544,18),0,firstRow-28,544,18,GraphicsUnit.Pixel);
+                g.FillRectangle(ground,1376+226,y-28,70,18);
+                g.DrawString("Size",font,Brushes.Gray,1376+240,y-26);
+                using(var line=new SolidBrush(Color.FromArgb(20,20,20)))g.FillRectangle(line,1376,at+47,544,2);
+                for(int i=0;i<4;i++)g.DrawString(new[]{"General","PvE","Loot","Travel"}[i],font,i==Tabbed?Brushes.White:Brushes.Gray,1376+13+50*i,at+28);
+                Edges(g,1376,at,at+SecondHigh);
+                int n=0;
+                Action<string> thing=text=>g.DrawString(text,font,Brushes.WhiteSmoke,1376+42,y+(int)(n++*19.185)-7);
+                thing("744 m  Gate      Stargate");
+                foreach(var f in Shown)Row(g,f,y+(int)(n++*19.185)-9);
+                foreach(string text in new[]{"21 km  Station   Caldari Ad","53 km  Depot     Mobile Dep","2.4 AU Planet    Planet"})thing(text);
+            }
+            if(Loose)g.FillRectangle(Brushes.DimGray,1376,at-6,544,14);
+        }
         void Table(Graphics g){
             // Bare: nothing stands on that tab. On the recorded one an NPC does.
-            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));if(Bare)g.FillRectangle(Brushes.Black,1376,215,544,395);return;}
+            if(OtherTab){Put(g,550,2,new Rectangle(0,0,544,610));if(Bare)using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))g.FillRectangle(ground,1376+12,215,518,395);return;}
             g.DrawImage(tab,1376,0,544,610);
             if(NoHeading)g.FillRectangle(Brushes.Black,1376+290,196,60,16);
             int i=0;
             foreach(var f in Shown){
-                string look=Now>=f.Goes?"686":Now<f.Comes+SwiftMs?"673":!Out(f)?"676":"678";
-                using(var row=(Bitmap)strips[look].Clone()){
-                    // Another name: the same letters in another order, eight of them.
-                    if(f.Who>0)using(var r=Graphics.FromImage(row))for(int part=0;part<4;part++)
-                        r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part*(f.Who/4%2==0?1:3)+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
-                    int y=firstRow+(int)(i*19.185)-9;
-                    Paint(g,row,new Rectangle(0,0,544,19),new Point(1376,y),row.GetPixel(300,1),f.Paint);
-                    if(look=="678"){
-                        var cell=Part(Near(rowAt,f.RangeM),2);
-                        Paint(g,cell,Distance,new Point(1376+Distance.X,y),cell.GetPixel(300,Distance.Y+2),f.Paint);
-                    }
-                    Mark(g,f,1376+22,y+9);
-                }
+                Row(g,f,firstRow+(int)(i*19.185)-9);
                 i++;
             }
+            if(Bar)using(var bar=new SolidBrush(Color.FromArgb(84,126,139)))g.FillRectangle(bar,1376+526,firstRow-9,2,80);
             if(Window)g.FillRectangle(Brushes.DimGray,1390,firstRow-12,200,120);
+            if(SecondAt>0)Other(g);
+        }
+        void Row(Graphics g,Foe f,int y){
+            string look=Now>=f.Goes?"686":Now<f.Comes+SwiftMs?"673":!Out(f)?"676":"678";
+            using(var row=(Bitmap)strips[look].Clone()){
+                // Another name: the same letters in another order, eight of them.
+                if(f.Who>0)using(var r=Graphics.FromImage(row))for(int part=0;part<4;part++)
+                    r.DrawImage(strips[look],new Rectangle(100+18*part,0,18,19),100+18*((part*(f.Who/4%2==0?1:3)+f.Who)%4),0,18,19,GraphicsUnit.Pixel);
+                // Only what the client paints. The margins and the line belong to the window.
+                Paint(g,row,new Rectangle(13,0,518,19),new Point(1376+13,y),row.GetPixel(300,1),f.Paint);
+                if(look=="678"){
+                    var cell=Part(Near(rowAt,f.RangeM),2);
+                    Paint(g,cell,Distance,new Point(1376+Distance.X,y),cell.GetPixel(300,Distance.Y+2),f.Paint);
+                }
+                Mark(g,f,1376+22,y+9);
+            }
         }
         // As recorded: he comes straight on, and a card repaints once in so many ms.
         internal volatile int Rush,CardEveryMs;
@@ -367,7 +412,8 @@ namespace EveOS
                 // Ctrl and a click on a row lock that enemy.
                 int row=(Panel.Cursor.Y-215)/19;
                 what="Ctrl+row "+row;
-                if(strips!=null){
+                if(SecondAt>0 && Panel.Cursor.Y>=SecondAt)what="Ctrl+other window";
+                else if(strips!=null){
                     var f=Shown.ElementAtOrDefault(row);
                     what="Ctrl+"+(f==null || OtherTab?"nothing":"pilot "+f.Who);
                     if(f!=null && !OtherTab)Next.Enqueue(()=>{
@@ -400,6 +446,7 @@ namespace EveOS
                 bool card=Math.Abs(c.X-Portrait.X+88*Slot)<12 && Math.Abs(c.Y-Portrait.Y)<12;
                 int other=Math.Abs(c.Y-Portrait.Y)<12?(Portrait.X-c.X+44)/88:-1;
                 what=(Panel.Held(87)?"W":Panel.Held(69)?"E":"")+"+"+(card?"card":other>=0 && other<Slots.Count?"other "+other:"nothing");
+                if(SecondAt>0 && SecondTab.Contains(c)){what="+tab";Tabbed=1;}
                 if(what.StartsWith("+other") && !Stuck)Next.Enqueue(()=>{Activate(Slots[other]);Selected=Slots[other];});
                 if((what=="W+card" || what=="E+card") && Locked && Obeys){Ordered=true;Around=null;keeping=what=="E+card";captionEnds=null;Selected=Target;}
             }
@@ -524,20 +571,21 @@ namespace EveOS
             if(strips!=null)Table(g);
             int i=0;
             var rows=Rows.OrderBy(f=>f.RangeM).ToArray();
-            if(strips==null)g.FillRectangle(Brushes.Black,1376,215,544,19*rows.Length);
+            if(strips==null)using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))g.FillRectangle(ground,1376+12,215,518,19*rows.Length);
             foreach(var f in rows.Skip(spoil=="fewer"?1:0)){
                 Put(g,1140,2,new Rectangle(0,215,544,19),0,19*i);
                 Put(g,Near(rowAt,f.RangeM),2,Distance,0,19*i);
                 Put(g,Near(radialAt,f==Target?-ClosingMps:0),2,Speeds,0,19*i);
                 if(f!=Selected){
-                    // The highlight turned into the plain ground, white stays white.
-                    var row=new Rectangle(1376,215+19*i,544,19);
+                    // The highlight turned into the plain ground, white stays white. The
+                    // margins of the window are plain already.
+                    var row=new Rectangle(1376+12,215+19*i,518,19);
                     Color bg=board.GetPixel(1376+300,215+19*i+2),plain=board.GetPixel(1376+300,215+19*rows.Length+190);
                     Func<int,int,float> k=(a,b)=>(255f-b)/(255f-a);
                     float kr=k(bg.R,plain.R),kg=k(bg.G,plain.G),kb=k(bg.B,plain.B);
                     using(var copy=board.Clone(row,board.PixelFormat))using(var less=new ImageAttributes()){
                         less.SetColorMatrix(new ColorMatrix{Matrix00=kr,Matrix11=kg,Matrix22=kb,Matrix40=1-kr,Matrix41=1-kg,Matrix42=1-kb});
-                        g.DrawImage(copy,row,0,0,544,19,GraphicsUnit.Pixel,less);
+                        g.DrawImage(copy,row,0,0,518,19,GraphicsUnit.Pixel,less);
                     }
                 }
                 i++;

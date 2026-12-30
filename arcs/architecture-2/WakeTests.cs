@@ -639,8 +639,147 @@ namespace EveOS
                 g.Clear(Color.FromArgb(10,11,12));
                 foreach(var c in crops)using(var b=new Bitmap(Path.Combine(folder,c.File+".jpg")))
                     g.DrawImage(b,new Rectangle(c.X-WakeWatch.PanelArea.X,c.Y,b.Width,b.Height),0,0,b.Width,b.Height,GraphicsUnit.Pixel);
+                Edges(g,141,0);
             }
             return panel;
+        }
+        // The line of the client around a window. Those cuts begin inside it. end: where
+        // the window ends, 0 when it goes on below the panel.
+        static void Edges(Graphics g,int top,int end){
+            int high=(end==0?WakeWatch.PanelArea.Height:end)-top;
+            using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))using(var line=new SolidBrush(Color.FromArgb(20,20,20)))using(var soft=new SolidBrush(Color.FromArgb(15,15,15))){
+                // Beside the rows the client paints nothing, a JPEG does.
+                g.FillRectangle(ground,1,top+2,11,high-2);g.FillRectangle(ground,532,top+2,10,high-2);
+                g.FillRectangle(line,0,top,1,high);g.FillRectangle(line,543,top,1,high);g.FillRectangle(soft,542,top,1,high);
+                g.FillRectangle(soft,0,top,544,1);g.FillRectangle(line,0,top+1,544,1);
+                if(end>0){g.FillRectangle(line,0,end-2,544,1);g.FillRectangle(soft,0,end-1,544,1);}
+            }
+        }
+        // A second window under the first, at every height (#184). It is the same picture
+        // without the heading Militia, so the same pilot stands in both.
+        static string Two(string folder){
+            int read=0,wrong=0;
+            string first=null;
+            using(var one=Paste(folder,contact[3]))using(var ship=new Bitmap(HugePanelReader.ShipArea.Width,HugePanelReader.ShipArea.Height)){
+                HugeOverview.Header h;
+                int row=HugePanelReader.PilotRows(one,out h)[0].Contact.Row;
+                for(int gap=0;gap<2;gap++)for(int at=row+20;at<=WakeWatch.PanelArea.Height+4;at++)using(var p=new Bitmap(one)){
+                    int start=at+gap*40;
+                    using(var g=Graphics.FromImage(p)){
+                        g.FillRectangle(Brushes.Black,0,at,544,610-Math.Min(610,at));
+                        Edges(g,141,at);
+                        g.DrawImage(one,new Rectangle(0,start,544,300),0,row-84,544,300,GraphicsUnit.Pixel);
+                        using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))g.FillRectangle(ground,226,start+84-28,70,18);
+                        Edges(g,start,0);
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    read++;
+                    if(o.Pilots!=null && o.Pilots.Length==1 && o.Pilots[0].Contact.Distance==12000 && o.Pilots[0].Contact.Velocity==98 && !o.More)continue;
+                    wrong++;
+                    first=first??"second window at "+start+": "+(o.Pilots==null?"unread, "+o.Lost:o.Pilots.Length+" rows")+(o.More?", longer":"");
+                }
+                // The headings of the first are hidden: the second is not taken for it.
+                using(var p=new Bitmap(one)){
+                    using(var g=Graphics.FromImage(p)){
+                        g.FillRectangle(Brushes.Black,0,400,544,210);Edges(g,141,400);
+                        g.DrawImage(one,new Rectangle(0,400,544,300),0,row-84,544,300,GraphicsUnit.Pixel);
+                        using(var ground=new SolidBrush(Color.FromArgb(10,11,12))){
+                            g.FillRectangle(ground,226,400+84-28,70,18);
+                            // Above and below its headings the client paints nothing.
+                            g.FillRectangle(ground,2,400+84-30,540,4);g.FillRectangle(ground,2,400+84-14,540,4);
+                        }
+                        Edges(g,400,0);
+                        using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))g.FillRectangle(ground,20,row-30,300,20);
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(o.Pilots!=null || o.Enemies!=null || o.Blank || !(o.Lost??"").StartsWith("distance",StringComparison.Ordinal))return "hidden headings, "+(o.Pilots==null?o.Lost:o.Pilots.Length+" rows");
+                }
+                // The same with the tab of NPCs, which is read when it stands alone.
+                using(var npc=Paste(folder,new Crop(0,"120043-383",1382,12)))using(var p=new Bitmap(one)){
+                    Rectangle? table;PilotRow[] none;string lost;
+                    if(HugePanelReader.WakeRows(npc,out table,out none,out lost)==null)return "the tab of NPCs alone, "+lost;
+                    int top=table.Value.Y-84;
+                    using(var g=Graphics.FromImage(p)){
+                        g.FillRectangle(Brushes.Black,0,400,544,210);Edges(g,141,400);
+                        g.DrawImage(npc,new Rectangle(0,400,544,210),0,top,544,210,GraphicsUnit.Pixel);
+                        Edges(g,400,0);
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(o.Pilots==null || o.Pilots.Length!=1)return "NPCs in the second window, "+o.Lost;
+                    using(var g=Graphics.FromImage(p))g.FillRectangle(Brushes.DimGray,20,row-30,300,20);
+                    if(HugePanelReader.WakeRows(p,out table,out none,out lost)!=null || none!=null)return "NPCs of the second window are read as those of the first";
+                }
+                // Something hides both margins beside a chosen row. It is no edge.
+                foreach(int below in new[]{10,29})using(var p=new Bitmap(one)){
+                    using(var g=Graphics.FromImage(p))using(var chosen=new SolidBrush(Color.FromArgb(25,41,47))){
+                        g.FillRectangle(chosen,13,row+below,518,19);
+                        g.FillRectangle(Brushes.DimGray,0,row+below,12,30);g.FillRectangle(Brushes.DimGray,532,row+below,12,30);
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(o.Pilots!=null || o.Lost!=HugePanelReader.NoEdge)return "hidden margins "+below+" below, "+(o.Pilots==null?o.Lost:o.Pilots.Length+" rows");
+                }
+                // Nothing stands under the window, only the sky. The client mixes its line with
+                // it: 20 and 79 on a ground of 10 before a sky of 134, at another fraction of a
+                // pixel 13, 63 and 156. Measured at the upper edge on 29 December.
+                foreach(int sky in new[]{0,10,16,20,27,40,51,80,134,200,255})for(int part=0;part<(sky==134?6:4);part++)for(int end=row+15;end<=605;end+=59)using(var p=new Bitmap(one)){
+                    using(var g=Graphics.FromImage(p)){
+                        Edges(g,141,0);
+                        for(int y=end;y<610;y++){
+                            // The line is a pixel and a half wide and half as bright as white on black.
+                            double low=y-part*.25,line=Math.Max(0,Math.Min(1,1.5-(low-end))-Math.Max(0,Math.Min(1,-(low-end)))),far=Math.Max(0,Math.Min(1,low-end-.5));
+                            int v=(int)(10*(1-line-far)+(20+sky*.1)*line+(sky+(y*7+part)%5-2)*far);
+                            // The two measured ones as they are.
+                            if(part>3)v=y-end>2?v:(part==4?new[]{20,79,134}:new[]{13,63,156})[y-end];
+                            using(var c=new SolidBrush(Color.FromArgb(Math.Max(0,Math.Min(255,v)),Math.Max(0,Math.Min(255,v)),Math.Max(0,Math.Min(255,v)))))g.FillRectangle(c,0,y,544,1);
+                        }
+                    }
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(o.Pilots==null || o.Pilots.Length!=1 || o.Pilots[0].Contact.Distance!=12000 || o.More)return "the window ends at "+end+" over a sky of "+sky+", part "+part+": "+(o.Pilots==null?"unread, "+o.Lost:o.Pilots.Length+" rows"+(o.More?", longer":""));
+                }
+                // The edge under the tooltip of a tab, under a menu, and a list with a bar.
+                foreach(int wide in new[]{280,400,544})using(var p=new Bitmap(one)){
+                    using(var g=Graphics.FromImage(p)){g.FillRectangle(Brushes.Black,0,400,544,210);Edges(g,141,400);g.FillRectangle(Brushes.DimGray,0,390,wide,14);}
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(wide==280 && o.Pilots!=null && o.Pilots.Length==1)continue;
+                    if(wide==280 || o.Pilots!=null || o.Lost!=HugePanelReader.NoEdge || o.Blank)return "a covered edge, "+wide+" wide: "+o.Lost;
+                }
+                using(var p=new Bitmap(one)){
+                    using(var g=Graphics.FromImage(p))using(var bar=new SolidBrush(Color.FromArgb(84,126,139)))g.FillRectangle(bar,526,row-9,2,60);
+                    var o=WakeWatch.Read(new WakeWatch.Shot{Panel=p,Ship=ship},0,new WakeTabs(Path.Combine(Temp,"no-tabs.json")));
+                    if(o.Pilots==null || !o.More)return "the bar";
+                }
+            }
+            Console.WriteLine("  "+read+" places of the second window, "+wrong+" wrong");
+            return first;
+        }
+        // Pictures of the client with two windows, 29 December. Read by a person.
+        static string Recorded(string record){
+            foreach(var x in new[]{new{N=4250,Rows=1,M=(int?)15000},new{N=4686,Rows=0,M=(int?)null}}){
+                using(var p=Open(Path.Combine(record,x.N.ToString("0000")+"-2.png"))){
+                    Rectangle? table;PilotRow[] rows;string lost;bool more;
+                    var others=HugePanelReader.WakeRows(p,out table,out rows,out lost,out more);
+                    if(others!=null || rows==null || rows.Length!=x.Rows || rows.Any(r=>!r.Enemy || r.Contact.Distance!=x.M) || more)return x.N+": "+(rows==null?"unread, "+lost:rows.Length+" rows")+(more?", longer":"");
+                }
+                string full=Path.Combine(record,x.N.ToString("0000")+"-full.jpg");
+                if(File.Exists(full))using(var f=new Bitmap(full)){
+                    // The recorder keeps the whole client as a JPEG. The ground of a window
+                    // is one shade again, as the client paints it.
+                    for(int y=0;y<f.Height;y++)for(int c=WakeWatch.PanelArea.X;c<f.Width;c++){int v=f.GetPixel(c,y).G;if(v>=7 && v<=15)f.SetPixel(c,y,Color.FromArgb(10,11,12));}
+                    string why;
+                    var at=HugePanelReader.TabsWindow(f,out why);
+                    Console.WriteLine("  "+x.N+": her window "+(at.HasValue?at.Value.ToString():why));
+                    if(!at.HasValue)return x.N+": her window, "+why;
+                    // The same before a bright sky, which mixes with the line at the right. 13, 63
+                    // and 156 were measured there.
+                    if(at.Value.Right<1900){
+                        int line=at.Value.Right-2;
+                        for(int y=at.Value.Y;y<at.Value.Bottom;y++)for(int c=line-1;c<f.Width;c++){int v=c<line?13:c==line?63:156;f.SetPixel(c,y,Color.FromArgb(v,v,v));}
+                        var sky=HugePanelReader.TabsWindow(f,out why);
+                        if(!sky.HasValue || Math.Abs(sky.Value.Right-at.Value.Right)>2 || sky.Value.Y!=at.Value.Y)return x.N+": her window before the sky, "+(sky.HasValue?sky.Value.ToString():why);
+                    }
+                }
+            }
+            return null;
         }
         static Bitmap Panel(string folder,Crop c){return c.Y>150?Paste(folder,contact[0],c):Paste(folder,c);}
         static string Read(string folder){
@@ -757,7 +896,7 @@ namespace EveOS
                         // Another type: its letters in another order.
                         if(other)for(int k=0;k<3;k++)g.DrawImage(p,new Rectangle(left+k*(w/3),y+10,w/3,19),new Rectangle(left+(k+1)%3*(w/3),y-9,w/3,19),GraphicsUnit.Pixel);
                     }
-                    if(paint.HasValue)for(int i=0;i<q.Width;i++)for(int j=y+10;j<y+29;j++){
+                    if(paint.HasValue)for(int i=13;i<531;i++)for(int j=y+10;j<y+29;j++){
                         var v=q.GetPixel(i,j);
                         // As white letters on another ground.
                         Func<int,int> on=x=>x+(int)((255-x)*Math.Max(0,v.G-fill)/(255.0-fill));
@@ -826,7 +965,10 @@ namespace EveOS
             double[][] known=null;
             Bitmap crowd=null;
             string list=Path.Combine(folder,"..","f2","144843-28.jpg");
-            if(File.Exists(list))using(var full=new Bitmap(list))crowd=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb);
+            if(File.Exists(list))using(var full=new Bitmap(list)){
+                crowd=full.Clone(WakeWatch.PanelArea,PixelFormat.Format32bppRgb);
+                using(var g=Graphics.FromImage(crowd))Edges(g,141,0);
+            }
             string tab=null;
             foreach(double dy in parts)foreach(double dx in parts){
                 foreach(var x in pictures)using(var p=Moved(x.Picture,dx,dy)){
@@ -1214,6 +1356,7 @@ namespace EveOS
                     string crops=one.Substring(8);
                     if(!HugePanelReader.Ready){Console.WriteLine("SKIP the contact, no local references");continue;}
                     Run("pilots on pictures of the flight",()=>Read(crops));
+                    Run("two windows, one under the other",()=>Two(crops));
                     Run("a window at any fraction of a pixel",()=>Fractions(crops));
                     Run("whose ship the caption names",()=>ShipNames(crops));
                     Run("the range at any fraction of a pixel",Ranges);
@@ -1222,6 +1365,11 @@ namespace EveOS
                     Run("the contact, picture by picture",()=>Flown(crops));
                     Run("the contact in the real loop",()=>Latency(crops));
                     Run("the same pictures for the reflex",()=>Reflex(crops));
+                    continue;
+                }
+                if(one.StartsWith("windows:",StringComparison.Ordinal)){
+                    if(!HugePanelReader.Ready){Console.WriteLine("SKIP the windows, no local references");continue;}
+                    Run("two windows of the client",()=>Recorded(one.Substring(8)));
                     continue;
                 }
                 if(one.StartsWith("tabs:",StringComparison.Ordinal)){
@@ -1236,7 +1384,7 @@ namespace EveOS
                 string folder=at<0?one:one.Substring(0,at);
                 int expected=at<0?-1:int.Parse(one.Substring(at+1));
                 if(!HugePanelReader.Ready){Console.WriteLine("SKIP recordings, no local references");break;}
-                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal) && !x.StartsWith("tabs:",StringComparison.Ordinal))){
+                if(one==args.First(x=>!x.StartsWith("contact:",StringComparison.Ordinal) && !x.StartsWith("windows:",StringComparison.Ordinal) && !x.StartsWith("tabs:",StringComparison.Ordinal))){
                     Run("the watch on real pictures",()=>Watching(folder));
                     string crops=args.Where(x=>x.StartsWith("contact:",StringComparison.Ordinal)).Select(x=>x.Substring(8)).FirstOrDefault();
                     if(crops==null)Console.WriteLine("SKIP the change of tabs, it needs -Contact as well");

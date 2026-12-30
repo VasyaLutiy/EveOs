@@ -83,7 +83,14 @@ namespace EveOS
                 return String.Join("; ",HugePanelReader.ShadowRows(panel,out km,out dx,version).Select(r=>
                     (r.Hostile?r.Immobile==true?"S":"H":".")+" "+f(r.Distance)+" "+f(r.Velocity)+" "+f(r.Radial)));
             };
-            Func<string,string> file=name=>{using(var panel=new Bitmap(RowRoot+name+".png"))return table(panel,HugePanelReader.MotionReaderVersion);};
+            Func<string,string> file=name=>{using(var panel=new Bitmap(RowRoot+name+".png")){
+                // Rows of others were painted over by hand on this one, the edge of the window
+                // with them. The client never hides it.
+                if(name=="hostile-warp")for(int y=315;y<372;y++)for(int x=0;x<13;x++){
+                    panel.SetPixel(x,y,panel.GetPixel(x,312));panel.SetPixel(543-x,y,panel.GetPixel(543-x,312));
+                }
+                return table(panel,HugePanelReader.MotionReaderVersion);
+            }};
             Action<string,string,string> same=(name,seen,expected)=>Verify(seen==expected,"hostile "+name+": "+seen+" expected "+expected);
             const string five="H 12000 250 617; H 12000 249 297; H 12000 249 286; H 13000 249 193; H 15000 132 347";
             same("selected",file("hostile"),five);
