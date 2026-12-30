@@ -161,6 +161,7 @@ namespace EveOS
                 if(!hand)b.Fight("stop");
                 if(!b.Stopped(3000))return Stop(b,"never stops");
                 if((string)b.Status()["reason"]!=(hand?"operator_mouse":"pilot_stop"))return "ends otherwise "+Json.Encode(b.Status());
+                After(b);
                 b.Freed();
                 int calls=0;
                 Func<Map> ask=()=>{
