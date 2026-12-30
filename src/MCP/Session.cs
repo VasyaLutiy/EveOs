@@ -397,6 +397,7 @@ namespace EveOS
             object motion=null,awayMotion=null;
             Point? away=null;
             Map cursor=null;
+            bool tabs=false;
             try
             {
                 if (trace!=null)
@@ -416,6 +417,18 @@ namespace EveOS
                 }
                 if (pointer!=null) pointer.AnyPosition=requestedTool=="press_key" && !ReflexInput;
                 if (!Tools.Allows(mode,requestedTool,PressEnabled,CombatEnabled,FocusEnabled)) throw new ArgumentException("unknown_tool");
+#if DIRECT_PILOT
+                // After a click on a tab the short picture is enough (#184).
+                if (args.ContainsKey("profile") && (tool=="click" || tool=="hover" || shortcut))
+                {
+                    if (args.Str("profile").ToUpperInvariant()!=CaptureProfiles.Tabs) throw new ArgumentException("invalid_profile");
+                    if (args.ContainsKey("regions")) throw new ArgumentException("tabs_rejects_regions");
+                    if (device.Width!=1920 || device.Height!=1008 || device.Dpi!=120) throw new ArgumentException("profile_geometry_mismatch");
+                    args=new Map(args);
+                    args.Remove("profile");
+                    tabs=true;
+                }
+#endif
                 if (focus) args.Only("waitForActiveMs");
                 if (hacking) args.Only("format");
                 bool sampleForMove=tool=="get_cursor" && Tools.Allows(mode,"move_cursor");
@@ -583,7 +596,7 @@ namespace EveOS
                     if (tool=="drag" && !pointerSource.Any(r=>r.Bounds.Contains(targetX,targetY) &&
                         r.Bounds.Contains(gesture.EndX,gesture.EndY))) throw new ArgumentException("drag_not_in_source");
                 }
-                string profile=args.ContainsKey("profile") ? args.Str("profile").ToUpperInvariant() : null;
+                string profile=tabs ? CaptureProfiles.Tabs : args.ContainsKey("profile") ? args.Str("profile").ToUpperInvariant() : null;
                 bool configure=profile!=null && args.ContainsKey("regions");
                 string format=args.Str("format","jpeg");
                 if (format!="jpeg" && format!="png") throw new ArgumentException("invalid_format");
@@ -839,6 +852,14 @@ namespace EveOS
                         if(hacking) regions=new List<RegionSpec>{new RegionSpec{Name="Board",Bounds=bounds}};
                         if(automatic && bounds.IsEmpty) vision=null;
                     }
+                    string tabsMissing=null;
+#if DIRECT_PILOT
+                    if(profile==CaptureProfiles.Tabs)
+                    {
+                        var place=HugePanelReader.TabsWindow(frame,out tabsMissing);
+                        if(place.HasValue)regions=new List<RegionSpec>{new RegionSpec{Name="Tabs",Bounds=place.Value}};
+                    }
+#endif
                     var content=new List<object> { null };
                     var details=new List<object>();
                     long size=0;
@@ -919,6 +940,7 @@ namespace EveOS
                         {"regions",details}
                     };
                     if(vision!=null) meta["hackingVision"]=vision;
+                    if(tabsMissing!=null) meta["tabsWindow"]=new {found=false,reason=tabsMissing,next="This is the whole right side. Take profile=FULL."};
                     if(cutShort)meta["waitCut"]=Hurried;
 #if COMBAT_REFLEX
                     if(requestedTool=="screenshot" && localFrame==null && regions.Count==1 &&

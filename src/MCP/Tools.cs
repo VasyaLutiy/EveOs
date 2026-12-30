@@ -50,6 +50,10 @@ namespace EveOS
             object region=Shape(new {name=str,x=coord,y=coord,width=size,height=size},"name","x","y","width","height");
             var regions=new {type="array",items=region,minItems=1,maxItems=8};
             var waitForActive=Number(0,30000);
+#if DIRECT_PILOT
+            var tabs=new {type="string",@enum=new[]{CaptureProfiles.Tabs},
+                description="Instead of regions: return only the window right under the Targets table, where the other Overview tabs are. Found on the new frame. If tabsWindow.found=false, it was not."};
+#endif
             bool canWait=mode=="capture" || mode=="pointer" || mode=="hover" || mode=="click" || mode=="mouse";
             var format=Choice("jpeg png");
             string timing=mode=="mouse" ? " Default speed: "+defaultSpeed+". Override with speed=normal or fast. Explicit timing values take priority." : "";
@@ -146,7 +150,11 @@ namespace EveOS
             var profile=new {type="string",@enum=CaptureProfiles.Choices};
             tools.Add(new {
                 name="screenshot",
-                description="Mode: "+mode+". Capture one client frame as JPEG (default) or PNG. Use profile FULL or omit both profile and regions for the full client. Pass profile alone to reuse a layout. To calibrate a named profile for this process, pass profile and regions with names in get_window order. Original client pixels from top left. Text metadata precedes images in request order." +
+                description="Mode: "+mode+". Capture one client frame as JPEG (default) or PNG. Use profile FULL or omit both profile and regions for the full client. Pass profile alone to reuse a layout. To calibrate a named profile for this process, pass profile and regions with names in get_window order."+
+#if DIRECT_PILOT
+                    " TABS is found on every frame: only the window right under the Targets table, where the other Overview tabs are. If tabsWindow.found=false, take FULL."+
+#endif
+                    " Original client pixels from top left. Text metadata precedes images in request order." +
                     (canWait ? " Optional waitForActiveMs waits for the operator to focus EVE, up to 30000 ms. Never changes focus." : mode=="demo" ? " Synthetic panel only." : "") +
                     (mode=="mouse" ? " Inspect the image. Use its single-use frameId for hover, click, drag, scroll"+(pressEnabled?" or press_key":"")+". A subsequent get_cursor or screenshot replaces this source." :
                     mode=="hover" || mode=="click" ? " Returns a cursor sample and the single-use frameId for "+mode+". Inspect the actual image first." : ""),
@@ -205,7 +213,11 @@ namespace EveOS
                         x=coord,y=coord,holdMs=Number(KeyPress.MinHoldMs,KeyPress.MaxHoldMs),
                         modifierLeadMs=Number(MouseGesture.DefaultLeadMs,MouseGesture.MaxModifierDelayMs),
                         modifierTailMs=Number(0,MouseGesture.MaxModifierDelayMs),
-                        waitAfterMs=Number(0,PointerMotion.MaxWaitMs),regions=regions,format=format
+                        waitAfterMs=Number(0,PointerMotion.MaxWaitMs),
+#if DIRECT_PILOT
+                        profile=tabs,
+#endif
+                        regions=regions,format=format
                     },"sessionId","sourceFrameId","operationId","command")
                 });
             }
@@ -227,6 +239,9 @@ namespace EveOS
                     annotations=new {readOnlyHint=false,idempotentHint=false},
                     inputSchema=MotionShape(mode,defaultSpeed,new {sessionId=str,sourceFrameId=Number(1,int.MaxValue),x=coord,y=coord,
                         durationMs=Number(0,PointerMotion.MaxDurationMs),waitAfterMs=Number(0,PointerMotion.MaxWaitMs),
+#if DIRECT_PILOT
+                        profile=tabs,
+#endif
                         regions=regions,format=format},"sessionId","sourceFrameId","x","y")
                 });
             }
@@ -238,6 +253,9 @@ namespace EveOS
                     {"durationMs",Number(0,PointerMotion.MaxDurationMs)},{"waitAfterMs",Number(0,PointerMotion.MaxWaitMs)},
                     {"regions",regions},{"format",format}
                 };
+#if DIRECT_PILOT
+                clickFields["profile"]=tabs;
+#endif
                 if(mode=="mouse")
                     clickFields["moveAway"]=new {type="boolean",
                         description="Plain single left click. Move 48 client pixels off the control after release, before waiting and capture, if the source region permits. In the 1920x1008 layout a click on Overview tabs, headings or rows sends the cursor to open space left of the table instead, since the client stops sorting under the cursor. The selection stays. With modifier the cursor leaves only the table, after the key is released, and only false is accepted. Default for plain left: "+(autoMoveAway?"on":"off")+". Set false to keep cursor on a menu, tooltip or hover-sensitive target."};
