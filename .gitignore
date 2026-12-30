@@ -102,6 +102,7 @@ results/
 !/arcs/**/*.ps1
 !/arcs/**/*.py
 !/arcs/**/README.md
+!/arcs/blueprint-engineer/ORDER.md
 !/arcs/architecture-2/DIRECT-PILOT.md
 !/arcs/architecture-2/PILOT-BEHAVIOR.md
 !/arcs/architecture-2/a2-08/PILOT-REFLEX-CHECKLIST.md

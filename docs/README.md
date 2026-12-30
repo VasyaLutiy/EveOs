@@ -21,7 +21,7 @@
 | Проверить, что доступно Малой | [DirectPilot](../arcs/architecture-2/DIRECT-PILOT.md) и [права](../pilot-control/09-PERMISSIONS.md) | [Служба полёта](../src/Flight/), [права](../pilot-control/permissions.json), [промпты](../pilot-control/prompts/) |
 | Проверить ручной курс и остановку | [Протокол полёта](MANUAL-FLIGHT.md#что-показал-полёт) и [журнал](DEBUG.md) | [Навык](../pilot/skills/eve-spatial-maneuver/SKILL.md), [контракт клавиш](../src/Input/PressKeyContract.cs) |
 | Разобрать манёвр Combat Reflex | [Доступные режимы](../arcs/combat-reflexes/README.md) и [этап A2-08](../arcs/architecture-2/a2-08/README.md) | [Combat](../src/Reflexes/Combat/), [PveManeuver.cs](../src/Reflexes/Combat/PveManeuver.cs) |
-| Изменить правила боя | [Чертёж боя](BLUEPRINT.md), [типы кораблей и тактики](SHIP-TACTICS.md) | Чертёж в `.local\blueprints`, [Blueprint.cs](../src/Reflexes/Combat/Blueprint.cs), [RuleTable.cs](../src/Reflexes/RuleTable.cs) |
+| Изменить правила боя | [Чертёж боя](BLUEPRINT.md), [типы кораблей и тактики](SHIP-TACTICS.md), [проект инженера чертежей](../arcs/blueprint-engineer/README.md) | Чертёж в `.local\blueprints`, [Blueprint.cs](../src/Reflexes/Combat/Blueprint.cs), [RuleTable.cs](../src/Reflexes/RuleTable.cs) |
 | Проверить распознавание Huge | [Combat Shadow](../COMBAT-SHADOW.md), [самописец](HUD-RECORDER.md) | [HUD](../src/Reflexes/HUD/), [Huge и Shadow](../arcs/architecture-2/a2-08/ar-00/huge-hud/), [калибровки](../telemetry/) |
 | Изменить захват и ввод | [Профили захвата](PROFILES.md), [телеметрия](TELEMETRY.md) | [Vision](../src/Vision/), [Input](../src/Input/), [MCP](../src/MCP/) |
 | Проверить маршрут | [Навигатор](NAVIGATOR.md), [атлас](ATLAS.md) | [Navigation](../src/Navigation/), [Atlas](../src/Atlas/), [данные](../navigator/) |
