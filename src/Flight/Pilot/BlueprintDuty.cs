@@ -241,6 +241,7 @@ namespace EveOS
             if(control!=null)return control;
             lock(sync)return Now-handAt<RestMs?hold:null;
         }
+        internal DateTime TakenUtc {get;private set;}
         // Every look of the watcher, on its thread. True when the reflex has the ship.
         internal bool Look(WakeRule.Look o,Bitmap hud,WakeRule seen){
             if(!On || flying || Dead())return false;
@@ -255,7 +256,9 @@ namespace EveOS
             string why=rule.Look(o.Pilots,seen.Tracks,o.At,seen.Warping || s==WarpSpeed.Scale.Kilometres || s==WarpSpeed.Scale.Au);
             string held=Held()??(here?null:"ship_unseen");
             lock(sync){wait=held??rule.Waits;longer=o.More;}
-            return why!=null && held==null && take(this,why);
+            if(why==null || held!=null)return false;
+            TakenUtc=o.Utc;
+            return take(this,why);
         }
         // No picture at all: another window, another size, the pilot elsewhere.
         internal void Shut(string why){if(On && !flying && !Dead()){lock(sync)wait=why;Read(false,why);}}
@@ -357,8 +360,8 @@ namespace EveOS
                 if(v==null)text+=" Щит и модули не прочитаны.";
                 else{
                     string run=named(1),unread=named(null);
-                    text+=" Щит "+(!v[Blueprint.Shield].HasValue?"не прочитан":(v.AtMost.Contains(Blueprint.Shield.Name)?"не больше ":"")+BlueprintWords.Number(Blueprint.Shield,v[Blueprint.Shield].Value))+
-                        ". "+(run!=""?"Ещё работают: "+run+".":unread==""?"Модули выключены.":"")+(unread==""?"":" Не прочитаны: "+unread+".");
+                    text+=" На последнем кадре боя щит "+(!v[Blueprint.Shield].HasValue?"не прочитан":(v.AtMost.Contains(Blueprint.Shield.Name)?"не больше ":"")+BlueprintWords.Number(Blueprint.Shield,v[Blueprint.Shield].Value))+
+                        ". "+(run!=""?"Ещё работают: "+run+".":unread==""?"Все модули из правил чертежа выключены.":"")+(unread==""?"":" Не прочитаны: "+unread+".");
                 }
             }
             return text.Replace(".  ",". ")+" "+(off!=null?Over(off):paused?Resume:"Дежурство продолжается.");
@@ -408,9 +411,9 @@ namespace EveOS
         bool DutyTake(BlueprintDuty d,string why){
             BlueprintRun run;
             string text;
+            PilotRow about;
             lock(gate){
                 if(!d.On || stopped || session.Halted || session.LostControl || Fighting || directJobs.Busy || directFlying)return false;
-                PilotRow about;
                 var names=d.Take(why,out about);
                 run=new BlueprintRun(d.Request(),d.Seconds,d.Plan,d.Ship,FightWork){Duty=d,Arrivals=names};
                 text=DutyWords.Taken(why,about);
@@ -418,7 +421,10 @@ namespace EveOS
                 fight=run;
             }
             run.Say(text);
-            Awaken(text);
+            var utc=d.TakenUtc;
+            var row=about==null?null:about.Contact;
+            Awaken(text+" Наблюдение"+BlueprintFlight.Moment.When(run.Name,utc,(long)(DateTime.UtcNow-utc).TotalMilliseconds)+
+                " target=? distanceM="+BlueprintFlight.Moment.Number(row==null?null:row.Distance)+" closingMps="+BlueprintFlight.Moment.Number(row==null?null:-row.Radial));
             run.Begin();
             return true;
         }
@@ -434,7 +440,7 @@ namespace EveOS
             run.Duty.Back(end,flight,detail,hard);
             string text=DutyWords.Back(end,detail,m==null?null:m.View,run.Plan,run.Ship,run.Duty.Ended,paused);
             run.Say(text);
-            if(end!="pilot_stop" && end!="pilot_exit")Awaken(text);
+            if(end!="pilot_stop" && end!="pilot_exit")Awaken(text+BlueprintFlight.Last(flight,run.Name,end));
         }
         // For a call that came when the ship was gone already, or was cut by that.
         static object DutyTook(){

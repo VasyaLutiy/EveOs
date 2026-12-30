@@ -637,7 +637,11 @@ namespace EveOS
                 if(!b.Until(()=>Shots(b).Length>0 && b.Client.At("Alt+F2").Length>0 && b.Client.At("Alt+F4").Length>0,30000))return Stop(b,"no fire or no tackle");
                 Thread.Sleep(2000);
                 Console.WriteLine("  "+b.Client.Sent+", shield "+b.Status()["shieldPct"]+"\r\n  "+String.Join("\r\n  ",b.Told));
-                return Stop(b,Faint(b)!=1?"told "+Faint(b):(string)b.Status()["state"]!="flying"?"state":null);
+                var told=Heard(b,"");
+                if(told.Length!=2 || Faint(b)!=1 || !told[0].Contains("Щит") || !told[0].Contains("target=? distanceM=? closingMps=? ") ||
+                    !told[0].Contains("shieldPct=? shieldMaxPct="+Blueprint.Shield.Floor+" ") || !told[1].Contains("карточка активна") ||
+                    !told[1].Contains("target=1 distanceM=8896 "))return Stop(b,"warning borrowed a later card");
+                return Stop(b,(string)b.Status()["state"]!="flying"?"state":null);
             }
         }
         // Nobody can read the shield for the whole fight. Unknown is not a number.

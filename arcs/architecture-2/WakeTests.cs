@@ -378,6 +378,66 @@ namespace EveOS
             r.Rule.Forget();
             return Expect(r.Look(2,20));
         }
+        // No flight thread or device. Read the same observation through the tool
+        // and in a delayed notification, even after a new target has appeared.
+        static string CombatBrief(){
+            var plan=Blueprint.Parse(Repo(@"docs\blueprints\astero.json"));
+            var ship=ShipPassport.Parse(Repo(@"docs\blueprints\astero.ship.json"));
+            var run=new BlueprintRun(new Map{{"blueprint","test"},{"requestId","one"}},60,plan,ship,null);
+            var flight=new BlueprintFlight(plan,ship,null,null,null,null,null,null);
+            run.Attach(flight,null);
+            Func<Map> status=()=>Json.Parse((string)Json.Parse(Json.Encode(run.Read(0))).AsMap().Items("content",1)[0].AsMap()["text"]).AsMap();
+            var empty=status();
+            foreach(string key in new[]{"capturedUtc","target","distanceM","closingMps","ageMs","shieldPct","shieldMaxPct","shieldLeftSec","modules"})
+                if(empty[key]!=null)return "before any picture: "+key;
+            var utc=new DateTime(2026,12,30,12,30,0,DateTimeKind.Utc);
+            var values=new Dictionary<string,double?>{
+                {Blueprint.Distance.Name,8543},{Blueprint.Closing.Name,219},{Blueprint.Shield.Name,45.5},{Blueprint.ShieldLeft.Name,7.25},
+                {Blueprint.Ordered.Name,1},{Blueprint.WebOn.Name,0},{Blueprint.WeaponOn.Name,1}};
+            var frame=new BlueprintFlight.Moment{At=100,Utc=utc,View=new BlueprintSight.View{
+                DistanceFrom="overview",Order="W",OrderOn="target",OrderRangeM=3500,Readings=new RuleTable.Readings{Subject=3,Values=values}}};
+            flight.Latest=frame;
+            var s=status();
+            var modules=s["modules"].AsMap();
+            if(!Equals(s["capturedUtc"],ChaseWriter.Stamp(utc)) || !Equals(s["orderOnTarget"],"yes") ||
+                !Equals(modules["weapon"],"on") || !Equals(modules["web"],"off") || !Equals(modules["scrambler"],"unread") ||
+                Convert.ToDouble(s["closingMps"])!=219 || Convert.ToDouble(s["shieldPct"])!=45.5 ||
+                s["shieldMaxPct"]!=null || Convert.ToDouble(s["shieldLeftSec"])!=7.25)return Json.Encode(s);
+            var next=new BlueprintFlight.Moment{At=850,Utc=utc.AddMilliseconds(750),View=new BlueprintSight.View{
+                DistanceFrom="overview",OrderAssumed=true,Readings=new RuleTable.Readings{Subject=4,Values=new Dictionary<string,double?>{
+                    {Blueprint.Closing.Name,-197},{Blueprint.Distance.Name,9321},{Blueprint.Ordered.Name,0},{Blueprint.Shield.Name,Blueprint.Shield.Floor}}}}};
+            next.View.AtMost.Add(Blueprint.Shield.Name);
+            flight.Latest=next;
+            string delayed=frame.Brief(run.Name,2100);
+            foreach(string part in new[]{"capturedUtc="+ChaseWriter.Stamp(utc)+" ageMs=2000 ","blueprint=test target=3 distanceM=8543 closingMps=219 ",
+                "order="+s["order"]+" orderOnTarget=yes ","shieldPct=45.5 shieldMaxPct=? shieldLeftSec=7.25 ","weapon:on","web:off","scrambler:unread"})
+                if(!delayed.Contains(part))return delayed;
+            s=status();
+            string low=next.Brief(run.Name,900);
+            if(Convert.ToDouble(s["closingMps"])!=-197 || !Equals(s["orderOnTarget"],"unread") || s["shieldLeftSec"]!=null ||
+                Convert.ToDouble(s["shieldPct"])!=Blueprint.Shield.Floor || !Equals(s["shieldMaxPct"],s["shieldPct"]) ||
+                !low.Contains("target=4 distanceM=9321 closingMps=-197 ") || !low.Contains("shieldMaxPct="+Blueprint.Shield.Floor+" shieldLeftSec=? ") ||
+                !low.Contains("shieldPct=? ") || !low.Contains("weapon:unread"))return low+" "+Json.Encode(s);
+            next.View.DistanceFrom="card";
+            next.View.AtMost.Clear();
+            next.View.Readings.Values[Blueprint.Shield.Name]=0;
+            s=status();
+            if(s["closingMps"]!=null || s["shieldPct"]==null || Convert.ToDouble(s["shieldPct"])!=0 || s["shieldMaxPct"]!=null ||
+                !next.Brief(run.Name,950).Contains("shieldPct=0 shieldMaxPct=? "))return Json.Encode(s);
+            next.View.Issue="target_unproven";
+            next.View.OrderAssumed=false;
+            string uncertain=next.Brief(run.Name,1000);
+            if(!uncertain.Contains("target=? ") || !uncertain.Contains("closingMps=? ") || !uncertain.Contains("orderOnTarget=unread "))return uncertain;
+            if(BlueprintFlight.Last(flight,run.Name,"capsule").Contains("shieldPct="))return "ship readings attributed to capsule";
+            flight.Latest=new BlueprintFlight.Moment{Utc=utc.AddSeconds(1),At=1100,View=new BlueprintSight.View{Readings=new RuleTable.Readings()}};
+            run.Finish("pilot_stop",null);
+            s=status();
+            if(!Equals(s["state"],"stopped") || s["ageMs"]!=null || Convert.ToInt32(s["through"])!=0 || Convert.ToInt32(s["gestures"])!=0)
+                return "status after stop "+Json.Encode(s);
+            string last=flight.Latest.Brief(run.Name,1500,true);
+            return last.Contains("Последний кадр") && last.Contains("target=? distanceM=? closingMps=? ") &&
+                last.Contains("orderOnTarget=unread shieldPct=? shieldMaxPct=? shieldLeftSec=? ")?null:last;
+        }
         static string Words(){
             Func<int,int?,int,string> say=(n,m,unread)=>WakeWords.Say(new WakeRule.Event{Rows=n,NearestM=m,Unread=unread},0);
             string all=String.Join("\n",say(1,900,0),say(3,9870,1),say(5,12000,0),say(11,null,11),say(21,1234000,0),say(12,40000,0),
@@ -456,6 +516,32 @@ namespace EveOS
                 }
             }
             public void Dispose(){listener.Abort();}
+        }
+        // Even when all modules in its rules are off, the ship can have a
+        // weapon running. Carry that distinction through the actual Wake queue.
+        static string CombatLetter(){
+            var plan=Blueprint.Parse(Repo(@"docs\blueprints\astero.json"));
+            var ship=ShipPassport.Parse(Repo(@"docs\blueprints\astero.ship.json"));
+            var signals=new Dictionary<string,double?>{{Blueprint.PropulsionOn.Name,0},{Blueprint.WebOn.Name,0},
+                {Blueprint.ScramblerOn.Name,0},{Blueprint.WeaponOn.Name,1}};
+            var frame=new BlueprintFlight.Moment{Utc=DateTime.UtcNow,View=new BlueprintSight.View{
+                Readings=new RuleTable.Readings{Values=signals}}};
+            string text=DutyWords.Back("nobody_left","бой окончен",frame.View,plan,ship,null,false)+frame.Brief("test",100,true);
+            if(!text.Contains("Все модули из правил чертежа выключены.") || !text.Contains("weapon:on"))return text;
+            int looks=0;
+            using(var s=new StandIn())
+            using(var watch=new WakeWatch(new WakeLink(s.Port,s.Token),()=>{Interlocked.Increment(ref looks);return null;},
+                ()=>true,Path.Combine(Temp,"combat-tabs.json"))){
+                s.Own=Guid.NewGuid().ToString();
+                watch.Bind(Meta(s.Own));
+                watch.Say(text);
+                if(!Until(()=>{lock(s.Taken)return s.Taken.Count>0;},8000))return "combat message not delivered";
+                lock(s.Taken){
+                    var message=s.Taken.Single();
+                    var said=(string)message.Items("input",1)[0].AsMap()["text"];
+                    return looks==0 && message.Str("threadId")==s.Own && said==WakeWords.Mark+text?null:"looks="+looks+" "+said;
+                }
+            }
         }
         static string Sending(){
             using(var s=new StandIn()){
@@ -1348,7 +1434,9 @@ namespace EveOS
             Run("no reading, own drive, unseen end",WarpMisses);
             Run("docked, after the reflex",Gone);
             Run("words",Words);
+            Run("combat status and delayed message from one picture",CombatBrief);
             Run("the line to Codex",Sending);
+            Run("combat return through Wake without another screenshot",CombatLetter);
             Run("two areas of a picture",Areas);
             Run("arguments of the launcher",Arguments);
             foreach(string one in args){

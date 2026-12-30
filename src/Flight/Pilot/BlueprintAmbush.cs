@@ -51,6 +51,7 @@ namespace EveOS
         bool Watching {get{return ambush!=null && ambush.Now==Ambush.Phase.Watch;}}
 
         void Lay(){
+            activeFrames.Clear();
             ambush=plan.Ambush==null?null:new Ambush(plan,AttackProfile.Current,Arrivals);
             lookedAt=-1;cardsBefore=null;calm="still";firing=false;
         }
@@ -290,6 +291,12 @@ namespace EveOS
             if(sent)Gestures++;
             if(clicked)ambush.Picked(lastAt);
         }
+        // A first frame or a resume can delay Told until a later frame.
+        readonly Dictionary<Ambush.Step,Moment> activeFrames=new Dictionary<Ambush.Step,Moment>();
+        void RememberActive(Moment m){
+            if(ambush==null || Wake==null || ambush.Steps.Count==0)return;
+            foreach(var s in ambush.Steps)if(s.What=="active" && s.At==m.At)activeFrames[s]=m;
+        }
         // Every step once, with its own time: for the pilot, the log and the report.
         void Told(){
             if(ambush==null)return;
@@ -300,7 +307,11 @@ namespace EveOS
                 Report.Step(s.At,text);
                 files.Line(new {type="ambush",utc=ChaseWriter.Stamp(DateTime.UtcNow.AddMilliseconds(s.At-clock.ElapsedMilliseconds)),step=s.What,pilot=s.Pilot,colour=s.Colour,distanceM=s.DistanceM,detail=s.Detail});
                 // On duty the end of it is told when the ship goes back.
-                if(Wake!=null && (s.What=="active" || arrivals==null && (s.What=="lost" || s.What=="no_card")))Wake(text);
+                if(Wake!=null && s.What=="active"){
+                    Moment frame;
+                    Wake(AmbushWords.Say(s,false)+(activeFrames.TryGetValue(s,out frame)?frame.Brief(BlueprintName,Now):" Кадр не прочитан. blueprint="+BlueprintName));
+                    activeFrames.Remove(s);
+                }else if(Wake!=null && arrivals==null && (s.What=="lost" || s.What=="no_card"))Wake(text);
             }
             Lurking=ambush.Report(firing);
         }

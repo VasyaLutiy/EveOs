@@ -476,9 +476,9 @@ namespace EveOS {
             {"already_here","уже был здесь"},{"landed","повод: вышел из варпа"},{"here","повод: он здесь"},{"came_near","повод: подошёл снова"},{"nearer","повод: стал ближе"},{"lock_lost","повод: прежний захват пропал"},
             {"again","захват не начался, повторяю"},{"protected","повод: защита после варпа кончилась"},{"lock_began","захват уже идёт"},
             {"row_changed","строка сменила место"},{"row_covered","не видно, что строка ещё внутри окна Targets"},{"by_itself","сделал клиент"},{"by_click","после клика"},{"card_gone","карточка пропала"},{"he_left","его нет на вкладке"},{"unproven","не видно, какая карточка его"}};
-        internal static string Say(Ambush.Step s){
+        internal static string Say(Ambush.Step s,bool distance=true){
             string detail;
-            return "Засада, пилот "+s.Pilot+(s.Colour==null?"":" ("+s.Colour+")")+(s.DistanceM.HasValue?", "+BlueprintWords.Number(Blueprint.Distance,s.DistanceM.Value):"")+": "+steps[s.What]+
+            return "Засада, пилот "+s.Pilot+(s.Colour==null?"":" ("+s.Colour+")")+(distance && s.DistanceM.HasValue?", "+BlueprintWords.Number(Blueprint.Distance,s.DistanceM.Value):"")+": "+steps[s.What]+
                 (s.Detail==null?"":", "+(details.TryGetValue(s.Detail,out detail)?detail:s.Detail))+".";
         }
         internal static string Tell(Blueprint b,AttackProfile profile){

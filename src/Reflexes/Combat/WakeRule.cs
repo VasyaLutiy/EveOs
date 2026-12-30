@@ -10,6 +10,7 @@ namespace EveOS {
     // What to do about it is not said here. No capture, no input, no clock.
     sealed class WakeRule {
         internal sealed class Look {
+            internal DateTime Utc {get;set;}
             internal long At;
             // Null when the list was not read, Seen = 0 when it has no enemy.
             internal ChaseRule.Presence Enemies;

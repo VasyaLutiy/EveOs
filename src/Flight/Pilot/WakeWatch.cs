@@ -172,6 +172,7 @@ namespace EveOS
             using(var shot=eyes()){
                 at=clock.ElapsedMilliseconds;utc=DateTime.UtcNow;
                 o=Read(shot,at,tabs);
+                o.Utc=utc;
                 Blind(null);
                 Unread(o.Blank?null:o.Lost,at);
                 if(o.Blank!=blank && (blank=o.Blank))WakeLog.Write("tab_without_pilots",new Map{{"heading",o.Lost}});

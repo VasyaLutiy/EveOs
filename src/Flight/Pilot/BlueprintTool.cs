@@ -124,7 +124,6 @@ namespace EveOS
         internal Call Take(){lock(sync){var c=side;side=null;return c;}}
         internal void Answer(Call c,object reply){lock(sync){c.Reply=reply;Monitor.PulseAll(sync);}}
 
-        static string Lit(double? v){return !v.HasValue?"unread":v==1?"on":"off";}
         // duty: the standing ambush, when the pilot has set one. on: it goes on.
         internal object Read(int after,object duty=null,bool on=false){
             lock(sync){
@@ -144,9 +143,12 @@ namespace EveOS
                     reason=why??paused,detail=why!=null?Server.FightEnd(why):paused!=null?"Засада на паузе: "+AmbushWords.Paused(paused)+". "+AmbushWords.Resting:null,alert,
                     elapsedSec=Now/1000,limitSec=LimitMs/1000,
                     target=v==null?null:v.Readings.Subject,distanceM=v==null?null:v[Blueprint.Distance],
-                    order=v==null?null:BlueprintWords.Order(v),orderOnTarget=v==null?"unread":v.OrderAssumed?"unread":Lit(v[Blueprint.Ordered])=="on"?"yes":Lit(v[Blueprint.Ordered])=="off"?"no":"unread",
+                    order=v==null?null:BlueprintWords.Order(v),orderOnTarget=m==null?"unread":m.OrderOnTarget,
                     orderNote=v==null || !began?null:f.OrderNote(v),
-                    modules=v==null?null:Enum.GetValues(typeof(Module)).Cast<Module>().ToDictionary(x=>Blueprint.Code(x),x=>Lit(v[Blueprint.Active(x)])),
+                    modules=m==null?null:m.Modules,
+                    capturedUtc=m==null?null:m.CapturedUtc,closingMps=m==null?null:m.Closing,
+                    // Keep the legacy shieldPct floor. shieldMaxPct distinguishes it from an exact reading.
+                    shieldMaxPct=m==null?null:m.ShieldMax,shieldLeftSec=v==null?null:v[Blueprint.ShieldLeft],
                     ambush=Plan.Ambush==null || f==null || over?null:f.Lurking,attack=Plan.Ambush==null?null:AttackProfile.Current.Report(),
                     shieldPct=v==null?null:v[Blueprint.Shield],enemies=v==null?null:v[Blueprint.Enemies],maxEnemies=Plan.MaxEnemies,
                     ageMs=m==null || over?(long?)null:f.Now-m.At,gestures=f==null?0:f.Gestures,
@@ -358,6 +360,7 @@ namespace EveOS
                             if(post!=null){flight.Arrivals=run.Arrivals;flight.Vessel=post.Vessel;flight.Rested=post.Rested;}
                             flight.Serve=c=>FightServe(run,flight,c);
                             flight.Glance=()=>Table(eyes);
+                            flight.BlueprintName=run.Name;
                             flight.Wake=Awaken;
                             run.Attach(flight,files);
                             try{end=flight.Run(post==null?60000:DutySettleMs);}
@@ -375,7 +378,7 @@ namespace EveOS
                 finally{
                     run.Finish(end,null);
                     if(post!=null)DutyBack(run,flight,end);
-                    else if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote+(end==BlueprintFlight.Obstructed?" "+DutyWords.Pause:""));
+                    else if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote+(end==BlueprintFlight.Obstructed?" "+DutyWords.Pause:"")+BlueprintFlight.Last(flight,run.Name,end));
                     bool sent=flight!=null && flight.Gestures>0;
                     if(post!=null && (flight==null || flight.Spared)){}
                     else if(end=="operator_mouse" || end=="operator_button" || end=="operator_key")session.NoteGuardFailure("operator_input",true,sent);
