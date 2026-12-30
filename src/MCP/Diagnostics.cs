@@ -459,7 +459,7 @@ namespace EveOS
             "invalid_modifierLeadMs invalid_modifierTailMs modifier_required "+
             "focus_unavailable no_matching_window ambiguous_client unknown_shortcut unbound_shortcut incomplete_target shortcut_press_only invalid_command "+
             "invalid_moveAway move_away_requires_plain_left invalid_waitAfterMs invalid_waitForActiveMs invalid_regions invalid_keys invalid_key invalid_sourceFrameId invalid_sessionId "+
-            "invalid_cursorId invalid_operationId invalid_modifier invalid_width invalid_height full_rejects_regions "+
+            "invalid_cursorId invalid_operationId invalid_modifier invalid_width invalid_height full_rejects_regions tabs_rejects_regions "+
             "profile_not_calibrated expected_regions_in_order").Split(' '),StringComparer.Ordinal);
         internal static string SafeReason(string reason)
         {

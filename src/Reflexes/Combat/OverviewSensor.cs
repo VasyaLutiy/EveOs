@@ -257,6 +257,10 @@ namespace EveOS {
         internal sealed class Header {
             internal string Name;
             internal int Row,Left;
+            // Where the window of this table ends, and whether it has more rows than
+            // it shows (#184). Only a table that was read has them.
+            internal int End;
+            internal bool More;
             internal double Score;
             internal Raster Template;
             readonly List<Point> strokes=new List<Point>();

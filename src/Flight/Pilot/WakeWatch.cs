@@ -197,9 +197,10 @@ namespace EveOS
             Rectangle? table;
             PilotRow[] pilots;
             string lost;
-            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots,out lost));
+            bool more;
+            var rows=ChaseRule.Enemies(HugePanelReader.WakeRows(s.Panel,out table,out pilots,out lost,out more));
             string tab=HugePanelReader.OpenTab(s.Panel,table);
-            var o=new WakeRule.Look{At=at,Lost=lost,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
+            var o=new WakeRule.Look{At=at,Lost=lost,More=more,Pilots=pilots,Enemies=ChaseRule.Presence.Of(rows),Tab=tab,TabShows=tabs.Shows(tab),Speed=HugePanelReader.ReadWarpSpeed(s.Ship)};
             bool known=rows!=null || pilots!=null;
             tabs.Read(known?tab:null,at);
             // A tab on which enemies could be told before is unread now, not blank.
@@ -216,7 +217,7 @@ namespace EveOS
         static Map Facts(WakeRule.Look o){
             // How many of each colour. The picture of a name stays in memory.
             var pilots=o.Pilots==null?null:o.Pilots.GroupBy(p=>p.Colour==null?"unknown":p.Colour.Name).ToDictionary(g=>g.Key,g=>(object)g.Count());
-            return new Map{{"pilots",pilots},{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},
+            return new Map{{"pilots",pilots},{"enemies",o.Enemies==null?null:(object)o.Enemies.Seen},{"nearestM",o.Enemies==null?null:(object)o.Enemies.NearestM},{"longer",o.More?(object)true:null},
                 {"tabKnown",o.Tab==null?null:(object)o.TabShows},{"unit",o.Speed.Unit.ToString()},{"mps",o.Speed.Mps}};
         }
         // For the reflex, which has the screen now. Nobody to tell without a thread.

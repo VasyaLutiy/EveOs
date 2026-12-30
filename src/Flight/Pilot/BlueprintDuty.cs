@@ -131,6 +131,7 @@ namespace EveOS
         readonly object sync=new object();
         Thread hand;
         string off,wait="still",hold="still";
+        bool longer;
         // Since when nobody but EveOS has moved the mouse, and where it rests.
         long handAt,readAt=-1;
         Point? place;
@@ -249,11 +250,11 @@ namespace EveOS
                 if(Off("capsule"))tell(DutyWords.Over("capsule"));
                 return false;
             }
-            Read(o.Pilots!=null,"table_unread");
+            Read(o.Pilots!=null,o.Lost==HugePanelReader.NoEdge?"edge_unread":"table_unread");
             var s=o.Speed.Unit;
             string why=rule.Look(o.Pilots,seen.Tracks,o.At,seen.Warping || s==WarpSpeed.Scale.Kilometres || s==WarpSpeed.Scale.Au);
             string held=Held()??(here?null:"ship_unseen");
-            lock(sync)wait=held??rule.Waits;
+            lock(sync){wait=held??rule.Waits;longer=o.More;}
             return why!=null && held==null && take(this,why);
         }
         // No picture at all: another window, another size, the pilot elsewhere.
@@ -315,7 +316,7 @@ namespace EveOS
                 return new {duty=Id,blueprint=Name,state,code,waitingFor=off!=null || code==null?null:DutyWords.Wait(code),
                     detail=off!=null?DutyWords.Over(off):state!="paused"?null:"Корабль рефлекс сейчас не возьмёт. "+
                         (control=="focus_paused"?DutyWords.Resume:control=="control_lost"?"Нужен перезапуск сессии.":"Дежурство продолжится само."),
-                    fightLimitSec=Seconds,onSec=Now/1000,taken,last};
+                    list=longer?WakeWords.Longer:null,fightLimitSec=Seconds,onSec=Now/1000,taken,last};
             }
         }
     }

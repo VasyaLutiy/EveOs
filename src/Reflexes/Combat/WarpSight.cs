@@ -1,5 +1,6 @@
 #if DIRECT_PILOT
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 
@@ -95,19 +96,69 @@ namespace EveOS {
             catch(FormatException){return false;}
             return p.Length==wa*14 && q.Length==wc*14 && TabAlike(p,wa,q,wc)>=.80;
         }
+        // Right borders between these lines: the shade of a window on the left and its
+        // line on the right. A scroll bar is much brighter than that line.
+        static List<int> Borders(Raster b,int first,int last,int shade){
+            var borders=new List<int>();
+            for(int x=100;x<b.w-1;x++){
+                int seen=Enumerable.Range(first,last-first+1).Count(y=>Math.Abs(b.G(x-3,y)-shade)<=2 &&
+                    (new[]{b.G(x,y),b.G(x+1,y)}.Any(g=>g>=shade+WindowLine && g<=shade+BrightLine) || OnSky(b.G(x+1,y)-shade,b.G(Math.Min(x+4,b.w-1),y)-shade)));
+                if(seen*5>=(last-first+1)*4 && (borders.Count==0 || x-borders.Last()>4))borders.Add(x+1);
+            }
+            return borders;
+        }
+        // The window right under the table of pilots, where the pilot changes her tabs
+        // herself (#184). In pixels of the client, null with the reason when it cannot
+        // be told for sure. Two windows side by side are not chosen between.
+        internal static Rectangle? TabsWindow(Bitmap full,out string why){
+            why="not_ready";
+            if(!Ready || full.Width!=1920 || full.Height!=1008)return null;
+            Raster b;
+            using(var column=full.Clone(new Rectangle(PanelArea.X,0,PanelArea.Width,full.Height),System.Drawing.Imaging.PixelFormat.Format32bppRgb))b=new Raster(column);
+            var tables=Tables(b.Above(PanelArea.Height));
+            why="table_unread";
+            if(tables.Length==0 || Lower(b,tables[0]))return null;
+            int end=WindowEnd(b,tables[0]),shade=WindowShade(b,tables[0]-10);
+            why="edge_unread";
+            if(end==0)return null;
+            why="no_window";
+            // Between the tabs and the headings a line runs through a window, two or three
+            // pixels high. Where one window ends and the next begins it is more.
+            int first=0,last=0;
+            for(int y=end+1;y<b.h && (first==0 || y-last<=3);y++){
+                if(!LeftMargin(b,y,shade)){if(first>0 && last-first<20)first=0;continue;}
+                if(first==0)first=y;
+                last=y;
+            }
+            if(first==0 || last-first<60)return null;
+            var borders=Borders(b,first,last,shade);
+            why=borders.Count==0?"edge_unread":"two_windows";
+            if(borders.Count!=1)return null;
+            // Something over its left side would end it as well, but that is no edge.
+            int right=borders[0],lit=0;
+            for(int x=2;x<right && last+3<b.h;x++)if(Enumerable.Range(last+1,3).Max(y=>b.G(x,y))>=shade+WindowLine-1)lit++;
+            why="edge_unread";
+            if(last+3<b.h && lit*4<right*3)return null;
+            why=null;
+            int top=Math.Max(end,first-2);
+            return new Rectangle(PanelArea.X,top,Math.Min(b.w,right+2),Math.Min(b.h,last+3)-top);
+        }
         // Rows of the open tab, null when no known table is there. pilots: the
         // rows of the table with the heading Militia, where a side is a colour.
         internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots){string lost;return WakeRows(panel,out table,out pilots,out lost);}
         // lost: the heading that was not found, null when a table was read. A table
         // with it: whole and in sight, but without the heading Militia.
-        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots,out string lost){
-            table=null;pilots=null;lost=null;
+        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots,out string lost){bool more;return WakeRows(panel,out table,out pilots,out lost,out more);}
+        // more: the list is longer than its window, so nobody may take it for whole.
+        internal static OverviewContact[] WakeRows(Bitmap panel,out Rectangle? table,out PilotRow[] pilots,out string lost,out bool more){
+            table=null;pilots=null;lost=null;more=false;
             if(!Ready)return null;
             int? km,dx;
             HugeOverview.Header layout;
             var rows=Rows(panel,out km,out dx,MotionReaderVersion,out layout);
             if(rows==null)pilots=PilotRows(panel,out layout,out lost);
             if(layout!=null && (rows!=null || pilots!=null || lost!=null))table=new Rectangle(layout.Left,layout.Row,1,1);
+            more=(rows!=null || pilots!=null) && layout.More;
             return rows;
         }
     }

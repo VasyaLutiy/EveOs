@@ -107,7 +107,7 @@ namespace EveOS {
         PilotRow[] table;
         // Only this place is told to the rules, whatever stands in the others.
         TargetCard card;
-        bool active,unread;
+        bool active,unread,hiddenEdge,longer;
         long lookAt;
 
         // Only colours the active profile attacks may be named, see Refuse.
@@ -191,8 +191,11 @@ namespace EveOS {
         bool Wanted(PilotTracks.Pilot p){return p.Row.Enemy && prey.Contains(p.Row.Colour) && (names==null || came.Contains(p.Ref));}
 
         // Every look at the table. Null rows: it was not read.
-        internal void Observe(PilotRow[] rows,long at){
+        // lost: why not. more: the list is longer than its window (#184), and that is
+        // only told: it is sorted by distance, so whoever is hidden is farther away.
+        internal void Observe(PilotRow[] rows,long at,string lost=null,bool more=false){
             pilots.Observe(rows,at);
+            hiddenEdge=rows==null && lost==HugePanelReader.NoEdge;longer=more;
             if(Prey!=null && !pilots.All.Contains(Prey)){
                 // The table was covered for long. The same name is the same pilot.
                 var again=pilots.All.OrderByDescending(p=>HugePanelReader.NameAlike(p.Row.Name,Prey.Row.Name)).FirstOrDefault(p=>HugePanelReader.NameAlike(p.Row.Name,Prey.Row.Name)>=PilotTracks.SameName);
@@ -272,7 +275,7 @@ namespace EveOS {
             var here=pilots.All.Where(p=>p.SeenAt==at && Wanted(p)).ToArray();
             var near=here.Where(p=>p.Row.Contact.Distance<=plan.WithinM).ToArray();
             var ready=near.Where(p=>p.Free && Reason(p)!=null).OrderBy(p=>p.Row.Contact.Distance).ToArray();
-            Waits=blind??(unread?"table_unread":seen>most?"more_enemies":here.Length==0?"nobody":ready.Length>0?null:
+            Waits=blind??(unread?hiddenEdge?"edge_unread":"table_unread":seen>most?"more_enemies":here.Length==0?"nobody":ready.Length>0?null:
                 near.Any(p=>p.Free)?"tried":
                 near.Length>0?near.Any(p=>p.Row.SpeedAtLeast.HasValue)?"in_warp":near.All(p=>!p.Row.Contact.Velocity.HasValue)?"speed_unread":"maybe_in_warp":
                 here.Any(p=>p.Flight==PilotTracks.Flight.Inbound)?"in_warp":here.All(p=>!p.Row.Contact.Distance.HasValue)?"distance_unread":"too_far");
@@ -437,17 +440,18 @@ namespace EveOS {
         internal object Report(bool firing=false){
             var p=Prey;
             return new {state=Now==Phase.Watch?"watching":Now==Phase.Locking?"locking":"held",waitingFor=Waits==null?null:AmbushWords.Wait(Waits),code=Waits,
-                pilot=p==null?null:(object)new {colour=p.Row.Colour==null?null:p.Row.Colour.Name,distanceM=p.Row.Contact.Distance??p.LastM},enemies=seen,
+                pilot=p==null?null:(object)new {colour=p.Row.Colour==null?null:p.Row.Colour.Name,distanceM=p.Row.Contact.Distance??p.LastM},enemies=seen,list=longer?AmbushWords.Longer:null,
                 weapon=firing && p==null?"уже работает по другой цели. Рефлекс его не тронет, выключи сама, иначе по пилоту он не откроет огонь":null};
         }
     }
 
     static class AmbushWords {
+        internal const string Longer="Список длиннее окна: ниже, за прокруткой, врагов может быть больше.";
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
             {"nobody","врага атакуемого цвета на вкладке нет"},{"in_warp","враг ещё в варпе, клиент его не захватит"},{"maybe_in_warp","не видно, вышел ли враг из варпа"},
             {"too_far","враг дальше, чем разрешает засада"},{"distance_unread","дистанция врага не читается"},{"speed_unread","скорость врага не читается, вышел ли он из варпа, неизвестно"},
             {"tried","захват не подтвердился, для новой попытки нужен новый повод"},{"more_enemies","врагов больше, чем разрешает чертёж"},
-            {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок или поверх стоит окно"},{"cursor_over_table","мышь стоит над Overview, убери её на космос"},
+            {"table_unread","вкладка Targets не читается: открыта другая, закрыт заголовок или поверх стоит окно"},{"edge_unread","не видно нижнего края окна Targets, поверх него другое окно или меню"},{"cursor_over_table","мышь стоит над Overview, убери её на космос"},
             {"cards_unread","карточки целей не читаются"},{"no_free_place","все места для карточек заняты"},{"cards_changing","карточки целей меняются"},{"late_frame","кадр устарел, беру новый"},
             {"capture_failed","кадр не получен"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно"},{"locking","захват нажат, жду карточку"},{"lock_not_begun","захват не начался, враг может быть ещё под защитой после варпа, повторяю"},{"not_clicked","клик не сделан, беру новый кадр"},{"card_not_active","активна другая карточка"},
             {"active_card_unread","не видно, какая карточка активна"},{"target_unproven","карточки сдвинулись, ищу его карточку"}};
@@ -471,7 +475,7 @@ namespace EveOS {
         static readonly Dictionary<string,string> details=new Dictionary<string,string>{
             {"already_here","уже был здесь"},{"landed","повод: вышел из варпа"},{"here","повод: он здесь"},{"came_near","повод: подошёл снова"},{"nearer","повод: стал ближе"},{"lock_lost","повод: прежний захват пропал"},
             {"again","захват не начался, повторяю"},{"protected","повод: защита после варпа кончилась"},{"lock_began","захват уже идёт"},
-            {"row_changed","строка сменила место"},{"by_itself","сделал клиент"},{"by_click","после клика"},{"card_gone","карточка пропала"},{"he_left","его нет на вкладке"},{"unproven","не видно, какая карточка его"}};
+            {"row_changed","строка сменила место"},{"row_covered","не видно, что строка ещё внутри окна Targets"},{"by_itself","сделал клиент"},{"by_click","после клика"},{"card_gone","карточка пропала"},{"he_left","его нет на вкладке"},{"unproven","не видно, какая карточка его"}};
         internal static string Say(Ambush.Step s){
             string detail;
             return "Засада, пилот "+s.Pilot+(s.Colour==null?"":" ("+s.Colour+")")+(s.DistanceM.HasValue?", "+BlueprintWords.Number(Blueprint.Distance,s.DistanceM.Value):"")+": "+steps[s.What]+

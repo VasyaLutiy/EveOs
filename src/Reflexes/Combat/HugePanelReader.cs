@@ -19,6 +19,9 @@ namespace EveOS {
             internal int w,h;
             internal int[] p;
             internal Raster(int width,int height){w=width;h=height;p=new int[w*h];}
+            // The same picture down to a line. Whoever reads it cannot get below.
+            internal Raster Above(int line){return new Raster(w,line,p);}
+            Raster(int width,int height,int[] pixels){w=width;h=height;p=pixels;}
             internal Raster(Bitmap b){
                 w=b.Width;h=b.Height;p=HugeOverview.Raster.Pixels(b);
             }
@@ -294,6 +297,107 @@ namespace EveOS {
             Header layout;
             return Rows(panel,out selectedKm,out velocityDx,readerVersion,out layout);
         }
+        // Two windows with a table may stand in the panel, one under the other (#184).
+        // The client paints a window in one shade, whatever is behind it, and draws a
+        // line around it that is 8 to 11 of 255 lighter. Beside the painted rows both
+        // margins are free, so a window goes on as long as one of them shows the shade
+        // and the line of that side, and ends at the line that crosses all of it. A
+        // tooltip or a menu never hides both margins at one height and has no such line.
+        // The tooltip of a tab hides up to 280 of the 544 pixels of an edge.
+        const int WindowLine=5,BrightLine=40,EdgeSeen=200;
+        static bool Margin(Raster b,int y,int ground,int from,int to,int line,int end){
+            int plain=0,lit=0;
+            for(int x=from;x<=to;x++)if(Math.Abs(b.G(x,y)-ground)<=2)plain++;
+            for(int x=line;x<=end;x++)lit=Math.Max(lit,b.G(x,y));
+            // One of them may be a dot that the client strews over the ground.
+            return plain>=to-from && lit>=ground+WindowLine;
+        }
+        static bool LeftMargin(Raster b,int y,int ground){return Margin(b,y,ground,6,10,0,4);}
+        static bool Beside(Raster b,int y,int ground){return LeftMargin(b,y,ground) || Margin(b,y,ground,533,536,539,543);}
+        // The shade of the window at this line, -1 when neither margin tells it.
+        static int WindowShade(Raster b,int y){
+            foreach(int x in new[]{8,7,534,535})if(Beside(b,y,b.G(x,y)))return b.G(x,y);
+            return -1;
+        }
+        // first: the middle of the first row. The line where the window of the table
+        // ends, the height of the picture when it goes on below it, and 0 when that
+        // cannot be seen. Then nobody knows whose the lowest rows are.
+        static int WindowEnd(Raster b,int first){
+            int top=first-10,shade=WindowShade(b,top);
+            if(shade<0)return 0;
+            for(int y=top;y<b.h;y++){
+                if(Beside(b,y,shade))continue;
+                // A tooltip that lets the ground through may hide the line at the margin. The
+                // line may touch this one with so little that the next one shows it.
+                for(int at=Math.Max(top,y-3);at<=Math.Min(y+1,b.h-1);at++)if(EdgeAt(b,at,shade))return at;
+                return 0;
+            }
+            return b.h;
+        }
+        // The line across the window: the ground right above it, and no row, which would
+        // go on below. Its brightness is split between two lines when it falls between.
+        // Below it is darker ground, another window or the sky. A sky as bright as the
+        // line leaves only the margins to tell them apart: a row never reaches into them.
+        static bool EdgeAt(Raster b,int y,int shade){
+            Func<int,int,int> over=(x,line)=>b.G(x,Math.Min(line,b.h-1))-shade;
+            Func<int,bool> thin=x=>{
+                int v=Math.Max(over(x,y),over(x,y+1));
+                return v>=WindowLine-1 && v<=BrightLine && Math.Abs(over(x,y-3))<=2;
+            };
+            int seen=0,ends=0,sky=0;
+            for(int x=2;x<b.w-2;x++){
+                if(thin(x)){
+                    seen++;
+                    int v=Math.Max(over(x,y),over(x,y+1));
+                    if(y+6>=b.h || Enumerable.Range(y+2,5).Any(j=>over(x,j)<v))ends++;
+                }
+                if(Math.Abs(over(x,y-3))<=2 && OnSky(over(x,y),over(x,y+3)))sky++;
+            }
+            return ends>=EdgeSeen || sky>=EdgeSeen || seen>=EdgeSeen && (Enumerable.Range(6,5).All(thin) || Enumerable.Range(533,4).All(thin));
+        }
+        // Between the ground and a bright sky stands the line, and it is neither. What
+        // lies over the window as a plain bright patch has no such line.
+        static bool OnSky(int line,int beyond){return beyond>BrightLine && line>=3 && line*5<=beyond*3;}
+        // Another window stands above this one, at the same left side. So this table is
+        // the lower one, and the upper one was not recognised. The title, the tabs and
+        // the headings of its own window take less than a hundred lines.
+        static bool Lower(Raster b,int first){
+            int shade=WindowShade(b,first-10);
+            for(int y=first-100,run=0;shade>=0 && y>=0;y--)if((run=LeftMargin(b,y,shade)?run+1:0)>=12)return true;
+            return false;
+        }
+        // The first row of every table in the panel, from the top.
+        static int[] Tables(Raster b){
+            var view=b.View();
+            var same=new double[b.h];
+            for(int y=178;y<=b.h-9;y++)same[y]=refs.Max(h=>h.MatchArea(view,0,y,distanceWord[0],distanceWord[1]));
+            var found=new List<int>();
+            for(int y=178;y<=b.h-9;y++)
+                if(same[y]>=.75 && Enumerable.Range(y-12,25).All(i=>i==y || i>=b.h || (i<y?same[i]<same[y]:same[i]<=same[y])))found.Add(y);
+            return found.ToArray();
+        }
+        // Left and right end of the word Distance in the reference headings.
+        static readonly int[] distanceWord={34,80};
+        // Beside a list that is longer than its window stands a bar, two pixels wide.
+        static bool ScrollBar(Raster b,int first){
+            for(int x=522;x<=531;x++)for(int y=first-9,run=0;y<b.h;y++){
+                run=b.G(x,y)-Math.Max(b.G(x-5,y),b.G(x+5,y))>=25?run+1:0;
+                if(run>=12)return true;
+            }
+            return false;
+        }
+        // b ends with the window. last: the lowest row that was read, 0 without one.
+        static void Bounds(Header layout,Raster b,int panel,int last){
+            layout.End=b.h;
+            layout.More=ScrollBar(b,layout.Row) || b.h==panel && last+RowPitch+9>=b.h;
+        }
+        // Whether the window that had its first row at top still holds a click at row:
+        // no edge of a window runs between them. False too where that cannot be seen.
+        internal static bool Holds(Bitmap panel,int top,int row){
+            var b=new Raster(panel);
+            int shade=WindowShade(b,top-10);
+            return shade>=0 && row+8<b.h && Enumerable.Range(top-10,row+19-top).All(y=>Beside(b,y,shade));
+        }
         // A dash in place of a speed, at the right edge of its column.
         static bool Dash(Raster b,int dx,int row,bool radial){
             var ink=Split(b,dx+(radial?370:319),row-7,radial?52:48,15);
@@ -308,6 +412,14 @@ namespace EveOS {
             using(var frame=new Bitmap(1920,1008)){
                 Require(panel.Width==544 && panel.Height==610,"Expected Panel (1376,0,544,610)");
                 var b=new Raster(panel);
+                if(readerVersion>=12){
+                    var tables=Tables(b);
+                    // The one of pilots goes first, wherever it stands.
+                    if(tables.Length==0 || Lower(b,tables[0]) || tables.Length>1 && tables.Any(y=>OfPilots(b,y)))return null;
+                    int end=WindowEnd(b,tables[0]);
+                    if(end==0)return null;
+                    b=b.Above(end);
+                }
                 var a=Locate(b);
                 bool typed=true;
                 if(a==null || (readerVersion>=3?!AlignedColumns(b,a):a.Left!=0)){
@@ -324,7 +436,7 @@ namespace EveOS {
                 var rows=new List<OverviewContact>();
                 // Rows are not a whole number of pixels apart. By the fifteenth
                 // a step of 19 is more than two pixels short.
-                for(int index=0,y=a.Row;y+9<panel.Height;index++,y=a.Row+(readerVersion>=12?(int)(index*RowPitch):index*19)){
+                for(int index=0,y=a.Row;y+9<b.h;index++,y=a.Row+(readerVersion>=12?(int)(index*RowPitch):index*19)){
                     var icon=ShadowShape(frame,y);
                     bool selected=CombatVision.Highlight(frame,y);
                     bool player=readerVersion>=8 && icon==NpcIcon.Unknown && OverviewSensor.PlayerTriangle(frame,y);
@@ -364,6 +476,7 @@ namespace EveOS {
                     }
                     rows.Add(c);
                 }
+                if(readerVersion>=12)Bounds(a,b,panel.Height,rows.Count==0?0:rows.Last().Row);
                 return rows.ToArray();
             }
         }
