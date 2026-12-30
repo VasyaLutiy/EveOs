@@ -22,6 +22,8 @@ namespace EveOS {
         internal bool? Closer;
         // The picture of the name. It is never read, only compared.
         internal double[] Name;
+        // The first row of his table.
+        internal int Top;
         // The words the caption may show for him: the type of his ship, or the name
         // of the row when that is no pilot. As much of them as the columns show.
         internal WordCell Type,Label;
@@ -37,7 +39,7 @@ namespace EveOS {
     // order and their widths may change. No input capability.
     static partial class HugePanelReader {
         // Left and right end of a word in the reference headings.
-        static readonly int[] distanceWord={34,80},nameWord={102,132},typeWord={193,219},speedWord={329,365},radialWord={376,404},transversalWord={433,468};
+        static readonly int[] nameWord={102,132},typeWord={193,219},speedWord={329,365},radialWord={376,404},transversalWord={433,468};
         // "Militia" is not among the references: its ink, two hex digits a pixel.
         static readonly string[] militiaWord={
             "00000000000000000010030c050306000000000000060000000000000000",
@@ -152,19 +154,30 @@ namespace EveOS {
             layout=null;lost="picture";
             if(!Ready || panel.Width!=544 || panel.Height!=610)return null;
             var b=new Raster(panel);
-            var view=b.View();
-            int first=0;
-            double best=0,fits=0;
-            // Distance keeps its place, like the icons beside it.
-            for(int y=178;y<=b.h-9;y++){
-                double same=refs.Max(h=>h.MatchArea(view,0,y,distanceWord[0],distanceWord[1]));
-                if(same>best){best=same;first=y;}
+            lost=Lost("distance",0);
+            // Distance keeps its place, like the icons beside it. A window with other
+            // tabs may stand below or above (#184): the table of pilots is the one with
+            // the heading Militia, and what is told of an unread one is about the first.
+            var tables=Tables(b);
+            for(int i=0;i<tables.Length;i++){
+                Header seen;
+                string why;
+                var rows=PilotRows(b,tables[i],out seen,out why);
+                if(rows!=null || i==0){layout=seen;lost=why;}
+                if(rows!=null)return rows;
             }
+            return null;
+        }
+        static bool OfPilots(Raster b,int first){return Words(b,first).Any(w=>w.Left>90 && Word(b.View(),"militia",w.Left,first)>=WordSame);}
+        internal const string NoEdge="edge";
+        static PilotRow[] PilotRows(Raster b,int first,out Header layout,out string lost){
+            layout=null;
+            int height=b.h;
+            var view=b.View();
             var off=PointF.Empty;
-            if(best>=.75)fits=Word(view,"distance",distanceWord[0],first,out off);
-            lost=Lost("distance",fits);
-            if(fits<WordSame)return null;
-            best=fits;
+            double best=Word(view,"distance",distanceWord[0],first,out off);
+            lost=Lost("distance",best);
+            if(best<WordSame)return null;
             var words=Words(b,first);
             string missing=null;
             Func<string,bool,int> find=(word,ends)=>{
@@ -182,10 +195,18 @@ namespace EveOS {
             int militia=find("militia",false),name=find("name",true);
             Span speed=column("velocity"),radial=column("radial");
             lost=missing;
+            int end=0;
             if(missing!=null){
-                if(militia<0 && name>=0 && Uncovered(b,first))layout=refs[0].At(first,best);
+                if(militia>=0 || name<0 || !Uncovered(b,first))return null;
+                // Whole, but the table above it, which may be the one of pilots, is not.
+                if(Lower(b,first)){lost=Lost("distance",0);return null;}
+                if((end=WindowEnd(b,first))==0){lost=NoEdge;return null;}
+                layout=refs[0].At(first,best);
+                Bounds(layout,b.Above(end),height,0);
                 return null;
             }
+            if((end=WindowEnd(b,first))==0){lost=NoEdge;return null;}
+            b=b.Above(end);
             Span transversal=column("transversal"),type=column("type");
             lost=null;
             layout=refs[0].At(first,best);
@@ -210,13 +231,14 @@ namespace EveOS {
                 var v=ReadSpeed(b,speed,y,fill.G);
                 var r=ReadSpeed(b,radial,y,fill.G);
                 var t=transversal==null?new CellSpeed():ReadSpeed(b,transversal,y,fill.G);
-                rows.Add(new PilotRow{Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),Type=type==null?null:ReadWord(b,type.Left-4,type.Right+ColumnGap-5,y,fill.G),
+                rows.Add(new PilotRow{Top=first,Colour=colour,Enemy=enemy,SpeedAtLeast=v.AtLeast,Closer=r.Any?r.Minus:(bool?)null,Name=NamePicture(b,words[name].Left,words[name+1].Left-6,y,fill.G),Type=type==null?null:ReadWord(b,type.Left-4,type.Right+ColumnGap-5,y,fill.G),
                     Label=ReadWord(b,words[name].Left-4,words[name+1].Left-5,y,fill.G),Lock=LockMark(b,y,fill.B),
                     Contact=new OverviewContact{Row=y,Hostile=enemy,PlayerOutline=true,Distance=distance,Velocity=v.Value,Radial=r.Value,Transversal=t.Value,
                         // The highlight of the chosen row makes a painted one lighter.
                         Selected=chosen || colour==null && fill.B-fill.R>12 && fill.G-fill.R>8,
                         Bracket=IncomingAggression.Unknown,TypeMark=new byte[0],Immobile=v.Any || r.Any?false:(bool?)null}});
             }
+            Bounds(layout,b,height,rows.Count==0?0:rows.Last().Contact.Row);
             return rows.ToArray();
         }
         // A menu, a tooltip or a window over the headings has an edge, and the edge

@@ -54,9 +54,11 @@ namespace EveOS
             ambush=plan.Ambush==null?null:new Ambush(plan,AttackProfile.Current,Arrivals);
             lookedAt=-1;cardsBefore=null;calm="still";firing=false;
         }
-        static PilotRow[] Table(Bitmap panel){
+        static PilotRow[] Table(Bitmap panel){string lost;bool more;return Table(panel,out lost,out more);}
+        static PilotRow[] Table(Bitmap panel,out string lost,out bool more){
             HugeOverview.Header layout;
-            var rows=HugePanelReader.PilotRows(panel,out layout);
+            var rows=HugePanelReader.PilotRows(panel,out layout,out lost);
+            more=rows!=null && layout.More;
 #if BLUEPRINT_TESTS
             if(Rows!=null && rows!=null)Rows(rows);
 #endif
@@ -68,18 +70,24 @@ namespace EveOS
         // Nor captions with the type of a pilot's ship.
         internal static Action<ChaseRule.Observation> Judged {get;set;}
 #endif
+        void Watched(Bitmap panel,long at){
+            string lost;
+            bool more;
+            var rows=Table(panel,out lost,out more);
+            ambush.Observe(rows,at,lost,more);
+        }
         // Between two full pictures. True when the loop has nothing else to do.
         bool Lurk(long at){
             if(!Watching || !Report.Began || order!=null || lookedAt<0 || at-lookedAt>=WatchMs)return false;
-            PilotRow[] rows=null;
+            bool seen=false;
             string blind=Blind();
             long when=clock.ElapsedMilliseconds;
             if(blind==null)try{
-                using(var panel=Glance()){rows=Table(panel);}
+                using(var panel=Glance()){Watched(panel,when);seen=true;}
             }catch(InvalidOperationException){blind="capture_failed";}
             // The guard has seen that key as well and ends it.
             catch(OperationCanceledException){blind="capture_failed";}
-            ambush.Observe(rows,when);
+            if(!seen)ambush.Observe(null,when);
             if(ambush.Aim(blind??calm,when)!=null)Strike();
             Told();
             halted.WaitOne((int)Math.Max(0,GlanceMs-(clock.ElapsedMilliseconds-at)));
@@ -173,7 +181,7 @@ namespace EveOS
         bool Attack(){
             using(var s=new Shot()){
                 if(!Capture(s,false)){ambush.Aim("capture_failed",clock.ElapsedMilliseconds);return Unclicked();}
-                ambush.Observe(Table(s.Panel),s.At);
+                Watched(s.Panel,s.At);
                 // The ship may be gone since the last full picture.
                 var prey=ambush.Aim(Blind()??(vessel.Look(s.Ship)?null:"ship_unseen")??calm,s.At);
                 var now=HugePanelReader.ReadCardArea(s.Cards);
@@ -216,7 +224,13 @@ namespace EveOS
         // over the row by now, and what that changes is no news.
         // again: a lock that has begun meanwhile must not be touched.
         static string Moved(Bitmap full,PilotTracks.Pilot prey,bool again){
-            var rows=Seated(full);
+            PilotRow[] rows;
+            using(var panel=full.Clone(ChaseSight.PanelArea,full.PixelFormat)){
+                // Another window may stand under his table. A click there would be on
+                // somebody else, so here not seeing is a sign as well (#184).
+                if(!HugePanelReader.Holds(panel,prey.Row.Top,prey.Row.Contact.Row))return "row_covered";
+                rows=Table(panel);
+            }
             if(rows==null)return null;
             var same=rows.OrderByDescending(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)).FirstOrDefault(r=>HugePanelReader.NameAlike(r.Name,prey.Row.Name)>=PilotTracks.SameName);
             if(same!=null)return Math.Abs(same.Contact.Row-prey.Row.Contact.Row)>3?"row_changed":again && same.Lock!=OurLock.None?"lock_began":null;
@@ -242,7 +256,7 @@ namespace EveOS
         ChaseRule.Observation Ambushed(Shot shot,BlueprintSight.Look look){
             var seen=shot.Read.Seen;
             lookedAt=shot.At;
-            ambush.Observe(Table(shot.Panel),shot.At);
+            Watched(shot.Panel,shot.At);
             ambush.See(seen.Cards,shot.At);
             cardsBefore=seen.Cards==null?(int?)null:seen.Cards.Length;
             look.Released=ambush.Released;

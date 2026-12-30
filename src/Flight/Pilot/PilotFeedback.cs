@@ -14,7 +14,7 @@ namespace EveOS
             "invalid_modifierLeadMs invalid_modifierTailMs invalid_speed invalid_moveAway invalid_kind invalid_ticks "+
             "invalid_modifier invalid_format invalid_key invalid_regions invalid_name invalid_width invalid_height "+
             "invalid_profile invalid_waitForActiveMs unexpected_field expected_object duplicate_region "+
-            "full_rejects_regions profile_not_calibrated expected_regions_in_order unknown_profile "+
+            "full_rejects_regions tabs_rejects_regions profile_not_calibrated expected_regions_in_order unknown_profile "+
             "modifier_required modifier_requires_left_click move_away_requires_plain_left drag_too_short "+
             "target_not_in_source target_not_in_output drag_not_in_source stale_frame expired_frame "+
             "stale_cursor expired_cursor get_cursor_required").Split(' '),StringComparer.Ordinal);
