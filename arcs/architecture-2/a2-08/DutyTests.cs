@@ -131,6 +131,56 @@ namespace EveOS
                 return Over(b,Takes(b,2,5000) && b.Until(()=>b.Client.At("Ctrl+pilot 1").Length==1,5000)?null:"the second one");
             }
         }
+        // #192. Compare notifications to the simulator's log after the ship is
+        // back. Asking for status in the callback itself could delay the loop.
+        static string Briefs(){
+            using(var b=Post(Dogged(),Armed())){
+                b.Client.Rockets=true;
+                if(!Ready(b))return Over(b,"never watches");
+                var foe=b.Client.Comes(ShowClient.Red,100,8896);
+                if(!Takes(b,1,4000) || !b.Until(()=>Shots(b).Length>0,20000))return Over(b,"no fire");
+                b.Client.Empty=true;
+                if(!b.Until(()=>Faint(b)>0,6000))return Over(b,"no warning");
+                if(!b.Until(()=>b.Client.At("Alt+F2").Length>0 && b.Client.At("Alt+F4").Length>0,20000))return Over(b,"no tackle");
+                b.Client.Leave(foe);
+                if(!Gives(b,1,15000) || !Ready(b))return Over(b,"no return");
+                var told=Heard(b,"");
+                Console.WriteLine("  "+b.Client.Sent+"\r\n  "+String.Join("\r\n  ",told));
+                if(told.Length!=4 || !told[0].Contains(Took) || !told[1].Contains("карточка активна") ||
+                    !told[2].Contains("Щит") || !told[3].Contains(Gave) || !told[3].Contains("Последний кадр боя") ||
+                    !told[3].Contains("Дежурство продолжается") || !told[2].Contains("op=stop"))return Over(b,"events or ownership");
+                if(Clicks(b)!=1 || Shots(b).Length!=1 || b.Client.At("Alt+F2").Length!=1 || b.Client.At("Alt+F4").Length!=1 ||
+                    b.Client.At(b.Order).Length!=1)return Over(b,"unexpected input");
+                var log=Log(b);
+                var frames=log.Where(x=>Equals(x["type"],"frame")).ToArray();
+                if(log.Count(x=>Equals(x["type"],"shield"))!=1 || log.Count(x=>Equals(x.Get("step"),"active"))!=1)return Over(b,"event count");
+                foreach(string line in told.Skip(1)){
+                    var frame=frames.SingleOrDefault(x=>line.Contains("capturedUtc="+x["utc"]+" "));
+                    if(frame==null)return Over(b,"no such frame");
+                    var view=frame["view"].AsMap();
+                    var signals=view["signals"].AsMap();
+                    var closing=Equals(view["distanceFrom"],"overview")?signals.Get(Blueprint.Closing.Name):null;
+                    if(!line.Contains("blueprint=group target="+(view["target"]??"?")+" distanceM="+(signals.Get(Blueprint.Distance.Name)??"?")+
+                        " closingMps="+(closing??"?")+" "))return Over(b,"wrong target, range or closing speed");
+                    foreach(Blueprint.Module m in Enum.GetValues(typeof(Blueprint.Module))){
+                        var value=signals.Get(Blueprint.Active(m).Name);
+                        if(!line.Contains(Blueprint.Code(m)+":"+(value==null?"unread":Convert.ToDouble(value)==1?"on":"off")))return Over(b,"module "+m);
+                    }
+                    if(line==told[1] && (view["target"]==null || frame!=frames.First(x=>x["view"].AsMap()["target"]!=null)))return Over(b,"wrong active frame");
+                    if(line==told[2] && (!line.Contains("shieldMaxPct="+Blueprint.Shield.Floor+" ") ||
+                        frame!=frames.Where(x=>((object[])x["view"].AsMap()["atMost"]).Contains(Blueprint.Shield.Name)).ElementAt(1)))return Over(b,"wrong warning frame");
+                    if(line==told[3] && frame!=frames.Last())return Over(b,"wrong last frame");
+                }
+                b.Client.Empty=false;
+                b.Client.Comes(ShowClient.Orange,100);
+                if(!Takes(b,2,5000))return Over(b,"no second take");
+                var takes=Heard(b,Took);
+                foreach(string take in takes)
+                    if(!take.Contains("Наблюдение capturedUtc=") || take.Contains("capturedUtc=?") || !take.Contains("blueprint=group target=? ") ||
+                        !take.Contains("op=stop") || take.Contains("shield") || take.Contains("modules=") || take.Contains("order="))return Over(b,"stale take");
+                return Over(b,takes.Length==2 && takes[0].Contains("(красный)") && takes[1].Contains("(оранжевый)")?null:"wrong arrivals");
+            }
+        }
         static string Nobody(){
             using(var b=Post(Trap(null,20000,5))){
                 b.Client.Stands(ShowClient.Red,9000);
@@ -213,7 +263,7 @@ namespace EveOS
                 b.Client.Leave(f);
                 if(!Gives(b,1,6000))return Over(b,"kept for nobody");
                 Console.WriteLine("  gone → given back "+(b.Client.Now-f.Goes)+" ms: "+Heard(b,Gave)[0]);
-                return Over(b,b.Client.Sent=="" && Heard(b,Gave)[0].Contains("Модули выключены")?null:"pressed");
+                return Over(b,b.Client.Sent=="" && Heard(b,Gave)[0].Contains("Все модули из правил чертежа выключены.")?null:"pressed or wrong modules");
             }
         }
         static string Refuses(){
@@ -918,6 +968,7 @@ namespace EveOS
             run("203 she changes the tab in her window",OwnTabs);
             run("204 the list is longer than its window",Longer);
             run("205 her window slides over his row",Slides);
+            run("206 combat messages match their frames and the next take starts fresh",Briefs);
         }
     }
 }

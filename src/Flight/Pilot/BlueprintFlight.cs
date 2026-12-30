@@ -30,8 +30,46 @@ namespace EveOS
         internal bool Piloted {get;set;}
         // The pilot's own calls, between two pictures and never inside a gesture.
         internal Action<PilotChannel> Serve {get;set;}
+        internal string BlueprintName {get;set;}
         // For whoever asks how it goes, on any thread.
-        internal sealed class Moment {internal View View;internal long At;internal string Wait,Passport;internal int? ClientM;}
+        internal sealed class Moment {
+            internal View View;
+            internal long At;
+            internal DateTime Utc;
+            internal string Wait,Passport;
+            internal int? ClientM;
+            static string StampUtc(DateTime utc){return utc==default(DateTime)?null:ChaseWriter.Stamp(utc);}
+            internal string CapturedUtc {get{return StampUtc(Utc);}}
+            // The tracker can remember a radial speed after the row has disappeared.
+            internal double? Closing {get{return View.DistanceFrom=="overview"?View[Blueprint.Closing]:null;}}
+            internal double? ShieldMax {get{return View.AtMost.Contains(Blueprint.Shield.Name)?View[Blueprint.Shield]:null;}}
+            static string Lit(double? v){return !v.HasValue?"unread":v==1?"on":"off";}
+            internal string OrderOnTarget {get{
+                var on=View[Blueprint.Ordered];
+                return View.OrderAssumed || !on.HasValue?"unread":on==1?"yes":"no";
+            }}
+            internal Dictionary<string,string> Modules {get{
+                return Enum.GetValues(typeof(Module)).Cast<Module>().ToDictionary(x=>Blueprint.Code(x),x=>Lit(View[Blueprint.Active(x)]));
+            }}
+            internal static string Number(double? x){return x.HasValue?x.Value.ToString("0.###",System.Globalization.CultureInfo.InvariantCulture):"?";}
+            internal static string When(string name,DateTime utc,long age){
+                string stamp=StampUtc(utc);
+                return " capturedUtc="+(stamp??"?")+" ageMs="+(stamp==null?"?":Math.Max(0,age).ToString())+" (при составлении) blueprint="+(name??"?");
+            }
+            internal string Brief(string name,long now,bool last=false){
+                var v=View;
+                return (last?" Последний кадр боя":" Кадр")+When(name,Utc,now-At)+
+                    " target="+Number(v.Issue==null?v.Readings.Subject:null)+" distanceM="+Number(v[Blueprint.Distance])+" closingMps="+Number(Closing)+
+                    " order="+BlueprintWords.Order(v)+" orderOnTarget="+(v.Issue==null?OrderOnTarget:"unread")+
+                    " shieldPct="+(ShieldMax.HasValue?"?":Number(v[Blueprint.Shield]))+" shieldMaxPct="+Number(ShieldMax)+
+                    " shieldLeftSec="+Number(v[Blueprint.ShieldLeft])+" (прогноз) modules="+String.Join(",",Modules.Select(x=>x.Key+":"+x.Value));
+            }
+        }
+        internal static string Last(BlueprintFlight f,string name,string end){
+            var m=f==null?null:f.Latest;
+            return end=="capsule"?" Показаний капсулы нет. blueprint="+name:
+                m==null?" Последнего кадра боя нет. blueprint="+name:m.Brief(name,f.Now,true);
+        }
         internal volatile Moment Latest;
         // What the beginning waits for.
         internal volatile string Awaited;
@@ -388,7 +426,8 @@ namespace EveOS
                     if(view[Blueprint.Shield].HasValue)low=Yields && (floor || danger.Any(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))))?low+1:0;
                     if(view[Blueprint.Shield].HasValue || !Yields)shieldAt=shot.At;
                     if(view[Blueprint.Shield].HasValue)faint=floor?faint+1:0;
-                    if(faint>=Twice && !Yields)Faint();
+                    var moment=new Moment{View=view,At=shot.At,Utc=shot.Utc,Passport=sight.Passport,ClientM=sight.SettingM};
+                    if(faint>=Twice && !Yields)Faint(moment);
                     // The client orbits where it is told to in its own settings.
                     range=view.Readings.Blocked!=null?range+1:0;
                     // Blind to the shield the hands pause, they do not give up.
@@ -401,7 +440,9 @@ namespace EveOS
                     }
                     gone=view.Readings.Stop!=null?gone+1:0;
                     if(low>=Twice && Alarm==null)Alarm=danger.Where(r=>r.When.All(c=>c.Holds(view.Readings.Read(c.Signal)))).Select(r=>r.Text).FirstOrDefault()??"щит так низко, что не читается";
-                    Latest=new Moment{View=view,At=shot.At,Wait=wait,Passport=sight.Passport,ClientM=sight.SettingM};
+                    moment.Wait=wait;
+                    Latest=moment;
+                    RememberActive(moment);
                     if(Paused!=null){
                         Resume();
                         // The sound took longer than a picture stays fresh.
@@ -484,14 +525,14 @@ namespace EveOS
         }
         // Once in a run. Whether to go on is the pilot's question, the reflex does.
         bool faintTold;
-        void Faint(){
+        void Faint(Moment moment){
             if(faintTold)return;
             faintTold=true;
             string text="Щит "+BlueprintWords.Number(Blueprint.Shield,Blueprint.Shield.Floor)+" или меньше, точнее не читается. В чертеже нет правила отдать корабль, рефлекс продолжает.";
             say(Stamp()+"  "+text);
             Report.Step(clock.ElapsedMilliseconds,text);
             files.Line(new {type="shield",utc=ChaseWriter.Stamp(DateTime.UtcNow),atMost=Blueprint.Shield.Floor});
-            if(Wake!=null)Wake(text+" Забрать корабль — op=stop.");
+            if(Wake!=null)Wake(text+" Забрать корабль — op=stop."+moment.Brief(BlueprintName,Now));
         }
         internal const string Obstructed="point_obstructed";
         // The owner of the input may notice the end before the guard does.
