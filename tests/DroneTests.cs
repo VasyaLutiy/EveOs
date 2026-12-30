@@ -161,6 +161,25 @@ static class DroneTests {
             Check(dev.keys=="+16+70-70-16+16+82-82-16","exactly one launch and recall");
         }
     }
+    // Two windows of Overview stand one under the other now, so the drones are lower
+    // (#184). Only the place the pilot names counts, and what stands above is not read.
+    static void UnderTwoWindows(){
+        using(var panel=Panel("idle"))
+        using(var client=new Bitmap(1920,1008)){
+            int x=1376,y=1008-panel.Height;
+            using(var g=Graphics.FromImage(client))using(var font=new Font("Consolas",13,GraphicsUnit.Pixel)){
+                g.Clear(Color.Black);
+                using(var ground=new SolidBrush(Color.FromArgb(10,11,12)))g.FillRectangle(ground,x,0,544,y);
+                for(int row=0;y-20*row>300;row++)g.DrawString("Drones in Bay (9)   Drones in Space (1/4)",font,Brushes.WhiteSmoke,x+30,y-20*(row+1));
+                g.DrawImage(panel,new Rectangle(x,y,panel.Width,panel.Height),0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+            }
+            var dev=new Simulator{Width=1920,Height=1008,frame=client};
+            var server=new Server("mouse",new Session("mouse",dev,true,new KeyBindings(new[]{"Alt+C"},new[]{"Ctrl"},new CombatProfile(),true,true),true));
+            server.FixtureCall("screenshot",new Map());
+            var r=server.FixtureCall("drone",new Map{{"action","drone_status"},{"x",x},{"y",y},{"width",panel.Width},{"height",panel.Height}})["drone"].AsMap();
+            Check((int)r["bay"]==6 && (int)r["inSpace"]==4 && dev.keys=="","drones under two windows of Overview");
+        }
+    }
     static void ColorFixtures(){
         var dir=Path.Combine("tests","fixtures","drones");
         using(var idle=new Bitmap(Path.Combine(dir,"DroneReflex-Irnin-Panel-28.png")))
@@ -186,6 +205,7 @@ static class DroneTests {
     }
     static void Run(string[] args){
         FieldCalibration();
+        UnderTwoWindows();
         ColorFixtures();
         var h=new DroneHistory();
         var back=DroneReading.Parse(new[]{"Drones in Bay (S)","Drones in Space (ø/4)","No Item"});

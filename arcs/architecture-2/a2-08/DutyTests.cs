@@ -680,6 +680,98 @@ namespace EveOS
                 return Over(b,b.Client.At("+nothing").Length==0?null:"her click went out");
             }
         }
+        // The other tabs stand in a window under Targets, and it shows the same pilot
+        // (#184). One is there, so a blueprint for one takes the ship.
+        static string Under(int off){
+            using(var b=Post(Trap(null,20000,1))){
+                b.Client.SecondAt=b.Client.OnGrid(off);
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Comes(ShowClient.Red,100,9000);
+                if(!Takes(b,1,4000))return Over(b,"not taken");
+                if(!b.Until(()=>b.Client.At("Ctrl+pilot 0").Length==1,8000))return Over(b,"no click");
+                var seen=State(b);
+                if(!Equals(seen.Get("enemies"),1))return Over(b,"counted "+Json.Encode(seen));
+                if(!b.Until(()=>b.Client.At("Alt+F2").Length>0,30000))return Over(b,"no fight");
+                return Over(b,Clicks(b)==1?null:"clicks");
+            }
+        }
+        // Something lies over the edge between the two windows, then it is gone.
+        static string Edge(){
+            using(var b=Post()){
+                b.Client.SecondAt=400;
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Loose=true;
+                if(!Duty(b,"blind",16000) && !b.Until(()=>b.Told.Count>0,3000))return Over(b,"never blind");
+                string text=b.Told.FirstOrDefault()??"";
+                Console.WriteLine("  "+text+" / "+Json.Encode(Duty(b)));
+                if(!text.Contains("не видно нижнего края окна Targets"))return Over(b,"the words");
+                b.Client.Loose=false;
+                return Over(b,Ready(b)?null:"never sees again");
+            }
+        }
+        // She changes the tab in her window and gets the picture of it alone. The duty
+        // sees the pilots all the time.
+        static string OwnTabs(){
+            using(var b=Post()){
+                b.Client.SecondAt=360;
+                if(!Ready(b))return Over(b,"never watches");
+                var shot=b.Call("screenshot",new Map{{"profile","TABS"}});
+                Console.WriteLine("  "+Json.Encode(shot.Get("regions"))+" "+shot.Get("imageBytes"));
+                Func<Map,string> small=m=>{
+                    var r=m.Items("regions",8).Single().AsMap();
+                    return m.ContainsKey("tabsWindow") || (string)r["name"]!="Tabs" || (int)r["x"]!=1376 || Math.Abs((int)r["y"]-360)>2 || Math.Abs((int)r["height"]-ShowClient.SecondHigh)>4 || (int)r["width"]<540?"the picture "+Json.Encode(m):null;
+                };
+                string bad=small(shot);
+                if(bad!=null)return Over(b,bad);
+                var tab=b.Client.SecondTab;
+                var r2=b.Call("click",new Map{{"kind","left"},{"sessionId",shot["sessionId"]},{"sourceFrameId",shot["frameId"]},{"operationId","t1"},{"x",tab.X+20},{"y",tab.Y+8},{"waitAfterMs",200},{"profile","TABS"}});
+                if((string)r2.Get("status")!="captured" || b.Client.Tabbed!=1)return Over(b,"her click "+Json.Encode(r2));
+                if((bad=small(r2))!=null)return Over(b,bad);
+                for(int i=0;i<20;i++){
+                    if((string)Duty(b)["state"]!="watching")return Over(b,"the duty has lost the table");
+                    Thread.Sleep(200);
+                }
+                // No other profile for a click, and no guess when her window is not there.
+                var all=b.Call("screenshot",new Map());
+                var no=b.Call("click",new Map{{"kind","left"},{"sessionId",all["sessionId"]},{"sourceFrameId",all["frameId"]},{"operationId","t2"},{"x",700},{"y",300},{"profile","FULL"}});
+                if((string)no.Get("reason")!="invalid_profile")return Over(b,"another profile "+Json.Encode(no));
+                b.Client.SecondAt=0;
+                var none=b.Call("screenshot",new Map{{"profile","TABS"}});
+                Console.WriteLine("  without her window "+Json.Encode(none.Get("tabsWindow")));
+                if(none.Get("tabsWindow")==null)return Over(b,"a window that is not there");
+                return Over(b,b.Told.Count==0?null:"told "+b.Told[0]);
+            }
+        }
+        // More rows than the window shows: told, and the ship is taken all the same.
+        static string Longer(){
+            using(var b=Post()){
+                b.Client.SecondAt=400;b.Client.Bar=true;
+                if(!Ready(b))return Over(b,"never watches");
+                Console.WriteLine("  "+Json.Encode(Duty(b)));
+                if(Duty(b).Get("list")==null)return Over(b,"the status does not tell it");
+                b.Client.Comes(ShowClient.Red,100,9000);
+                return Over(b,!Takes(b,1,4000)?"not taken":!b.Until(()=>Clicks(b)==1,8000)?"no click":null);
+            }
+        }
+        // Her window slides over his row after the picture and before the button.
+        static string Slides(){
+            using(var b=Post()){
+                b.Client.SecondAt=400;
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Panel.AfterEffect=Slide(b,b.Client.Panel.AfterEffect);
+                b.Client.Comes(ShowClient.Red,100,9000);
+                if(!Takes(b,1,4000))return Over(b,"not taken");
+                // The folder of the fight comes a moment after the ship.
+                Func<bool> tried=()=>{try{return Log(b).Any(x=>(string)x["type"]=="strike");}catch(IOException){return false;}catch(InvalidOperationException){return false;}};
+                if(!b.Until(tried,12000))return Over(b,"no attempt");
+                var strike=Log(b).First(x=>(string)x["type"]=="strike");
+                Console.WriteLine("  "+Json.Encode(strike));
+                return Over(b,(string)strike.Get("refused")=="row_covered" && Equals(strike["clicked"],false) && b.Client.At("Ctrl+other window").Length==0?null:"clicked into the other window");
+            }
+        }
+        static Action<string,int> Slide(PilotBench b,Action<string,int> then){
+            return (kind,code)=>{if(kind=="key.down" && code==17)b.Client.SecondAt=225;then(kind,code);};
+        }
         static void DutyRuns(Action<string,Func<string>> run){
             run("70 on duty, one fight, on duty again, the next one",Posted);
             run("71 nobody is taken for",Nobody);
@@ -719,6 +811,12 @@ namespace EveOS
             run("172 the chat is in front and the pilot looks, then he comes",Chatted);
             run("173 the same, and her click finds the mouse of the operator",Stirs);
             run("174 he comes while her click waits for the mouse",Rush);
+            run("200 the window of her tabs under Targets, its rows on the grid of the first",()=>Under(0));
+            run("201 the same between two rows",()=>Under(-9));
+            run("202 the edge between the windows is covered",Edge);
+            run("203 she changes the tab in her window",OwnTabs);
+            run("204 the list is longer than its window",Longer);
+            run("205 her window slides over his row",Slides);
         }
     }
 }
