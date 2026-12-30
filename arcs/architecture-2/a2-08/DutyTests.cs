@@ -396,14 +396,13 @@ namespace EveOS
                     Heard(b,Took).Length==1 && b.Told.Count==2 && b.Client.Sent==""?null:"the message");
             }
         }
-        // Another window lies over the row when the click of the reflex goes out, or the
-        // window changes its size under a click of the pilot. Her session needs a restart
+        // The window changes its size, under the click of the reflex or of the pilot. Her session needs a restart
         // after that, the duty may not say it goes on.
         static string Shaded(bool fight){
             using(var b=Post()){
                 if(!Ready(b))return Over(b,"never watches");
                 if(fight){
-                    b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new PointerFault(null,"point_obstructed","destination");};
+                    b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new InvalidOperationException("geometry_changed");};
                     b.Client.Comes(ShowClient.Red,100);
                 }else{
                     b.Client.Panel.OnVerify=()=>{throw new InvalidOperationException("focus_or_geometry_changed");};
@@ -418,6 +417,104 @@ namespace EveOS
                 Console.WriteLine("  "+told+"\r\n  "+Json.Encode(Duty(b)));
                 if((string)Duty(b)["state"]!="off" || (string)Duty(b)["code"]!="control_lost")return Over(b,"it says "+Duty(b)["state"]+" after a loss for good");
                 return Over(b,told.Contains("Дежурство снято") && told.Contains("перезапуск") && !told.Contains("продолжается") && Clicks(b)==0 && b.Told.Count==(fight?2:1)?null:"the message");
+            }
+        }
+        // Another window lies over the row when the click of the reflex goes out (#173).
+        // Nothing is clicked, the pilot has a pause and no restart, and once the window
+        // is gone and she has the input back the duty takes the ship again. A focus_game
+        // while it is still there changes nothing and names the window.
+        static string Covers(){
+            using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new PointerFault(null,"point_obstructed","destination");};
+                b.Client.Comes(ShowClient.Red,100);
+                if(!Gives(b,1,9000))return Over(b,"never told");
+                Thread.Sleep(1500);
+                b.Client.Panel.OnVerify=()=>{throw new PointerFault(null,"point_obstructed","verify");};
+                string told=Heard(b,Gave)[0];
+                Console.WriteLine("  "+told+"\r\n  "+Json.Encode(Duty(b)));
+                if(!told.Contains("другим окном") || !told.Contains("focus_game") || told.Contains("перезапуск") || told.Contains("снято"))return Over(b,"the message");
+                if((string)Duty(b)["state"]!="paused" || (string)Duty(b)["code"]!="focus_paused" || Clicks(b)!=0 || b.Told.Count!=2)return Over(b,"no pause");
+                b.Freed();
+                var no=b.Call("focus_game",new Map());
+                Console.WriteLine("  "+Json.Encode(no));
+                if((string)no.Get("reason")!="point_obstructed" || !Convert.ToString(no.Get("recovery")).Contains("Another window"))return Over(b,"focus_game does not name the window");
+                var w=b.Call("get_window",new Map());
+                if(!Equals(w.Get("focusPaused"),true) || !Equals(w.Get("controlLost"),false) || (string)Duty(b)["state"]!="paused")return Over(b,"focus_game under the window: "+Json.Encode(w));
+                b.Client.Panel.OnVerify=null;
+                Console.WriteLine("  "+Json.Encode(b.Call("focus_game",new Map())));
+                if(!b.Until(()=>(string)Duty(b)["state"]=="watching",9000))return Over(b,"never goes on");
+                b.Client.Comes(ShowClient.Orange,100);
+                return Over(b,!Takes(b,2,6000)?"not taken again":b.Until(()=>Clicks(b)>0,6000)?null:"no click");
+            }
+        }
+        // It comes in the middle of a fight, over his card, when the order goes there.
+        static string CoversOrder(){
+            try{using(var b=Post()){
+                if(!Ready(b))return Over(b,"never watches");
+                bool over=false;
+                BlueprintFlight.Clicking=()=>over=true;
+                b.Client.Panel.OnVerify=()=>{if(over && b.Server.ReflexFlies())throw new PointerFault(null,"point_obstructed","destination");};
+                b.Client.Comes(ShowClient.Red,100,9000);
+                if(!Gives(b,1,20000))return Over(b,"never told");
+                long at=b.Client.Now;
+                Thread.Sleep(1500);
+                b.Client.Panel.OnVerify=null;BlueprintFlight.Clicking=null;
+                string told=Heard(b,Gave)[0];
+                Console.WriteLine("  "+b.Client.Sent+"\r\n  "+told+"\r\n  "+Json.Encode(Duty(b)));
+                if(!over || Clicks(b)!=1)return Over(b,"not the case of this test");
+                if(b.Client.At("W+card").Length!=0 || b.Client.Log.Any(x=>x.Key>at+250))return Over(b,"pressed under the window");
+                if(!told.Contains("другим окном") || !told.Contains("focus_game") || told.Contains("перезапуск"))return Over(b,"the message");
+                if((string)Duty(b)["code"]!="focus_paused" || !Equals(b.Call("get_window",new Map()).Get("controlLost"),false))return Over(b,"no pause");
+                b.Freed();
+                b.Call("focus_game",new Map());
+                if(!b.Until(()=>(string)Duty(b)["state"]=="watching",9000))return Over(b,"never goes on");
+                b.Client.Comes(ShowClient.Orange,100);
+                return Over(b,Takes(b,2,6000)?null:"not taken again");
+            }}finally{BlueprintFlight.Clicking=null;}
+        }
+        // The report says that it is over a moment before the pilot has the client back.
+        static Map After(PilotBench b){
+            Map w=null;
+            b.Until(()=>(string)(w=b.Call("get_window",new Map())).Get("reason")!="reflex_ended",2000);
+            return w;
+        }
+        // The client itself is another one while the reflex flies by op=start: no pause.
+        static string LostStart(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new InvalidOperationException("geometry_changed");};
+                b.Client.Stands(ShowClient.Red,15000);
+                if(!b.Stopped(9000))return Stop(b,"goes on");
+                b.Client.Panel.OnVerify=null;
+                b.Freed();
+                var w=After(b);
+                var no=b.Call("focus_game",new Map());
+                var r=b.Fight("start","requestId","two","blueprint","group","durationSec",60);
+                Console.WriteLine("  "+Json.Encode(b.Status())+"\r\n  "+Json.Encode(no)+"\r\n  "+Json.Encode(r)+"\r\n  "+String.Join(" | ",b.Told));
+                if(!Equals(w.Get("controlLost"),true) || Equals(w.Get("focusPaused"),true) || Clicks(b)!=0)return "no loss for good";
+                return (string)no.Get("reason")=="control_lost" && (string)r.Get("state")!="accepted" && !b.Told.Any(t=>t.Contains("focus_game"))?null:"it goes on";
+            }
+        }
+        static string CoversStart(){
+            using(var b=Bench()){
+                string bad=Start(b);
+                if(bad!=null)return Stop(b,bad);
+                b.Client.Panel.OnVerify=()=>{if(b.Server.ReflexFlies())throw new PointerFault(null,"point_obstructed","destination");};
+                b.Client.Stands(ShowClient.Red,15000);
+                if(!b.Stopped(9000))return Stop(b,"goes on");
+                b.Client.Panel.OnVerify=null;
+                var w=After(b);
+                Console.WriteLine("  "+Json.Encode(b.Status())+"\r\n  "+Json.Encode(w)+"\r\n  "+String.Join(" | ",b.Told));
+                if((string)b.Status()["reason"]!="point_obstructed" || Clicks(b)!=0)return "ended "+b.Status()["reason"];
+                if(!b.Until(()=>Heard(b,"Засада закончена").Length==1,1000) || !Heard(b,"Засада закончена")[0].Contains("другим окном") || !Heard(b,"Засада закончена")[0].Contains("focus_game"))return "the message";
+                if(!Equals(w.Get("focusPaused"),true) || Equals(w.Get("controlLost"),true))return "no pause";
+                b.Freed();
+                b.Call("focus_game",new Map());
+                var r=b.Fight("start","requestId","two","blueprint","group","durationSec",60);
+                if((string)r.Get("state")!="accepted")return "not started again "+Json.Encode(r);
+                return Stop(b,b.Until(()=>Clicks(b)>0,12000)?null:"no click");
             }
         }
         static string Quit(string when){
@@ -713,8 +810,12 @@ namespace EveOS
             run("118 a single one behind the gate",()=>Camp(1));
             run("126 another program has the input channel",()=>Busy(true));
             run("127 another program has the input",()=>Busy(false));
-            run("128 another window over the click of the reflex",()=>Shaded(true));
+            run("128 another size under a click of the reflex",()=>Shaded(true));
             run("129 another size under a click of the pilot",()=>Shaded(false));
+            run("170 another window over the click of the reflex",Covers);
+            run("171 the same in an ambush the pilot has started",CoversStart);
+            run("176 another window over his card when the order goes out",CoversOrder);
+            run("177 another size in an ambush the pilot has started",LostStart);
             run("175 the duty is heard once, and another window is named",Chimed);
             run("172 the chat is in front and the pilot looks, then he comes",Chatted);
             run("173 the same, and her click finds the mouse of the operator",Stirs);

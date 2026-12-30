@@ -228,7 +228,7 @@ namespace EveOS
             return end;
         }
         bool Early(string end){
-            return end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end=="control_lost" ||
+            return end=="operator_mouse" || end=="operator_button" || end=="operator_key" || end=="focus_lost" || end==Obstructed || end=="control_lost" ||
                 !Piloted && (end=="target_lost" || end=="target_changed" || end=="target_unclear" || end=="more_enemies" || end=="shield_low" || end=="capture_failed");
         }
 
@@ -493,12 +493,15 @@ namespace EveOS
             files.Line(new {type="shield",utc=ChaseWriter.Stamp(DateTime.UtcNow),atMost=Blueprint.Shield.Floor});
             if(Wake!=null)Wake(text+" Забрать корабль — op=stop.");
         }
+        internal const string Obstructed="point_obstructed";
         // The owner of the input may notice the end before the guard does.
         string Ended(){
             if(Why!=null)return Why;
             var c=channel;
             if(c.Current)return null;
-            return c.LostControl?ShowWords.Lost(c.ControlLossReason):"control_lost";
+            // Another window over the point of a click. Nothing is left half done, so it is
+            // a pause for the pilot as under a click of its own (#173).
+            return !c.LostControl?"control_lost":c.FocusPaused && c.ControlLossReason==Obstructed?Obstructed:ShowWords.Lost(c.ControlLossReason);
         }
 
         sealed class Shot : IDisposable
@@ -868,7 +871,7 @@ namespace EveOS
         }
         static readonly Dictionary<string,string> ends=new Dictionary<string,string>{
             {"time_over","время вышло"},{"operator_mouse","ты взял мышь или клавиатуру"},{"operator_button","нажата кнопка мыши"},{"operator_key","нажат Esc или Ctrl+Shift+F12"},
-            {"focus_lost","окно EVE больше не впереди или изменилось"},{"panic","аварийная остановка Ctrl+Shift+F12"},{"ctrl_c","остановлено в окне программы"},
+            {"focus_lost","окно EVE больше не впереди или изменилось"},{"point_obstructed","место клика закрыто другим окном, его нужно убрать"},{"panic","аварийная остановка Ctrl+Shift+F12"},{"ctrl_c","остановлено в окне программы"},
             {"pilot_stop","остановлено пилотом"},{"pilot_exit","сервер пилота закрылся"},
             {"target_lost","цели больше нет в захвате"},{"target_changed","активна другая цель"},{"target_unclear","не видно, прежняя ли это цель"},{"more_enemies","врагов в Overview больше, чем разрешает чертёж"},
             {"shield_low","щит ниже порога чертежа или так низко, что не читается"},{"capsule","корабль потерян"},{"control_lost","управление отозвано"},{"capture_failed","кадр не получен"},

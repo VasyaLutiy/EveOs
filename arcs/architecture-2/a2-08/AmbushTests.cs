@@ -546,7 +546,9 @@ namespace EveOS
                 Thread.Sleep(30);
                 b.Client.Panel.Hand(1100,420);
                 if(!Paused(b,3000))return Stop(b,"no pause");
-                if(!ask.Join(1000) || (string)did["reason"]!="reflex_busy" && (string)did["reason"]!="reflex_paused")return Stop(b,"the key "+Json.Encode(did));
+                // The hand may come while the key is served already (#177). Then it spoils the
+                // picture before the key, and the answer has to say that nothing went out.
+                if(!ask.Join(1000) || !new[]{"reflex_busy","reflex_paused","capture_failed"}.Contains((string)did["reason"]) || !Equals(did.Get("inputEvents"),0) || b.Sent!=0)return Stop(b,"the key "+Json.Encode(did));
                 if(!b.Until(()=>b.Owner.Mode==ControlMode.Pilot,9000) || (string)b.Status()["state"]!="paused")return Stop(b,"goes on without a picture");
                 b.Client.Panel.Hand(700,300);
                 if(!b.Until(()=>b.Owner.Mode==ControlMode.Paused,4000))return Stop(b,"holds the input under the hand");

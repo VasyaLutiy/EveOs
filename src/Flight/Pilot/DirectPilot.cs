@@ -235,7 +235,7 @@ namespace EveOS
                             result["reason"]=permit.FocusPaused?"focus_paused":"control_lost";
                             result["cause"]=permit.ControlLossReason;
                             result["recovery"]=!permit.FocusPaused?Session.ControlRecovery:
-                                permit.PausedAfterInput?Session.SentRecovery:Session.FocusRecovery;
+                                Session.PauseRecovery(permit.PausedAfterInput,permit.ControlLossReason);
                             result.Remove("freshFullFrameRequired");
                             return Session.Report(result,true);
                         }

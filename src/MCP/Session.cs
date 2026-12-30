@@ -295,7 +295,9 @@ namespace EveOS
         internal const string MouseRecovery="The operator is using the mouse, the cursor was not taken. Wait 3 s and call focus_game again. After three refusals tell the operator and wait.";
         internal const string RestRecovery="The operator is using the mouse, nothing was sent. Not paused. Wait 3 s, take a new full screenshot and decide again. After three refusals tell the operator and wait.";
         internal const string LookRecovery="EVE is not in front. Nothing was sent and nothing is paused. Do not repeat the call at once: the operator uses another window. If the operator's task still stands, call focus_game once, or take a new full screenshot when EVE is in front again. Restart required monitors explicitly.";
-        internal string StateRecovery {get{return !FocusPaused?ControlRecovery:PausedAfterInput?SentRecovery:FocusRecovery;}}
+        internal const string CoveredRecovery=" Another window lies over the point inside EVE. The operator has to close or move it first, focus_game does not. Tell them.";
+        internal string StateRecovery {get{return !FocusPaused?ControlRecovery:PauseRecovery(PausedAfterInput,ControlLossReason);}}
+        internal static string PauseRecovery(bool sent,string cause){return (sent?SentRecovery:FocusRecovery)+(cause=="point_obstructed"?CoveredRecovery:"");}
         internal const string ControlRecovery="Stop. Do not retry or refocus. The operator must restart Direct Pilot and issue a new order. Then obtain a new full frame.";
         internal int DirectFrame {get;private set;}
         internal bool CurrentFull(int frame){return frame>0 && frame==DirectFrame && frame==usableFrame;}
@@ -1220,7 +1222,12 @@ namespace EveOS
 #if DIRECT_PILOT
                         focusPaused=FocusPaused,foreground,
 #endif
-                        recovery=Recovery("Stop. Do not retry the movement.") },true);
+                        recovery=Recovery("Stop. Do not retry the movement.")
+#if DIRECT_PILOT
+                            // An older pause has a cause of its own, and this window comes on top.
+                            +(FocusPaused && why=="point_obstructed" && ControlLossReason!=why?CoveredRecovery:"")
+#endif
+                        },true);
                 string advice=attempted?"Observe again. Do not replay input.":"Check arguments or observe again.";
 #if DIRECT_PILOT
                 if(look)advice=LookRecovery;

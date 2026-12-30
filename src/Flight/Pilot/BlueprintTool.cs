@@ -375,11 +375,12 @@ namespace EveOS
                 finally{
                     run.Finish(end,null);
                     if(post!=null)DutyBack(run,flight,end);
-                    else if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote);
+                    else if(run.Plan.Ambush!=null && end!="pilot_stop" && end!="pilot_exit")Awaken("Засада закончена: "+FightEnd(end)+". "+FightNote+(end==BlueprintFlight.Obstructed?" "+DutyWords.Pause:""));
                     bool sent=flight!=null && flight.Gestures>0;
                     if(post!=null && (flight==null || flight.Spared)){}
                     else if(end=="operator_mouse" || end=="operator_button" || end=="operator_key")session.NoteGuardFailure("operator_input",true,sent);
                     else if(end=="focus_lost")session.NoteGuardFailure("focus_lost",true,sent,flight!=null && flight.LossReason==null?"combat_blueprint":null,flight==null?null:flight.Front);
+                    else if(end==BlueprintFlight.Obstructed)session.NoteGuardFailure(end,true,sent,front:flight.Front);
                     else if(end=="control_lost" && flight!=null && flight.LossReason!=null)session.NoteGuardFailure(flight.LossReason,front:flight.Front);
                     if(directHost!=null)try{directHost.Resume();}catch(Exception){session.StopScanFault(false);}
                 }
