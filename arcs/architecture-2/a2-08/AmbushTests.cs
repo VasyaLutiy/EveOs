@@ -48,8 +48,16 @@ namespace EveOS
             if(change!=null)change(w);
             return Json.Encode(m);
         }
-        static PilotBench Gun(bool alone=false){
-            var b=new PilotBench(record,Fire(alone),Armed(),true,crops,null);
+        static Map Ordering(Map m){return m.Items("rules",32).Select(r=>r.AsMap()).Single(r=>(string)r["action"]=="order_maneuver");}
+        // again: seconds after which the rule of the order may fire once more.
+        static PilotBench Gun(bool alone=false,int? again=null){
+            string text=Fire(alone);
+            if(again.HasValue){
+                var m=Json.Parse(text).AsMap();
+                Ordering(m)["cooldown_s"]=again.Value;
+                text=Json.Encode(m);
+            }
+            var b=new PilotBench(record,text,Armed(),true,crops,null);
             b.Client.CaptureMs=60;b.Client.Rockets=true;
             return b;
         }
@@ -393,7 +401,7 @@ namespace EveOS
                 if(!Paused(b,1000))return Stop(b,"no pause");
                 Console.WriteLine("  paused after "+(b.Client.Now-at)+" ms: "+Json.Encode(b.Status()));
                 var s=b.Status();
-                if((string)s["reason"]!=what || (string)State(b)["code"]!=what || !Convert.ToString(State(b)["needs"]).Contains("5 с") || s["enemies"]!=null || State(b).ContainsKey("enemies"))return Stop(b,"the status");
+                if((string)s["reason"]!=what || (string)State(b)["code"]!=what || !Convert.ToString(State(b)["needs"]).Contains("окно EVE должно быть впереди, а мышь 5 с") || s["enemies"]!=null || State(b).ContainsKey("enemies"))return Stop(b,"the status");
                 if(b.Owner.Mode!=ControlMode.Paused || !((string)Log(b).Last(x=>(string)x["type"]=="control")["line"]).StartsWith("control_mark_cleared"))return Stop(b,"the owner still holds the input");
                 bad=Shut(b);
                 if(bad!=null)return Stop(b,bad);

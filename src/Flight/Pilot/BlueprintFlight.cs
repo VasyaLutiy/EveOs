@@ -47,7 +47,10 @@ namespace EveOS
         internal Foreground Front {get{var c=channel;return front??(c==null?null:c.Front);}}
         // Rising: it flies. Falling: the ship is the operator's again.
         internal static void Tones(bool on){
-            try{foreach(int tone in on?new[]{660,880}:new[]{440,330,330})Console.Beep(tone,150);}catch(Exception){}
+            Sound(on?new[]{660,880}:new[]{440,330,330});
+        }
+        internal static void Sound(params int[] tones){
+            try{foreach(int tone in tones)Console.Beep(tone,150);}catch(Exception){}
         }
         // A module waits up to 2.4 s for a steady icon and 4 s for its effect.
         const int WorkMs=9000,LookMs=20,PeriodMs=100;
@@ -880,9 +883,9 @@ namespace EveOS
             {"module_state_uncertain","не разобрал состояние модуля"},{"module_profile_unrecognized","не разобрал приборы"},{"module_slot_unbound","не узнал модуль на его месте"},
             {"other_ship","чертёж не от этого корабля, модули стоят другие"},{"module_observation_changed","состояние модуля менялось"},{"module_cycle_ending","цикл модуля ещё заканчивается"},{"module_press_open","клавиша этого модуля уже нажата"}};
         static readonly Dictionary<string,string> waits=new Dictionary<string,string>{
-            {"not_active","окно EVE впереди"},{"mouse_outside","мышь внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
-            {"operator_key","отпусти Esc"},{"still","мышь две секунды неподвижна"},{"geometry","окно EVE 1920×1008 при масштабе 125 %"},{"no_target","захваченная цель, её карточка активна"},
-            {"no_enemy","враг в Overview"},{"more_enemies","врагов в Overview должно быть не больше, чем разрешает чертёж"},{"shield_low","щит выше порога чертежа"},
+            {"not_active","окно EVE должно быть впереди"},{"mouse_outside","мышь должна быть внутри окна EVE, на пустом космосе слева от Overview"},{"operator_button","отпусти кнопку мыши"},
+            {"operator_key","отпусти Esc"},{"still","мышь должна две секунды стоять на месте"},{"geometry","окно EVE должно быть 1920×1008 при масштабе 125 %"},{"no_target","нужна захваченная цель с активной карточкой"},
+            {"no_enemy","нужен враг в Overview"},{"more_enemies","врагов в Overview должно быть не больше, чем разрешает чертёж"},{"shield_low","щит должен быть выше порога чертежа"},
             {"shield_unread","щит на HUD не читается, убери мышь и окна с приборов"},{"ship_unseen","на HUD не видно ни одного модуля, мой ли это ещё корабль, неизвестно. Убери окна с приборов"}};
         internal static string End(string code){string s;return code!=null && ends.TryGetValue(code,out s)?s:BlueprintWords.Why(code);}
         internal static string Wait(string code){string s;return waits.TryGetValue(code,out s)?s:End(code);}

@@ -607,6 +607,24 @@ namespace EveOS
             if((string)no.Get("reason")!="wrong_foreground_client")return "not the case of this test";
             return (string)d["code"]=="focus_paused" || Equals(b.Call("get_window",new Map())["focusPaused"],true)?"the look has paused the session":null;
         }
+        // Another window for longer than a table may stay unread. The words name it.
+        // And the sound when the duty is set, once and never for a refused one (#179).
+        static string Chimed(){
+            using(var b=Post(null,null,false)){
+                if((string)b.Fight("duty","requestId","no","blueprint","broken").Get("status")!="rejected" || b.Chimes!=0)return Over(b,"a sound for a refused duty");
+                for(int i=0;i<2;i++)b.Fight("duty","requestId","one","blueprint","group","durationSec",60);
+                if(!Ready(b))return Over(b,"never watches");
+                if(b.Chimes!=1)return Over(b,b.Chimes+" sounds");
+                b.Client.Panel.Rival=()=>"another";
+                b.Client.Panel.InBackground=true;
+                if(!Duty(b,"blind",16000) && !b.Until(()=>b.Told.Count>0,3000))return Over(b,"never blind");
+                string text=b.Told.FirstOrDefault()??"",wait=Convert.ToString(Duty(b)["waitingFor"]);
+                Console.WriteLine("  "+text+" / "+wait);
+                b.Client.Panel.InBackground=false;
+                if(!text.Contains("не видит пилотов: впереди не окно EVE.") || !wait.Contains("не окно EVE") || b.Told.Count!=1)return Over(b,"the words");
+                return Over(b,!Ready(b)?"never sees again":b.Chimes!=1?"a sound again":null);
+            }
+        }
         // Back in EVE he comes, and nobody has called focus_game.
         static string Chatted(){
             using(var b=Post()){
@@ -697,6 +715,7 @@ namespace EveOS
             run("127 another program has the input",()=>Busy(false));
             run("128 another window over the click of the reflex",()=>Shaded(true));
             run("129 another size under a click of the pilot",()=>Shaded(false));
+            run("175 the duty is heard once, and another window is named",Chimed);
             run("172 the chat is in front and the pilot looks, then he comes",Chatted);
             run("173 the same, and her click finds the mouse of the operator",Stirs);
             run("174 he comes while her click waits for the mouse",Rush);

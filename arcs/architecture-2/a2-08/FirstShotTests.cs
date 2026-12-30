@@ -238,7 +238,7 @@ namespace EveOS
         // from then on his card shows neither a distance nor a name. The order cannot
         // be given, the modules do not wait for it. Then it goes out.
         static string Vainly(bool nameless){
-            try{using(var b=Gun()){
+            try{using(var b=Gun(false,nameless?(int?)null:1)){
                 int times=0;
                 bool hide=true;
                 BlueprintFlight.Clicking=()=>{if(hide){times++;if(nameless)b.Client.BlindCard=b.Client.NamelessCard=true;else b.Client.Spoil="cards";}};
@@ -254,6 +254,11 @@ namespace EveOS
                 Console.WriteLine("  locked → the last of three modules "+last+" ms, "+times+" attempts, "+sent);
                 if(times<2 || b.Client.At("W+card").Length>0)return Stop(b,"not the case of this test");
                 if(last>8000)return Stop(b,"the modules wait for the order");
+                // In 164 its rule may fire again after a second, while the order still looks.
+                string id=(string)Ordering(Json.Parse(Fire()).AsMap())["id"];
+                int begun=Log(b).Count(x=>x.ContainsKey("decision") && x["decision"]!=null && (string)x["decision"].AsMap().Get("rule")==id),over=Log(b).Count(x=>(string)x["type"]=="maneuver");
+                Console.WriteLine("  orders begun "+begun+", over "+over);
+                if(begun-over>1)return Stop(b,"two orders at a time");
                 hide=b.Client.NamelessCard=false;
                 long free=b.Client.Now;
                 if(!b.Until(()=>b.Client.At("W+card").Length>0,20000))return Stop(b,"the order never comes");
