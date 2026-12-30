@@ -42,9 +42,11 @@ namespace EveOS
             for(int j=-9;j<=9;j++){
                 var line=Enumerable.Range(0,544).Select(x=>panel.GetPixel(x,229+j)).ToArray();
                 var bg=line.OrderBy(c=>c.R+c.G+c.B).ElementAt(line.Length/3);
-                for(int x=0;x<544;x++){
+                // The client paints no row in the margins of the window.
+                var ground=line[8];
+                for(int x=13;x<531;x++){
                     var c=line[x];
-                    if(!selected)c=Color.FromArgb(Math.Max(0,c.R-bg.R),Math.Max(0,c.G-bg.G),Math.Max(0,c.B-bg.B));
+                    if(!selected)c=Color.FromArgb(Math.Min(255,Math.Max(0,c.R-bg.R)+ground.R),Math.Min(255,Math.Max(0,c.G-bg.G)+ground.G),Math.Min(255,Math.Max(0,c.B-bg.B)+ground.B));
                     target.SetPixel(1376+x,y+j,c);
                 }
             }
@@ -56,7 +58,7 @@ namespace EveOS
             using(var ship=new Bitmap(Root+Hud+"-hud.png")){
                 g.DrawImage(item,new Rectangle(1376,0,544,610),0,0,544,610,GraphicsUnit.Pixel);
                 g.DrawImage(ship,HugePanelReader.ShipArea,0,0,640,406,GraphicsUnit.Pixel);
-                g.FillRectangle(Brushes.Black,1376,220,544,95);
+                using(var ground=new SolidBrush(item.GetPixel(8,220)))g.FillRectangle(ground,1376+13,220,518,95);
                 for(int i=0;i<Rows.Count;i++)
                     using(var panel=new Bitmap(Root+Rows[i].Source+"-panel.png"))Row(board,panel,229+19*i,Rows[i]==Selected);
                 // Live headings of a table frozen by the cursor, with its padlock.

@@ -349,6 +349,9 @@ namespace EveOS
             using(var g=Graphics.FromImage(frame)){
                 g.DrawImage(ship,620,602,640,406);
                 g.DrawImage(panel,new Rectangle(1376,0,panel.Width,panel.Height),0,0,panel.Width,panel.Height,GraphicsUnit.Pixel);
+                // The cut ends in the middle of the window, which goes on below.
+                using(var free=panel.Clone(new Rectangle(0,218,panel.Width,1),panel.PixelFormat))
+                    for(int y=panel.Height;y<610;y++)g.DrawImageUnscaled(free,1376,y);
                 Verify(vision.Read(frame)==null && vision.Reason==ShipHud.HugeReason &&
                     vision.HugeLayout!=null && vision.HugeLayout.Row==229 && vision.HugeLayout.Left==0,
                     "Huge headings before input guard");
